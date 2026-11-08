@@ -9,7 +9,8 @@ def train_wifi_ids_model(X_train, y_train):
     return model
 
 
-if __name__ == "__main__":
+
+def run():
     is_ready = prepare_awid_dataset(download=True)
     if not is_ready:
         sys.exit(1)
@@ -18,3 +19,7 @@ if __name__ == "__main__":
 
     wifi_model = train_wifi_ids_model(X_train, y_train)
     evaluate_and_save(wifi_model, X_test, y_test, list(X_train.columns))
+
+
+if __name__ == "__main__":
+    run()
