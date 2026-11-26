@@ -1,0 +1,9 @@
+{
+  "total_iterations": 250,
+  "total_trees": 1000,
+  "sessions": 1,
+  "last_accuracy": 0.983233,
+  "last_macro_f1": 0.900812,
+  "num_features": 75,
+  "updated_at": "2026-11-26T20:43:41"
+}

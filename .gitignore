@@ -3,4 +3,4 @@ __pycache__/
 .vscode/
 
 data/
-saved_models/
+saved_models/preprocessed_data.joblib
