@@ -1,0 +1,87 @@
+"""Phase 3 limits; one local process and one analysis worker."""
+
+from dataclasses import dataclass
+from pathlib import Path
+import math
+
+from .config import PROJECT_ROOT
+
+MIB = 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class ServerConfig:
+    runtime_dir: Path = PROJECT_ROOT / "runtime"
+    port: int = 8000
+    db_budget_bytes: int = 200 * MIB
+    db_queue_items: int = 32
+    db_queue_bytes: int = 4 * MIB
+    db_request_bytes: int = MIB
+    max_jobs: int = 3
+    job_queue_bytes: int = 16 * 1024
+    job_metadata_bytes: int = 4096
+    csv_upload_bytes: int = 32 * MIB
+    capture_upload_bytes: int = 64 * MIB
+    csv_storage_bytes: int = 32 * MIB
+    capture_storage_bytes: int = 500 * MIB
+    report_storage_bytes: int = 100 * MIB
+    max_detections_per_job: int = 20_000
+    history_max_rows: int = 100_000
+    history_max_jobs: int = 200
+    history_days: int = 30
+    ws_clients: int = 16
+    ws_queue_items: int = 8
+    ws_queue_bytes: int = 64 * 1024
+    event_items: int = 32
+    event_bytes: int = 256 * 1024
+    event_max_bytes: int = 16 * 1024
+    event_interval: float = 1.0
+    upload_idle_seconds: float = 30.0
+    upload_timeout_seconds: float = 120.0
+    tshark_path: Path | None = None
+    stream_queue_items: int = 256
+    stream_queue_bytes: int = 4 * MIB
+    stream_batch_bytes: int = 2 * MIB
+    stream_batch_rows: int = 128
+    stream_flush_seconds: float = .5
+    live_no_traffic_seconds: float = 15.0
+    stream_max_seconds: int = 600
+
+    def __post_init__(self):
+        root = Path(self.runtime_dir).resolve()
+        if not root.is_relative_to(PROJECT_ROOT) or root.relative_to(PROJECT_ROOT).parts[:1] not in [("runtime",), ("work",)]:
+            raise ValueError("Runtime must be inside this project's runtime/ or work/ directory")
+        object.__setattr__(self, "runtime_dir", root)
+        for name, minimum, maximum in (
+            ("port", 1024, 65535), ("db_budget_bytes", 256 * 1024, 200 * MIB),
+            ("db_queue_items", 1, 64), ("db_queue_bytes", 1024, 8 * MIB),
+            ("db_request_bytes", 1024, MIB), ("max_jobs", 1, 4),
+            ("job_queue_bytes", 1024, 64 * 1024), ("job_metadata_bytes", 512, 4096),
+            ("csv_upload_bytes", 1, 32 * MIB), ("capture_upload_bytes", 1, 500 * MIB),
+            ("csv_storage_bytes", 1, 32 * MIB), ("capture_storage_bytes", 1, 500 * MIB),
+            ("report_storage_bytes", 1024, 100 * MIB), ("max_detections_per_job", 1, 20_000),
+            ("history_max_rows", 1, 100_000), ("history_max_jobs", 1, 1000),
+            ("history_days", 1, 365), ("ws_clients", 1, 32), ("ws_queue_items", 1, 32),
+            ("ws_queue_bytes", 1024, 256 * 1024), ("event_items", 1, 64),
+            ("event_bytes", 1024, MIB), ("event_max_bytes", 1024, 16 * 1024),
+            ("stream_queue_items", 1, 4096), ("stream_queue_bytes", 262_160, 16 * MIB),
+            ("stream_batch_bytes", 262_200, 4 * MIB), ("stream_batch_rows", 1, 512),
+            ("stream_max_seconds", 1, 3600),
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
+        if isinstance(self.event_interval, bool) or not isinstance(self.event_interval, (int, float)) or not math.isfinite(self.event_interval) or not .01 <= self.event_interval <= 10:
+            raise ValueError("event_interval must be between .01 and 10 seconds")
+        if self.db_request_bytes > self.db_queue_bytes:
+            raise ValueError("A DB request must fit within the writer queue byte budget")
+        if self.job_metadata_bytes > self.job_queue_bytes:
+            raise ValueError("One job's metadata must fit within its byte queue budget")
+        for name in ("upload_idle_seconds", "upload_timeout_seconds", "stream_flush_seconds", "live_no_traffic_seconds"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not .05 <= value <= 3600:
+                raise ValueError(f"{name} must be finite and between .05 and 3600 seconds")
+
+    @property
+    def origins(self):
+        return tuple(f"http://{host}:{self.port}" for host in ("localhost", "127.0.0.1", "[::1]"))

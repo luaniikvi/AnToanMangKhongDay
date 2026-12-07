@@ -1,0 +1,403 @@
+"""One exclusive Live/Replay session using the existing model and AWID extractor.
+
+REST status is bounded runtime evidence; persisted running rows are provisional.
+Replay preserves source time and never establishes a live capture capability.
+"""
+
+from collections import deque
+from contextlib import closing
+from copy import deepcopy
+from dataclasses import asdict
+import math
+from pathlib import Path
+import queue
+import threading
+import time
+import uuid
+
+import pandas as pd
+
+from file_manager import ID_TO_LABEL
+from ..core.analysis_errors import AnalysisError
+from ..core.analysis_types import AnalysisConfig, AnalysisChunk
+from ..core.awid_mapping import extract_values, feature_mapping, mapping_checksum
+from ..core.capture_file import inspect_capture
+from ..core.file_analysis import _input_hash
+from ..core.live_capture import DumpcapPump
+from ..core.latency import PipelineLatency
+from ..core.pcap_analysis import iter_pcap_chunks
+from ..core.tshark import TShark
+from ..database.store import now
+from .capture_diagnostics import CaptureDiagnostics
+from .errors import ServiceError
+
+
+def initial(mode):
+    return {'mode': mode, 'implemented': True, 'status': 'idle', 'active': False, 'session_id': None,
+            'capture_verified': False, 'packet_rate': None, 'processed_samples': 0, 'last_prediction': None,
+            'dropped_packets': 0, 'kernel_drops': None, 'error': None, 'latency':None,
+            'score_semantics': 'Uncalibrated classifier score, not a probability of compromise'}
+
+
+class Streaming:
+    def __init__(self, config, engine, db, storage, jobs, recordings, events, *, diagnostics=None, pump_factory=DumpcapPump):
+        self.config, self.engine, self.db, self.storage = config, engine, db, storage
+        self.jobs, self.recordings, self.events = jobs, recordings, events
+        self.diagnostics = diagnostics or CaptureDiagnostics(config)
+        self.pump_factory = pump_factory
+        self._lock = threading.RLock()
+        self._states = {mode: initial(mode) for mode in ('live', 'replay')}
+        self._thread = None
+        self._active = None
+        self._stop = threading.Event()
+        self._cancel = threading.Event()
+        self._failed = False
+        self._tool = None
+        self._pump = None
+
+    @property
+    def tool(self):
+        if self._tool is None: self._tool = self.jobs.analyzer.tool
+        return self._tool
+
+    def status(self, mode):
+        with self._lock: return deepcopy(self._states[mode])
+
+    def _update(self, mode, **fields):
+        with self._lock: self._states[mode].update(fields)
+
+    def _publish(self, mode):
+        state = self.status(mode)
+        self.events.offer('stream.updated', {key: state[key] for key in ('session_id', 'status', 'processed_samples', 'packet_rate', 'dropped_packets')}, key='stream.'+mode, mode=mode)
+
+    def start_live(self, options):
+        # Admit a cancellable ID before slow diagnostics. HTTP timeout/disconnect
+        # cannot leave a pending Start invisible to status/Stop.
+        return self._start('live', options)
+
+    def start_replay(self, options):
+        return self._start('replay', options)
+
+    def _start(self, mode, options, capability=None):
+        with self._lock:
+            if self._failed: raise ServiceError('stream_unavailable', 'Prior stream persistence/cleanup failure requires a server restart', 503)
+            if self._active is not None: raise ServiceError('stream_busy', 'A Live/Replay session is already active', 409)
+            key = uuid.uuid4().hex
+            settings = self.jobs.reserve_stream(key)
+            source = None
+            try:
+                if mode == 'replay': source = self.recordings.pin(options['source_id'])
+                filename = source['filename'] if source else f'Live-{options["network_bssid"]}.pcap'
+                self.db.write('create_job', {'id': key, 'filename': filename, 'kind': source['kind'] if source else 'pcap',
+                    'source_bytes': source['bytes'] if source else 0, 'input_path': None, 'csv_layout': 'awid', 'settings': settings, 'mode': mode})
+                self._active = key
+                self._stop, self._cancel = threading.Event(), threading.Event()
+                self._states[mode] = {**initial(mode), 'status': 'starting', 'active': True, 'session_id': key,
+                    'started_at': now(), 'source': self.recordings.public(source) if source else None,
+                    'diagnostics': capability, 'options': options, 'provenance': source['provenance'] if source else 'authorized_passive_live'}
+                self._thread = threading.Thread(target=self._run, args=(mode, key, options, capability, source, settings), name=mode+'-analysis', daemon=True)
+                self._thread.start()
+            except Exception:
+                if source: self.recordings.unpin(source['id'])
+                self.jobs.release_stream(key)
+                self._active = None
+                raise
+        self._publish(mode)
+        return {'id': key, 'session_id': key, 'mode': mode, 'status': 'starting', 'capture_verified': False,
+                'job_url': f'/api/analysis/jobs/{key}'}
+
+    def request_stop(self, mode, key, *, cancel=False):
+        with self._lock:
+            state = self._states[mode]
+            if not state['active'] or key != self._active or state['session_id'] != key:
+                raise ServiceError('stream_session', 'Stop must reference the current active session ID', 409)
+            if cancel or mode == 'replay': self._cancel.set()
+            self._stop.set()
+            state['status'] = 'stopping'
+            pump = self._pump if mode == 'live' else None
+        if pump: pump.request_stop()
+        self._publish(mode)
+        return {'session_id': key, 'mode': mode, 'status': 'stopping'}
+
+    def cancel_job(self, key):
+        with self._lock:
+            for mode, state in self._states.items():
+                if state['active'] and state['session_id'] == key:
+                    self.request_stop(mode, key, cancel=True)
+                    return True
+        return False
+
+    def close(self):
+        with self._lock:
+            self._cancel.set(); self._stop.set()
+            thread = self._thread
+        if thread and thread.is_alive():
+            thread.join(timeout=12)
+            if thread.is_alive(): raise ServiceError('stream_shutdown', 'Live/Replay worker did not finish cleanup; no success claimed', 503)
+
+    def _run(self, mode, key, options, capability, source, settings):
+        started = time.monotonic()
+        summary = {'status': 'running', 'mode': mode, 'source': source['filename'] if source else f'Live {options["network_bssid"]}',
+            'source_id': source['id'] if source else None, 'source_sha256': source['sha256'] if source else None,
+            'source_bytes': source['bytes'] if source else 0, 'samples': 0, 'predicted_samples': 0,
+            'insufficient_samples': 0, 'low_confidence_samples': 0, 'class_counts': {name: 0 for name in ID_TO_LABEL.values()},
+            'inference_time_ms': 0., 'metrics': None, 'independent_evaluation_performed': False,
+            'live_capture_performed': False, 'provenance': source['provenance'] if source else 'authorized_passive_live',
+            'capture_start_diagnostics': capability, 'network_scope_bssid': options.get('network_bssid'),
+            'compatibility': {'semantic_mapping_checksum': mapping_checksum(), 'independent_pcap_csv_parity': 'pending'},
+            'score_semantics': 'Uncalibrated classifier score, not probability of compromise'}
+        self._retained = 0
+        self._latency = PipelineLatency()
+        status, error = 'failed', None
+        try:
+            if not self.db.write('start', {'id': key}): raise AnalysisError('cancelled', 'Session cancelled before start')
+            if mode == 'live':
+                capability = self.diagnostics.capabilities(options['interface_id'], refresh=True, cancel=self._stop)
+                summary['capture_start_diagnostics'] = capability
+                self._update('live', diagnostics=capability)
+                if self._stop.is_set(): raise AnalysisError('cancelled', 'Stopped during read-only capability checks')
+                if capability['blockers']:
+                    blocker = capability['blockers'][0]
+                    raise ServiceError(blocker['code'], blocker['message'], 409)
+            self.tool.probe(feature_mapping(self.engine.schema), self._cancel)
+            if self._stop.is_set(): raise AnalysisError('cancelled', 'Session stopped before capture/replay activation')
+            self._update(mode, status='verifying_80211' if mode == 'live' else 'replaying')
+            if mode == 'live': self._live(key, options, capability, settings, summary)
+            else: self._replay(key, options, source, settings, summary)
+            if self._cancel.is_set(): raise AnalysisError('cancelled', 'Replay/Live was stopped before complete analysis')
+            if not summary['samples']: raise AnalysisError('no_observed_traffic' if mode == 'live' else 'empty_capture', 'No verified 802.11 samples observed; channel/driver/hardware cause is not assumed')
+            status = 'complete'
+        except Exception as exc:
+            status = 'cancelled' if getattr(exc, 'code', None) == 'cancelled' else 'failed'
+            error = {'code': getattr(exc, 'code', 'stream_failed'), 'message': str(exc)[:4096]}
+        finally:
+            durable = True
+            summary.update(status=status, elapsed_seconds=time.monotonic()-started, finished_at_utc=now(),
+                           retained_detections=self._retained if status == 'complete' else 0,
+                           detail_retention_policy='first_n_records; complete observed-sample counts retained in summary')
+            try: status = self.jobs._finish(key, status, summary, error)
+            except Exception as exc:
+                self._failed = True; status = 'failed'
+                durable = False
+                error = {'code': 'terminal_persistence_failed', 'message': str(exc)[:4096]}
+                with self.jobs._lock: self.jobs._failures[key] = error
+            if source: self.recordings.unpin(source['id'])
+            self.jobs.release_stream(key)
+            with self._lock:
+                self._active = None
+                self._pump = None
+                blocked = mode == 'live' and capability and capability['blockers'] and not summary['live_capture_performed'] and status == 'failed'
+                self._states[mode].update(status='blocked' if blocked else status, active=False, packet_rate=None, error=error, summary=summary,
+                                         terminal_status_durable=durable, finished_at=now())
+                if self._states[mode]['last_prediction'] is not None:
+                    if status == 'complete': self._states[mode]['last_prediction']['results_provisional'] = False
+                    else: self._states[mode]['last_prediction'] = None
+            self._publish(mode)
+            self.events.offer('job.updated', {'job_id': key, 'status': status}, key=key, mode=mode)
+
+    def _infer(self, mode, key, frame, rows, timestamps, summary, *, observed_at=None, scheduled_due=None):
+        if self._cancel.is_set(): raise AnalysisError('cancelled', 'Session cancelled')
+        result = self.engine.predict_features(frame, mode=mode)
+        predicted_at = time.monotonic()
+        summary['samples'] += result.total_samples; summary['predicted_samples'] += result.predicted_samples
+        summary['inference_time_ms'] += result.inference_time_ms
+        summary['model_checksum'] = result.model_checksum; summary['feature_schema_checksum'] = result.feature_schema_checksum
+        for prediction in result.predictions:
+            if prediction.class_id is None: summary['insufficient_samples'] += 1
+            else: summary['class_counts'][prediction.predicted_label] += 1
+            summary['low_confidence_samples'] += prediction.status == 'low_confidence'
+        progress = {'status': 'running', 'mode': mode, 'processed_samples': summary['samples'], 'fraction': None}
+        records = list(AnalysisChunk(result, tuple(rows), tuple(timestamps), (None,)*len(rows), progress).rows())
+        for row in records: row['mode'] = mode
+        appended = self.db.write('append_batch', {'id': key, 'records': records, 'progress': progress, 'summary': summary,
+            'model_checksum': result.model_checksum, 'feature_schema_checksum': result.feature_schema_checksum})
+        self._retained += appended['retained_rows']
+        if observed_at is not None:
+            self._latency.observe(observed_at, predicted_at, time.monotonic(), scheduled_due)
+            summary['latency'] = self._latency.describe(mode)
+        self.jobs.publish_alert_changes(key, mode, appended['alert_changes'])
+        last = asdict(result.predictions[-1])
+        last.update(source_row=rows[-1], source_timestamp=timestamps[-1], mode=mode, results_provisional=True)
+        self._update(mode, processed_samples=summary['samples'], last_prediction=last,
+                     class_counts=dict(summary['class_counts']), retained_rows=self._retained,
+                     insufficient_samples=summary['insufficient_samples'], low_confidence_samples=summary['low_confidence_samples'],
+                     latency=summary.get('latency'))
+        self._publish(mode)
+
+    def _live(self, key, options, capability, settings, summary):
+        archive = None; pump = None
+        started = time.monotonic()
+        last_rate_at = started; last_count = 0
+        packets = []; pending_bytes = 24; batch_at = started
+        ended_by_limit = False
+        try:
+            if options['record_capture']:
+                archive = self.storage.acquire(f'Live-{key[:8]}.pcap', 'pcap', None)
+            args = [capability['tools']['dumpcap'], '-i', capability['name'], '-P', '-q', '-s', '262144', '-B', '4',
+                    '-f', 'wlan host '+options['network_bssid'], '-a', 'duration:'+str(options['duration_seconds']), '-w', '-']
+            if options['monitor_mode']: args.insert(3, '-I')
+            pump = self.pump_factory(args, self.config, on_record=(lambda block: self.storage.append(archive, block)) if archive else None)
+            if self._stop.is_set(): raise AnalysisError('cancelled', 'Stopped before activating the capture adapter')
+            pump.start()
+            with self._lock: self._pump = pump
+            summary['live_capture_performed'] = True
+            while True:
+                if self._stop.is_set() or time.monotonic()-started >= options['duration_seconds']:
+                    ended_by_limit = not self._stop.is_set()
+                    pump.stop()
+                try:
+                    packet = pump.queue.get(timeout=.1)
+                except queue.Empty: packet = None
+                if packet:
+                    if packets and pending_bytes+len(packet.record) > self.config.stream_batch_bytes:
+                        self._live_batch(key, pump.header, packets, options, summary)
+                        packets = []; pending_bytes = 24; batch_at = time.monotonic()
+                    packets.append(packet); pending_bytes += len(packet.record)
+                now_mono = time.monotonic()
+                if packets and (len(packets) >= min(settings['batch_size'], self.config.stream_batch_rows) or now_mono-batch_at >= self.config.stream_flush_seconds):
+                    self._live_batch(key, pump.header, packets, options, summary)
+                    packets = []; pending_bytes = 24; batch_at = now_mono
+                if now_mono-last_rate_at >= 1:
+                    evidence = pump.evidence()
+                    self._update('live', packet_rate=(pump.captured-last_count)/(now_mono-last_rate_at),
+                                 rate_sampled_at=now(), dropped_packets=evidence['queue']['dropped_packets'], queue=evidence['queue'])
+                    last_rate_at, last_count = now_mono, pump.captured
+                    self._publish('live')
+                if not pump.captured and now_mono-started >= self.config.live_no_traffic_seconds:
+                    raise AnalysisError('no_observed_traffic', 'No frames observed within the startup timeout. Wrong channel, quiet traffic and hardware/driver causes remain unconfirmed.')
+                if pump.done.is_set() and pump.queue.stats()['items'] == 0: break
+            if packets: self._live_batch(key, pump.header, packets, options, summary)
+            pump.stop()
+            if pump.error:
+                error_text = pump.evidence()['stderr']
+                if getattr(pump.error, 'code', None) in ('capture_no_header', 'capture_truncated_stream'):
+                    lower = error_text.lower()
+                    if any(text in lower for text in ('permission denied', 'access is denied', 'not permitted')):
+                        raise AnalysisError('capture_permissions', 'Dumpcap explicitly reported insufficient permission: '+error_text)
+                    if 'monitor' in lower and any(text in lower for text in ('not supported', "doesn't support", 'unsupported')):
+                        raise AnalysisError('monitor_unsupported', 'Dumpcap explicitly rejected monitor mode: '+error_text)
+                    raise AnalysisError(pump.error.code, str(pump.error)+': '+error_text)
+                raise pump.error
+            if not self._stop.is_set() and not ended_by_limit and pump.child.poll() not in (None, 0):
+                raise AnalysisError('capture_process_failed', 'Dumpcap failed: '+pump.evidence()['stderr'])
+            summary['capture_evidence'] = pump.evidence()
+            summary['stop_reason'] = 'user_stop' if self._stop.is_set() else 'duration_limit' if ended_by_limit else 'capture_process_eof'
+            if archive and summary['samples'] and not self._cancel.is_set():
+                self.storage.finish(archive)
+                recording = self.recordings.register(archive, 'application_live_capture', {'capture_job_id': key,
+                    'capture_path_verified': True, 'decoded_samples': summary['samples'], 'capture_packets': pump.captured,
+                    'decoded_80211_verified': summary['samples'] == pump.captured and pump.queue.stats()['dropped_packets'] == 0,
+                    'queue_dropped_packets': pump.queue.stats()['dropped_packets']})
+                summary['recording_id'] = recording['id']
+                summary['recording_sha256'] = recording['sha256']
+                self._update('live', recording=recording)
+        except Exception as exc:
+            # Restoration can fail as well. Retain the capture failure before
+            # the finally block so cleanup cannot erase the original evidence.
+            capture_error = {'code': getattr(exc, 'code', 'stream_failed'), 'message': str(exc)[:4096]}
+            summary['capture_error'] = capture_error
+            self._update('live', capture_error=capture_error)
+            raise
+        finally:
+            cleanup_error = None
+            if pump:
+                try: pump.stop()
+                except Exception as exc: cleanup_error = exc; self._failed = True
+                summary['capture_evidence'] = pump.evidence()
+                summary['source_bytes'] = pump.captured_bytes
+                self._update('live', capture_evidence=pump.evidence(), dropped_packets=pump.queue.stats()['dropped_packets'], queue=pump.queue.stats())
+            if archive and not archive.transferred:
+                try: self.storage.discard(archive)
+                except Exception as exc: cleanup_error = exc; self._failed = True
+            if pump and pump.child is not None and options['monitor_mode']:
+                restoration = self.diagnostics.restore(capability)
+            elif pump and pump.child is not None:
+                restoration = {'status':'not_requested', 'note':'Capture did not request a monitor-mode change; no mode setter was run.'}
+            else:
+                restoration = {'status':'not_activated', 'note':'No capture process was started; no adapter restoration or mode setter was run.'}
+            summary['adapter_restoration'] = restoration
+            self._update('live', adapter_restoration=restoration)
+            if restoration['status'] == 'manual_restore_required':
+                self._failed = True
+                raise AnalysisError('adapter_restore_required', 'Capture stopped, but the original adapter mode could not be restored; see diagnostic evidence')
+            if cleanup_error: raise cleanup_error
+
+    def _live_batch(self, key, header, packets, options, summary):
+        lease = self.storage.acquire('Live-batch.pcap', 'pcap', None, reserve_bytes=self.config.stream_batch_bytes)
+        try:
+            self.storage.append(lease, header)
+            for packet in packets: self.storage.append(lease, packet.record)
+            self.storage.finish(lease)
+            cfg = AnalysisConfig(chunk_rows=self.config.stream_batch_rows, max_capture_bytes=self.config.stream_batch_bytes)
+            info = inspect_capture(lease.path, cfg, self._cancel)
+            with closing(iter_pcap_chunks(lease.path, self.engine.schema, cfg, self.tool, info, self._cancel)) as chunks:
+                offset = 0
+                for chunk in chunks:
+                    expected_frequency = options.get('frequency_mhz')
+                    if expected_frequency is not None:
+                        feature = next((x['feature'] for x in feature_mapping(self.engine.schema) if x['awid_field']=='radiotap.channel.freq'), None)
+                        observed = chunk.frame[feature].dropna().tolist() if feature else []
+                        if observed and any(x != expected_frequency for x in observed):
+                            raise AnalysisError('wrong_channel', f'Observed frequency differs from requested {expected_frequency} MHz; no channel failure is guessed from silence')
+                        self._update('live', channel_verification='confirmed' if observed else 'unknown_no_radio_frequency')
+                    selected = packets[offset:offset+len(chunk.frame)]
+                    self._infer('live', key, chunk.frame, [p.index for p in selected], [p.timestamp for p in selected], summary,
+                                observed_at=[p.arrived for p in selected])
+                    self._update('live', capture_verified=True, status='running' if not self._stop.is_set() else 'stopping')
+                    offset += len(chunk.frame)
+        finally: self.storage.discard(lease)
+
+    def _replay(self, key, options, source, settings, summary):
+        path = Path(source['path'])
+        cfg = AnalysisConfig(chunk_rows=self.config.stream_batch_rows)
+        info = inspect_capture(path, cfg, self._cancel)
+        mapping = feature_mapping(self.engine.schema)
+        rows = []; timestamps = []; indices = []; arrivals = []; deadlines = []; first = previous = None
+        started = time.monotonic(); batch_at = rate_at = started; count = emitted = last_rate_count = 0
+        fields_iterator = self.tool.iter_fields(path, mapping, self._cancel)
+        def flush():
+            nonlocal rows, timestamps, indices, arrivals, deadlines, batch_at
+            if rows:
+                self._infer('replay', key, pd.DataFrame(rows, columns=self.engine.schema.names), indices, timestamps, summary,
+                            observed_at=arrivals, scheduled_due=deadlines)
+                rows, timestamps, indices, arrivals, deadlines = [], [], [], [], []
+                batch_at = time.monotonic()
+        def publish_rate():
+            nonlocal rate_at, last_rate_count
+            measured = time.monotonic()
+            if measured-rate_at >= 1:
+                self._update('replay', packet_rate=(emitted-last_rate_count)/(measured-rate_at), rate_sampled_at=now(),
+                             rate_semantics='replayed packets in the elapsed measurement window')
+                rate_at, last_rate_count = measured, emitted
+                self._publish('replay')
+        with closing(fields_iterator):
+            for fields in fields_iterator:
+                if self._cancel.is_set(): raise AnalysisError('cancelled', 'Replay stopped')
+                if time.monotonic()-started > options['duration_seconds']: raise AnalysisError('replay_duration_limit', 'Replay duration budget reached')
+                if fields.get('_ws.malformed') or fields.get('wlan.fc.type') not in {'0','1','2'} or fields.get('frame.encap_type') not in {'20','23'}:
+                    raise AnalysisError('not_80211', 'Replay source contains malformed/non-802.11 frames; no fake features produced')
+                count += 1
+                if int(fields['frame.number']) != count or count > info.packets: raise AnalysisError('packet_count', 'Replay source frame sequence changed')
+                try: timestamp = float(fields['frame.time_epoch'])
+                except (ValueError, KeyError) as exc: raise AnalysisError('replay_time', 'Original timestamps are required for Replay') from exc
+                if not math.isfinite(timestamp) or (previous is not None and timestamp < previous):
+                    raise AnalysisError('replay_time', 'Non-monotonic/non-finite source time cannot be replayed honestly')
+                if first is None: first = timestamp
+                previous = timestamp
+                due = started + (timestamp-first)/options['speed']
+                while time.monotonic() < due:
+                    if time.monotonic()-started > options['duration_seconds']: raise AnalysisError('replay_duration_limit', 'Replay duration limit reached before source completion')
+                    if rows and time.monotonic()-batch_at >= self.config.stream_flush_seconds: flush()
+                    publish_rate()
+                    if self._cancel.wait(min(.1, max(0, due-time.monotonic()))): raise AnalysisError('cancelled', 'Replay stopped')
+                released_at = time.monotonic()
+                rows.append(extract_values(fields, mapping)); timestamps.append(fields['frame.time_epoch']); indices.append(count)
+                arrivals.append(released_at); deadlines.append(due)
+                emitted = count
+                if len(rows) >= min(settings['batch_size'], self.config.stream_batch_rows) or time.monotonic()-batch_at >= self.config.stream_flush_seconds: flush()
+                self._update('replay', source_frame=count, source_time=fields['frame.time_epoch'], total_source_frames=info.packets, speed=options['speed'])
+                publish_rate()
+            flush()
+        if count != info.packets: raise AnalysisError('packet_count', 'Replay decoded frame count differs from source structure')
+        if _input_hash(path, self._cancel, source['bytes']) != source['sha256']: raise AnalysisError('input_changed', 'Replay source changed; provisional results discarded')
+        summary['replay_speed'] = options['speed']; summary['original_timing_preserved'] = True

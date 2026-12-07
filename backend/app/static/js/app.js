@@ -1,0 +1,187 @@
+import {get, query, ApiError} from './api.js';
+import {$, $$, el, icon, loading, showError, toast, date, closeDialog} from './ui.js';
+
+const ROUTES = {
+  dashboard: ['Dashboard', () => import('./views/dashboard.js')], live: ['Live Monitoring', () => import('./views/live.js')],
+  analysis: ['Packet Analysis', () => import('./views/analysis.js')], alerts: ['Threat Alerts', () => import('./views/alerts.js')],
+  history: ['Detection History', () => import('./views/history.js')], model: ['AI Model Insights', () => import('./views/model.js')],
+  reports: ['Reports', () => import('./views/reports.js')], settings: ['Settings', () => import('./views/settings.js')],
+};
+const mobileLayout = window.matchMedia('(max-width: 800px)');
+
+class Workspace {
+  constructor() {
+    this.health = null; this.settings = null; this.model = null; this.current = null;
+    this.socketState = 'connecting'; this.socket = null; this.backoff = 1000; this.reconnect = null;
+    this.refreshTimer = null; this.pollTimer = null; this.lastHealthPoll = 0; this.upload = null; this.closed = false;
+    this.previousHash = '#/dashboard'; this.generation = 0;
+  }
+  setHealth(value) { this.health = value; this.healthError = false; this.updateShell(); this.synced(); }
+  setSettings(value) {
+    this.settings = value; document.documentElement.dataset.theme = value.theme;
+    try { localStorage.setItem('wifi-sentinel-theme', value.theme); } catch { /* optional browser preference */ }
+  }
+  synced() { $('#last-sync').textContent = 'Đồng bộ lúc ' + date(new Date().toISOString(), true); }
+  updateShell() {
+    const badge = $('#api-connection'); const text = badge.lastElementChild; const banner = $('#connection-banner');
+    if (this.healthError) { badge.className = 'connection bad'; text.textContent = 'Backend mất kết nối'; banner.hidden = false; banner.textContent = 'Chưa kết nối được backend. Dữ liệu đã tải có thể đã cũ; giao diện không thay thế bằng số liệu mẫu.'; }
+    else if (this.health) {
+      const ok = this.health.status === 'ok'; badge.className = 'connection ' + (ok ? 'good' : 'warn');
+      text.textContent = ok ? 'Backend sẵn sàng' : 'Backend cần kiểm tra';
+      banner.hidden = ok; banner.textContent = 'Backend đang báo trạng thái suy giảm. Kiểm tra tác vụ và dung lượng trước khi phân tích tiếp.';
+    }
+    $('#socket-status').textContent = this.socketState === 'connected' ? 'Events: đã kết nối' : this.socketState === 'closed' ? 'Events: đã dừng' : 'Events: kết nối lại';
+    if (this.model) {
+      $('#model-mini-title').textContent = this.model.status === 'loaded' ? 'AI Engine sẵn sàng' : 'Model chưa sẵn sàng';
+      $('#model-mini-detail').textContent = `${this.model.algorithm} · ${this.model.schema.count} đặc trưng`;
+    }
+  }
+  async loadSystem() {
+    const results = await Promise.allSettled([get('/api/health'), get('/api/settings'), get('/api/model/info')]);
+    if (results[0].status === 'fulfilled') this.setHealth(results[0].value); else { this.healthError = true; this.updateShell(); }
+    if (results[1].status === 'fulfilled') this.setSettings(results[1].value.settings);
+    if (results[2].status === 'fulfilled') { this.model = results[2].value; this.updateShell(); }
+  }
+  menu(open) {
+    const wasOpen = document.body.classList.contains('nav-open');
+    document.body.classList.toggle('nav-open', open); $('#nav-backdrop').hidden = !open;
+    $('#sidebar').inert = mobileLayout.matches && !open;
+    $('#menu-toggle').setAttribute('aria-expanded', String(open));
+    $('#menu-toggle').setAttribute('aria-label', open ? 'Đóng điều hướng' : 'Mở điều hướng');
+    if (mobileLayout.matches && open) $('#sidebar a').focus();
+    else if (mobileLayout.matches && wasOpen) $('#menu-toggle').focus();
+  }
+  async route() {
+    if (this.upload) { history.replaceState(null, '', this.previousHash); toast('Hoàn tất hoặc hủy tải file trước khi đổi màn hình.'); return; }
+    const hash = location.hash || '#/dashboard';
+    const [name, search = ''] = hash.replace(/^#\/?/, '').split('?');
+    const route = ROUTES[name];
+    if (!route) { history.replaceState(null, '', '#/dashboard'); return this.route(); }
+    this.previousHash = hash; this.menu(false); closeDialog();
+    this.current?.controller.abort(); this.current?.cleanups.forEach(fn => fn());
+    const controller = new AbortController(); const token = ++this.generation;
+    const current = {name, controller, cleanups: [], busy: false, again: false, refresh: null}; this.current = current;
+    const view = $('#view'); const errors = el('div', {class: 'page-notice', role: 'status', hidden: true}); const content = el('div');
+    view.replaceChildren(errors, content); loading(content); current.errors = errors;
+    $('#breadcrumb').textContent = route[0]; document.title = `${route[0]} · WiFi Sentinel AI`;
+    for (const item of $$('[data-route]')) {
+      if (item.dataset.route === name) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
+    }
+    try {
+      const module = await route[1](); if (token !== this.generation) return;
+      content.replaceChildren();
+      const ctx = {signal: controller.signal, params: new URLSearchParams(search),
+        get: (path, params) => get(path, params, controller.signal), cleanup: fn => current.cleanups.push(fn)};
+      current.refresh = module.mount(this, content, ctx);
+      await this.refresh();
+      if (token === this.generation) { window.scrollTo({top: 0, behavior: 'auto'}); $('#main').focus({preventScroll: true}); }
+    } catch (error) { if (!controller.signal.aborted) { errors.hidden = false; showError(errors, error, () => this.route()); } }
+  }
+  async refresh() {
+    const current = this.current;
+    if (!current?.refresh || current.controller.signal.aborted || document.hidden) return;
+    if (current.busy) { current.again = true; return; }
+    current.busy = true;
+    try {
+      await current.refresh();
+      if (this.current === current) { current.errors.hidden = true; current.errors.replaceChildren(); this.synced(); }
+    } catch (error) {
+      if (!current.controller.signal.aborted && this.current === current) { current.errors.hidden = false; showError(current.errors, error, () => this.refresh()); }
+    } finally {
+      current.busy = false;
+      if (current.again && this.current === current) { current.again = false; this.scheduleRefresh(); }
+    }
+  }
+  scheduleRefresh() {
+    if (this.refreshTimer) return;
+    this.refreshTimer = setTimeout(() => { this.refreshTimer = null; this.refresh(); }, 1000);
+  }
+  connectEvents() {
+    if (this.closed || this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return;
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(`${protocol}//${location.host}/ws/events`); this.socket = socket;
+    socket.addEventListener('open', () => { this.socketState = 'connected'; this.backoff = 1000; this.updateShell(); });
+    socket.addEventListener('message', event => {
+      if (typeof event.data !== 'string' || event.data.length > 32768) { socket.close(1009); return; }
+      let message; try { message = JSON.parse(event.data); } catch { socket.close(1008); return; }
+      if (message.type === 'heartbeat' || message.type === 'pong') return;
+      if (message.type === 'settings.updated') this.loadSystem();
+      if (message.type === 'server_stopping') socket.close(1000);
+      // Events are bounded refresh hints, never a source of predicted rows/counters.
+      if (!document.hidden) this.scheduleRefresh();
+    });
+    socket.addEventListener('close', () => {
+      if (this.socket !== socket) return;
+      this.socket = null; this.socketState = this.closed ? 'closed' : 'reconnecting'; this.updateShell();
+      if (!this.closed) {
+        clearTimeout(this.reconnect);
+        this.reconnect = setTimeout(() => this.connectEvents(), this.backoff);
+        this.backoff = Math.min(30000, this.backoff * 2);
+      }
+    });
+    socket.addEventListener('error', () => socket.close());
+  }
+  start() {
+    this.closed = false; this.connectEvents(); clearInterval(this.pollTimer);
+    this.pollTimer = setInterval(async () => {
+      if (document.hidden) return;
+      if (Date.now() - this.lastHealthPoll >= 15000) {
+        this.lastHealthPoll = Date.now();
+        try { this.setHealth(await get('/api/health')); } catch { this.healthError = true; this.updateShell(); }
+      }
+      if (this.socketState !== 'connected' || this.current?.name === 'analysis') this.scheduleRefresh();
+    }, 5000);
+  }
+  stop() {
+    this.closed = true; clearInterval(this.pollTimer); clearTimeout(this.reconnect); clearTimeout(this.refreshTimer);
+    this.pollTimer = this.reconnect = this.refreshTimer = null;
+    this.socket?.close(1000); this.current?.controller.abort();
+  }
+  async uploadFile(file, layout, onProgress, endpoint = null) {
+    if (this.upload) throw new ApiError('Đang có một lượt tải file.', 'job_capacity');
+    const kind = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'pcap';
+    const xhr = new XMLHttpRequest(); this.upload = xhr;
+    return new Promise((resolve, reject) => {
+      const finish = () => { this.upload = null; };
+      xhr.open('POST', query(endpoint || `/api/analyze/${kind}`, {filename: file.name, csv_layout: !endpoint && kind === 'csv' ? layout : null}));
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream'); xhr.timeout = 150000;
+      xhr.upload.addEventListener('progress', event => onProgress(event.lengthComputable ? event.loaded / event.total : null));
+      xhr.addEventListener('load', () => {
+        finish(); let value;
+        try { value = JSON.parse(xhr.responseText); } catch { reject(new ApiError('Backend trả phản hồi không hợp lệ.', 'response_format', xhr.status)); return; }
+        if (xhr.status === 202 || (endpoint && xhr.status === 201)) resolve(value); else reject(new ApiError(value.error?.message || 'Không nhận được file.', value.error?.code || 'upload_failed', xhr.status));
+      });
+      xhr.addEventListener('error', () => { finish(); reject(new ApiError('Không thể tải file tới backend.', 'network_error')); });
+      xhr.addEventListener('timeout', () => { finish(); reject(new ApiError('Tải file quá thời gian chờ. Kiểm tra danh sách phiên trước khi thử lại.', 'upload_timeout')); });
+      xhr.addEventListener('abort', () => { finish(); reject(new ApiError('Đã dừng tải trên trình duyệt. Nếu backend đã nhận xong, phiên vẫn có thể xuất hiện trong danh sách.', 'upload_cancelled')); });
+      xhr.send(file);
+    });
+  }
+}
+
+const app = new Workspace();
+try { const stored = localStorage.getItem('wifi-sentinel-theme'); if (stored === 'light' || stored === 'dark') document.documentElement.dataset.theme = stored; } catch { /* browser preference is optional */ }
+$('#menu-toggle').addEventListener('click', () => app.menu(!document.body.classList.contains('nav-open')));
+$('#nav-backdrop').addEventListener('click', () => app.menu(false));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') app.menu(false);
+  if (event.key === 'Tab' && mobileLayout.matches && document.body.classList.contains('nav-open')) {
+    const items = [...$$('#sidebar a'), $('#menu-toggle')];
+    const index = items.indexOf(document.activeElement);
+    if (event.shiftKey && index <= 0) { event.preventDefault(); items.at(-1).focus(); }
+    else if (!event.shiftKey && (index < 0 || index === items.length - 1)) { event.preventDefault(); items[0].focus(); }
+  }
+});
+mobileLayout.addEventListener('change', () => app.menu(false));
+$('.skip-link').addEventListener('click', event => { event.preventDefault(); $('#main').focus(); });
+window.addEventListener('hashchange', () => app.route());
+window.addEventListener('beforeunload', event => { if (app.upload) { event.preventDefault(); event.returnValue = ''; } });
+window.addEventListener('pagehide', () => app.stop());
+window.addEventListener('pageshow', event => { if (event.persisted) { app.start(); app.route(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { app.connectEvents(); app.scheduleRefresh(); } });
+document.addEventListener('click', event => {
+  if (app.upload && event.target.closest('a[href^="#/"]')) { event.preventDefault(); toast('Hoàn tất hoặc hủy tải file trước khi đổi màn hình.'); }
+});
+for (const svg of $$('svg')) { svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false'); }
+if (!location.hash) history.replaceState(null, '', '#/dashboard');
+await app.loadSystem(); await app.route(); app.start();

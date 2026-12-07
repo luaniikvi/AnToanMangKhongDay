@@ -1,0 +1,820 @@
+{
+  "schema_id": "awid2-155-v1",
+  "description": "Released AWID 2: 154 predictors plus class; zero-based positions. Not AWID3, CIC or WSN-DS.",
+  "source_evidence": [
+    {
+      "url": "https://web.archive.org/web/20170404053600id_/http://icsdweb.aegean.gr:80/awid/attributes.html",
+      "retrieved_file_sha256": "0c43131b8b2bfaa1cfe4a514abec37f626d924fefcc348736ff5fef2e5178896"
+    },
+    {
+      "url": "https://github.com/wireshark/wireshark/blob/wireshark-1.10.14/epan/dissectors/packet-ieee80211.c",
+      "retrieved_file_sha256": "b5c0c6ace722a6802cca7413a8ce5e817fb0f1a91670051e73d91e91ab009246"
+    },
+    {
+      "url": "https://github.com/wireshark/wireshark/blob/wireshark-1.12.13/epan/dissectors/packet-ieee80211.c",
+      "retrieved_file_sha256": "b805ba7a410cc32fc19cef073143b12763dd9b826d07a18c4ee25d61a501b931"
+    },
+    {
+      "url": "https://github.com/wireshark/wireshark/blob/v5.0.0/epan/dissectors/packet-ieee80211.c",
+      "retrieved_file_sha256": "7183bbc2efb2e7f8566df5ff301583b3ff4ceb41d911e4bff2e985de23b437c1"
+    },
+    {
+      "url": "https://github.com/wireshark/wireshark/blob/wireshark-1.10.14/epan/dissectors/packet-ieee80211-radiotap.c",
+      "retrieved_file_sha256": "105351049b302cb41166dd76a132d20e9c83b3777a29bd8d9772650697523743"
+    },
+    {
+      "url": "https://github.com/wireshark/wireshark/blob/v5.0.0/epan/dissectors/packet-ieee80211-radiotap.c",
+      "retrieved_file_sha256": "ce031f0b92e3ceee6336d857eb218e334956f3ffe1ff0aa9ded3f39d771fc141"
+    }
+  ],
+  "filter_references": [
+    "https://www.wireshark.org/docs/dfref/w/wlan_mgt.html",
+    "https://www.wireshark.org/docs/dfref/w/wlan.html",
+    "https://www.wireshark.org/docs/dfref/r/radiotap.html"
+  ],
+  "tshark_version_series": [
+    5,
+    0
+  ],
+  "contract_tested_version": "5.0.0",
+  "aggregation": "reject repeated values; do not select first or invent an aggregate",
+  "columns": [
+    "frame.interface_id",
+    "frame.dlt",
+    "frame.offset_shift",
+    "frame.time_epoch",
+    "frame.time_delta",
+    "frame.time_delta_displayed",
+    "frame.time_relative",
+    "frame.len",
+    "frame.cap_len",
+    "frame.marked",
+    "frame.ignored",
+    "radiotap.version",
+    "radiotap.pad",
+    "radiotap.length",
+    "radiotap.present.tsft",
+    "radiotap.present.flags",
+    "radiotap.present.rate",
+    "radiotap.present.channel",
+    "radiotap.present.fhss",
+    "radiotap.present.dbm_antsignal",
+    "radiotap.present.dbm_antnoise",
+    "radiotap.present.lock_quality",
+    "radiotap.present.tx_attenuation",
+    "radiotap.present.db_tx_attenuation",
+    "radiotap.present.dbm_tx_power",
+    "radiotap.present.antenna",
+    "radiotap.present.db_antsignal",
+    "radiotap.present.db_antnoise",
+    "radiotap.present.rxflags",
+    "radiotap.present.xchannel",
+    "radiotap.present.mcs",
+    "radiotap.present.ampdu",
+    "radiotap.present.vht",
+    "radiotap.present.reserved",
+    "radiotap.present.rtap_ns",
+    "radiotap.present.vendor_ns",
+    "radiotap.present.ext",
+    "radiotap.mactime",
+    "radiotap.flags.cfp",
+    "radiotap.flags.preamble",
+    "radiotap.flags.wep",
+    "radiotap.flags.frag",
+    "radiotap.flags.fcs",
+    "radiotap.flags.datapad",
+    "radiotap.flags.badfcs",
+    "radiotap.flags.shortgi",
+    "radiotap.datarate",
+    "radiotap.channel.freq",
+    "radiotap.channel.type.turbo",
+    "radiotap.channel.type.cck",
+    "radiotap.channel.type.ofdm",
+    "radiotap.channel.type.2ghz",
+    "radiotap.channel.type.5ghz",
+    "radiotap.channel.type.passive",
+    "radiotap.channel.type.dynamic",
+    "radiotap.channel.type.gfsk",
+    "radiotap.channel.type.gsm",
+    "radiotap.channel.type.sturbo",
+    "radiotap.channel.type.half",
+    "radiotap.channel.type.quarter",
+    "radiotap.dbm_antsignal",
+    "radiotap.antenna",
+    "radiotap.rxflags.badplcp",
+    "wlan.fc.type_subtype",
+    "wlan.fc.version",
+    "wlan.fc.type",
+    "wlan.fc.subtype",
+    "wlan.fc.ds",
+    "wlan.fc.frag",
+    "wlan.fc.retry",
+    "wlan.fc.pwrmgt",
+    "wlan.fc.moredata",
+    "wlan.fc.protected",
+    "wlan.fc.order",
+    "wlan.duration",
+    "wlan.ra",
+    "wlan.da",
+    "wlan.ta",
+    "wlan.sa",
+    "wlan.bssid",
+    "wlan.frag",
+    "wlan.seq",
+    "wlan.bar.type",
+    "wlan.ba.control.ackpolicy",
+    "wlan.ba.control.multitid",
+    "wlan.ba.control.cbitmap",
+    "wlan.bar.compressed.tidinfo",
+    "wlan.ba.bm",
+    "wlan.fcs_good",
+    "wlan_mgt.fixed.capabilities.ess",
+    "wlan_mgt.fixed.capabilities.ibss",
+    "wlan_mgt.fixed.capabilities.cfpoll.ap",
+    "wlan_mgt.fixed.capabilities.privacy",
+    "wlan_mgt.fixed.capabilities.preamble",
+    "wlan_mgt.fixed.capabilities.pbcc",
+    "wlan_mgt.fixed.capabilities.agility",
+    "wlan_mgt.fixed.capabilities.spec_man",
+    "wlan_mgt.fixed.capabilities.short_slot_time",
+    "wlan_mgt.fixed.capabilities.apsd",
+    "wlan_mgt.fixed.capabilities.radio_measurement",
+    "wlan_mgt.fixed.capabilities.dsss_ofdm",
+    "wlan_mgt.fixed.capabilities.del_blk_ack",
+    "wlan_mgt.fixed.capabilities.imm_blk_ack",
+    "wlan_mgt.fixed.listen_ival",
+    "wlan_mgt.fixed.current_ap",
+    "wlan_mgt.fixed.status_code",
+    "wlan_mgt.fixed.timestamp",
+    "wlan_mgt.fixed.beacon",
+    "wlan_mgt.fixed.aid",
+    "wlan_mgt.fixed.reason_code",
+    "wlan_mgt.fixed.auth.alg",
+    "wlan_mgt.fixed.auth_seq",
+    "wlan_mgt.fixed.category_code",
+    "wlan_mgt.fixed.htact",
+    "wlan_mgt.fixed.chanwidth",
+    "wlan_mgt.fixed.fragment",
+    "wlan_mgt.fixed.sequence",
+    "wlan_mgt.tagged.all",
+    "wlan_mgt.ssid",
+    "wlan_mgt.ds.current_channel",
+    "wlan_mgt.tim.dtim_count",
+    "wlan_mgt.tim.dtim_period",
+    "wlan_mgt.tim.bmapctl.multicast",
+    "wlan_mgt.tim.bmapctl.offset",
+    "wlan_mgt.country_info.environment",
+    "wlan_mgt.rsn.version",
+    "wlan_mgt.rsn.gcs.type",
+    "wlan_mgt.rsn.pcs.count",
+    "wlan_mgt.rsn.akms.count",
+    "wlan_mgt.rsn.akms.type",
+    "wlan_mgt.rsn.capabilities.preauth",
+    "wlan_mgt.rsn.capabilities.no_pairwise",
+    "wlan_mgt.rsn.capabilities.ptksa_replay_counter",
+    "wlan_mgt.rsn.capabilities.gtksa_replay_counter",
+    "wlan_mgt.rsn.capabilities.mfpr",
+    "wlan_mgt.rsn.capabilities.mfpc",
+    "wlan_mgt.rsn.capabilities.peerkey",
+    "wlan_mgt.tcprep.trsmt_pow",
+    "wlan_mgt.tcprep.link_mrg",
+    "wlan.wep.iv",
+    "wlan.wep.key",
+    "wlan.wep.icv",
+    "wlan.tkip.extiv",
+    "wlan.ccmp.extiv",
+    "wlan.qos.tid",
+    "wlan.qos.priority",
+    "wlan.qos.eosp",
+    "wlan.qos.ack",
+    "wlan.qos.amsdupresent",
+    "wlan.qos.buf_state_indicated",
+    "wlan.qos.bit4",
+    "wlan.qos.txop_dur_req",
+    "wlan.qos.buf_state_indicated",
+    "data.len",
+    "class"
+  ],
+  "features": [
+    {
+      "feature": "feat_7",
+      "awid_index": 7,
+      "awid_field": "frame.len",
+      "tshark_field": "frame.len",
+      "tshark_type": "FT_UINT32",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_8",
+      "awid_index": 8,
+      "awid_field": "frame.cap_len",
+      "tshark_field": "frame.cap_len",
+      "tshark_type": "FT_UINT32",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_13",
+      "awid_index": 13,
+      "awid_field": "radiotap.length",
+      "tshark_field": "radiotap.length",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_14",
+      "awid_index": 14,
+      "awid_field": "radiotap.present.tsft",
+      "tshark_field": "radiotap.present.tsft",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_15",
+      "awid_index": 15,
+      "awid_field": "radiotap.present.flags",
+      "tshark_field": "radiotap.present.flags",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_17",
+      "awid_index": 17,
+      "awid_field": "radiotap.present.channel",
+      "tshark_field": "radiotap.present.channel",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_19",
+      "awid_index": 19,
+      "awid_field": "radiotap.present.dbm_antsignal",
+      "tshark_field": "radiotap.present.dbm_antsignal",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_25",
+      "awid_index": 25,
+      "awid_field": "radiotap.present.antenna",
+      "tshark_field": "radiotap.present.antenna",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_28",
+      "awid_index": 28,
+      "awid_field": "radiotap.present.rxflags",
+      "tshark_field": "radiotap.present.rxflags",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_46",
+      "awid_index": 46,
+      "awid_field": "radiotap.datarate",
+      "tshark_field": "radiotap.datarate",
+      "tshark_type": "FT_FLOAT",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_47",
+      "awid_index": 47,
+      "awid_field": "radiotap.channel.freq",
+      "tshark_field": "radiotap.channel.freq",
+      "tshark_type": "FT_UINT32",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_49",
+      "awid_index": 49,
+      "awid_field": "radiotap.channel.type.cck",
+      "tshark_field": "radiotap.channel.flags.cck",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_50",
+      "awid_index": 50,
+      "awid_field": "radiotap.channel.type.ofdm",
+      "tshark_field": "radiotap.channel.flags.ofdm",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_60",
+      "awid_index": 60,
+      "awid_field": "radiotap.dbm_antsignal",
+      "tshark_field": "radiotap.dbm_antsignal",
+      "tshark_type": "FT_INT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_63",
+      "awid_index": 63,
+      "awid_field": "wlan.fc.type_subtype",
+      "tshark_field": "wlan.fc.type_subtype",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_65",
+      "awid_index": 65,
+      "awid_field": "wlan.fc.type",
+      "tshark_field": "wlan.fc.type",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_66",
+      "awid_index": 66,
+      "awid_field": "wlan.fc.subtype",
+      "tshark_field": "wlan.fc.subtype",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_67",
+      "awid_index": 67,
+      "awid_field": "wlan.fc.ds",
+      "tshark_field": "wlan.fc.ds",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_68",
+      "awid_index": 68,
+      "awid_field": "wlan.fc.frag",
+      "tshark_field": "wlan.fc.frag",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_69",
+      "awid_index": 69,
+      "awid_field": "wlan.fc.retry",
+      "tshark_field": "wlan.fc.retry",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_70",
+      "awid_index": 70,
+      "awid_field": "wlan.fc.pwrmgt",
+      "tshark_field": "wlan.fc.pwrmgt",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_71",
+      "awid_index": 71,
+      "awid_field": "wlan.fc.moredata",
+      "tshark_field": "wlan.fc.moredata",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_72",
+      "awid_index": 72,
+      "awid_field": "wlan.fc.protected",
+      "tshark_field": "wlan.fc.protected",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_80",
+      "awid_index": 80,
+      "awid_field": "wlan.frag",
+      "tshark_field": "wlan.frag",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_83",
+      "awid_index": 83,
+      "awid_field": "wlan.ba.control.ackpolicy",
+      "tshark_field": "wlan.ba.control.ackpolicy",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_89",
+      "awid_index": 89,
+      "awid_field": "wlan_mgt.fixed.capabilities.ess",
+      "tshark_field": "wlan.fixed.capabilities.ess",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_90",
+      "awid_index": 90,
+      "awid_field": "wlan_mgt.fixed.capabilities.ibss",
+      "tshark_field": "wlan.fixed.capabilities.ibss",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_91",
+      "awid_index": 91,
+      "awid_field": "wlan_mgt.fixed.capabilities.cfpoll.ap",
+      "mask": 524,
+      "shift": 2,
+      "ap_only": true,
+      "tshark_field": "wlan.fixed.capabilities",
+      "tshark_type": "FT_UINT16",
+      "conversion": "capability_bits"
+    },
+    {
+      "feature": "feat_92",
+      "awid_index": 92,
+      "awid_field": "wlan_mgt.fixed.capabilities.privacy",
+      "tshark_field": "wlan.fixed.capabilities.privacy",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_93",
+      "awid_index": 93,
+      "awid_field": "wlan_mgt.fixed.capabilities.preamble",
+      "tshark_field": "wlan.fixed.capabilities.short_preamble",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_94",
+      "awid_index": 94,
+      "awid_field": "wlan_mgt.fixed.capabilities.pbcc",
+      "mask": 64,
+      "shift": 0,
+      "ap_only": false,
+      "tshark_field": "wlan.fixed.capabilities",
+      "tshark_type": "FT_UINT16",
+      "conversion": "capability_bits"
+    },
+    {
+      "feature": "feat_95",
+      "awid_index": 95,
+      "awid_field": "wlan_mgt.fixed.capabilities.agility",
+      "mask": 128,
+      "shift": 0,
+      "ap_only": false,
+      "tshark_field": "wlan.fixed.capabilities",
+      "tshark_type": "FT_UINT16",
+      "conversion": "capability_bits"
+    },
+    {
+      "feature": "feat_96",
+      "awid_index": 96,
+      "awid_field": "wlan_mgt.fixed.capabilities.spec_man",
+      "tshark_field": "wlan.fixed.capabilities.spec_man",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_97",
+      "awid_index": 97,
+      "awid_field": "wlan_mgt.fixed.capabilities.short_slot_time",
+      "tshark_field": "wlan.fixed.capabilities.short_slot_time",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_98",
+      "awid_index": 98,
+      "awid_field": "wlan_mgt.fixed.capabilities.apsd",
+      "tshark_field": "wlan.fixed.capabilities.apsd",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_99",
+      "awid_index": 99,
+      "awid_field": "wlan_mgt.fixed.capabilities.radio_measurement",
+      "tshark_field": "wlan.fixed.capabilities.radio_measurement",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_100",
+      "awid_index": 100,
+      "awid_field": "wlan_mgt.fixed.capabilities.dsss_ofdm",
+      "mask": 8192,
+      "shift": 0,
+      "ap_only": false,
+      "tshark_field": "wlan.fixed.capabilities",
+      "tshark_type": "FT_UINT16",
+      "conversion": "capability_bits"
+    },
+    {
+      "feature": "feat_101",
+      "awid_index": 101,
+      "awid_field": "wlan_mgt.fixed.capabilities.del_blk_ack",
+      "mask": 16384,
+      "shift": 0,
+      "ap_only": false,
+      "tshark_field": "wlan.fixed.capabilities",
+      "tshark_type": "FT_UINT16",
+      "conversion": "capability_bits"
+    },
+    {
+      "feature": "feat_102",
+      "awid_index": 102,
+      "awid_field": "wlan_mgt.fixed.capabilities.imm_blk_ack",
+      "mask": 32768,
+      "shift": 0,
+      "ap_only": false,
+      "tshark_field": "wlan.fixed.capabilities",
+      "tshark_type": "FT_UINT16",
+      "conversion": "capability_bits"
+    },
+    {
+      "feature": "feat_103",
+      "awid_index": 103,
+      "awid_field": "wlan_mgt.fixed.listen_ival",
+      "tshark_field": "wlan.fixed.listen_ival",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_105",
+      "awid_index": 105,
+      "awid_field": "wlan_mgt.fixed.status_code",
+      "tshark_field": "wlan.fixed.status_code",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_107",
+      "awid_index": 107,
+      "awid_field": "wlan_mgt.fixed.beacon",
+      "tshark_field": "wlan.fixed.beacon",
+      "tshark_type": "FT_UINT32",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_108",
+      "awid_index": 108,
+      "awid_field": "wlan_mgt.fixed.aid",
+      "tshark_field": "wlan.fixed.aid",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_109",
+      "awid_index": 109,
+      "awid_field": "wlan_mgt.fixed.reason_code",
+      "tshark_field": "wlan.fixed.reason_code",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_110",
+      "awid_index": 110,
+      "awid_field": "wlan_mgt.fixed.auth.alg",
+      "tshark_field": "wlan.fixed.auth.alg",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_111",
+      "awid_index": 111,
+      "awid_field": "wlan_mgt.fixed.auth_seq",
+      "tshark_field": "wlan.fixed.auth_seq",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_112",
+      "awid_index": 112,
+      "awid_field": "wlan_mgt.fixed.category_code",
+      "tshark_field": "wlan.fixed.category_code",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_114",
+      "awid_index": 114,
+      "awid_field": "wlan_mgt.fixed.chanwidth",
+      "tshark_field": "wlan.fixed.chanwidth",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_116",
+      "awid_index": 116,
+      "awid_field": "wlan_mgt.fixed.sequence",
+      "tshark_field": "wlan.fixed.ssc.sequence",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_119",
+      "awid_index": 119,
+      "awid_field": "wlan_mgt.ds.current_channel",
+      "tshark_field": "wlan.ds.current_channel",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_120",
+      "awid_index": 120,
+      "awid_field": "wlan_mgt.tim.dtim_count",
+      "tshark_field": "wlan.tim.dtim_count",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_121",
+      "awid_index": 121,
+      "awid_field": "wlan_mgt.tim.dtim_period",
+      "tshark_field": "wlan.tim.dtim_period",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_122",
+      "awid_index": 122,
+      "awid_field": "wlan_mgt.tim.bmapctl.multicast",
+      "tshark_field": "wlan.tim.bmapctl.multicast",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_123",
+      "awid_index": 123,
+      "awid_field": "wlan_mgt.tim.bmapctl.offset",
+      "tshark_field": "wlan.tim.bmapctl.offset",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_124",
+      "awid_index": 124,
+      "awid_field": "wlan_mgt.country_info.environment",
+      "tshark_field": "wlan.country_info.environment",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_125",
+      "awid_index": 125,
+      "awid_field": "wlan_mgt.rsn.version",
+      "tshark_field": "wlan.rsn.version",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_126",
+      "awid_index": 126,
+      "awid_field": "wlan_mgt.rsn.gcs.type",
+      "tshark_field": "wlan.rsn.gcs.type",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_127",
+      "awid_index": 127,
+      "awid_field": "wlan_mgt.rsn.pcs.count",
+      "tshark_field": "wlan.rsn.pcs.count",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_128",
+      "awid_index": 128,
+      "awid_field": "wlan_mgt.rsn.akms.count",
+      "tshark_field": "wlan.rsn.akms.count",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_130",
+      "awid_index": 130,
+      "awid_field": "wlan_mgt.rsn.capabilities.preauth",
+      "tshark_field": "wlan.rsn.capabilities.preauth",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_131",
+      "awid_index": 131,
+      "awid_field": "wlan_mgt.rsn.capabilities.no_pairwise",
+      "tshark_field": "wlan.rsn.capabilities.no_pairwise",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_132",
+      "awid_index": 132,
+      "awid_field": "wlan_mgt.rsn.capabilities.ptksa_replay_counter",
+      "tshark_field": "wlan.rsn.capabilities.ptksa_replay_counter",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_133",
+      "awid_index": 133,
+      "awid_field": "wlan_mgt.rsn.capabilities.gtksa_replay_counter",
+      "tshark_field": "wlan.rsn.capabilities.gtksa_replay_counter",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_134",
+      "awid_index": 134,
+      "awid_field": "wlan_mgt.rsn.capabilities.mfpr",
+      "tshark_field": "wlan.rsn.capabilities.mfpr",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_135",
+      "awid_index": 135,
+      "awid_field": "wlan_mgt.rsn.capabilities.mfpc",
+      "tshark_field": "wlan.rsn.capabilities.mfpc",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_136",
+      "awid_index": 136,
+      "awid_field": "wlan_mgt.rsn.capabilities.peerkey",
+      "tshark_field": "wlan.rsn.capabilities.peerkey",
+      "tshark_type": "FT_BOOLEAN",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_137",
+      "awid_index": 137,
+      "awid_field": "wlan_mgt.tcprep.trsmt_pow",
+      "tshark_field": "wlan.tpcrep.trsmt_pow",
+      "tshark_type": "FT_INT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_138",
+      "awid_index": 138,
+      "awid_field": "wlan_mgt.tcprep.link_mrg",
+      "tshark_field": "wlan.tpcrep.link_mrg",
+      "tshark_type": "FT_INT8",
+      "conversion": "legacy_tpc_margin",
+      "alternate_field": "wlan.tpcrep.reserved",
+      "alternate_type": "FT_INT8"
+    },
+    {
+      "feature": "feat_140",
+      "awid_index": 140,
+      "awid_field": "wlan.wep.key",
+      "tshark_field": "wlan.wep.key",
+      "tshark_type": "FT_UINT8",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_142",
+      "awid_index": 142,
+      "awid_field": "wlan.tkip.extiv",
+      "tshark_field": "wlan.tkip.extiv",
+      "tshark_type": "FT_STRING",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_143",
+      "awid_index": 143,
+      "awid_field": "wlan.ccmp.extiv",
+      "tshark_field": "wlan.ccmp.extiv",
+      "tshark_type": "FT_STRING",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_144",
+      "awid_index": 144,
+      "awid_field": "wlan.qos.tid",
+      "tshark_field": "wlan.qos.tid",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_145",
+      "awid_index": 145,
+      "awid_field": "wlan.qos.priority",
+      "tshark_field": "wlan.qos.priority",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_147",
+      "awid_index": 147,
+      "awid_field": "wlan.qos.ack",
+      "tshark_field": "wlan.qos.ack",
+      "tshark_type": "FT_UINT16",
+      "conversion": "scalar"
+    },
+    {
+      "feature": "feat_153",
+      "awid_index": 153,
+      "awid_field": "data.len",
+      "tshark_field": "data.len",
+      "tshark_type": "FT_INT32",
+      "conversion": "scalar"
+    }
+  ]
+}

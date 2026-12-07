@@ -1,0 +1,220 @@
+"""One analysis thread, bounded admission including uploads and queued jobs."""
+
+from contextlib import closing
+from dataclasses import dataclass, replace
+import queue
+import threading
+import time
+import uuid
+
+from ..core.analysis_errors import AnalysisError
+from ..core.analysis_types import AnalysisConfig, check_cancel
+from ..core.file_analysis import FileAnalyzer
+from ..database.store import encode
+from .errors import ServiceError
+
+
+DEFAULT_SETTINGS = {"confidence_threshold": .6, "batch_size": 512, "theme": "dark", "page_size": 50}
+
+
+@dataclass(slots=True)
+class Job:
+    slot: str
+    lease: object
+    layout: str
+    cancel: threading.Event
+    metadata_bytes: int
+
+
+class JobManager:
+    def __init__(self, config, engine, db, storage, events):
+        self.config, self.engine, self.db, self.storage, self.events = config, engine, db, storage, events
+        self._lock = threading.RLock()
+        self._slots = set()
+        self._jobs = {}
+        self._failures = {}
+        self._metadata_bytes = 0
+        self._queue = queue.Queue(maxsize=config.max_jobs)
+        self._closing = False
+        self._stream = None
+        self.settings = dict(DEFAULT_SETTINGS)
+        self.analyzer = FileAnalyzer(engine, AnalysisConfig(chunk_rows=512), config.tshark_path)
+        self._thread = threading.Thread(target=self._serve, name="file-analysis-worker", daemon=True)
+
+    def start(self, settings=None):
+        self.settings = dict(settings or DEFAULT_SETTINGS)
+        self.engine.config = replace(self.engine.config, confidence_threshold=self.settings["confidence_threshold"], batch_size=self.settings["batch_size"])
+        self._thread.start()
+
+    def reserve(self):
+        with self._lock:
+            if self._closing or self._failures:
+                raise ServiceError("analysis_unavailable", "Analysis service is stopping or has an unresolved persistence failure", 503)
+            if self._stream is not None: raise ServiceError('stream_busy', 'Stop Live/Replay before submitting file jobs', 409)
+            if len(self._slots) >= self.config.max_jobs:
+                raise ServiceError("job_capacity", "Analysis/upload capacity reached; wait for an existing job", 429)
+            slot = uuid.uuid4().hex
+            self._slots.add(slot)
+            return slot
+
+    def release(self, slot):
+        with self._lock: self._slots.discard(slot)
+
+    def reserve_stream(self, key):
+        with self._lock:
+            if self._closing or self._failures: raise ServiceError('analysis_unavailable', 'Analysis persistence/service unavailable', 503)
+            if self._stream is not None or self._slots: raise ServiceError('stream_busy', 'Wait for all jobs/uploads or the active Live/Replay session', 409)
+            self._stream = key
+            return dict(self.settings)
+
+    def release_stream(self, key):
+        with self._lock:
+            if self._stream == key: self._stream = None
+
+    def submit(self, slot, lease, layout):
+        with self._lock:
+            if slot not in self._slots or self._closing:
+                raise ServiceError("analysis_unavailable", "Upload admission has expired", 503)
+            payload = {"id": lease.id, "filename": lease.filename, "kind": lease.kind,
+                "source_bytes": lease.written, "input_path": str(lease.path), "csv_layout": layout,
+                "settings": dict(self.settings)}
+            metadata_bytes = len(encode(payload).encode("utf8"))
+            if metadata_bytes > self.config.job_metadata_bytes or self._metadata_bytes + metadata_bytes > self.config.job_queue_bytes:
+                raise ServiceError("job_capacity", "Job metadata byte budget reached", 429)
+            self.db.write("create_job", payload)
+            job = Job(slot, lease, layout, threading.Event(), metadata_bytes)
+            self._jobs[lease.id] = job
+            self._metadata_bytes += metadata_bytes
+            lease.transferred = True
+            self._queue.put_nowait(job)  # capacity includes uploads: a reserved slot guarantees this fits
+        self.events.offer("job.updated", {"job_id": lease.id, "status": "queued"}, key=lease.id, mode="offline")
+        return lease.id
+
+    def update_settings(self, values):
+        with self._lock:
+            if self._slots or self._stream is not None:
+                raise ServiceError("settings_busy", "Wait for uploads and jobs to finish before changing inference settings", 409)
+            self.db.write("settings", values)
+            self.settings = dict(values)
+            self.engine.config = replace(self.engine.config, confidence_threshold=values["confidence_threshold"], batch_size=values["batch_size"])
+        self.events.offer("settings.updated", {"settings": values})
+        return dict(values)
+
+    def cancel(self, key):
+        self.db.write("cancel", {"id": key})
+        with self._lock:
+            job = self._jobs.get(key)
+            if job: job.cancel.set()
+        self.events.offer("job.cancel_requested", {"job_id": key}, key=key, mode="offline")
+
+    def stats(self):
+        with self._lock:
+            return {"admitted_uploads_and_jobs": len(self._slots), "capacity": self.config.max_jobs,
+                    'stream_active': self._stream is not None,
+                    "queued_jobs": self._queue.qsize(), "analysis_workers": 1,
+                    "metadata_bytes": self._metadata_bytes, "metadata_budget_bytes": self.config.job_queue_bytes,
+                    "worker_alive": self._thread.is_alive(), "persistence_failures": len(self._failures)}
+
+    def overlay(self, record):
+        with self._lock:
+            error = self._failures.get(record["id"])
+        if error:
+            return {**record, "status": "failed", "persisted_status": record["status"],
+                    "terminal_status_durable": False, "results_provisional": True, "error": error}
+        return {**record, "terminal_status_durable": True}
+
+    def stop(self):
+        with self._lock:
+            self._closing = True
+            for job in self._jobs.values(): job.cancel.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=10)
+            if self._thread.is_alive():
+                raise ServiceError("analysis_shutdown", "Analysis worker has not stopped; cleanup cannot be claimed complete", 503)
+
+    def _finish(self, key, status, summary, error):
+        for attempt in range(5):
+            try:
+                result = self.db.write("finish", {"id": key, "status": status, "summary": summary, "error": error})
+                self.events.offer('alerts.changed', {'job_id': key, 'reason': 'evidence_finalized', 'analysis_status': result},
+                                  key='alerts.'+key, mode=summary.get('mode', 'offline'))
+                return result
+            except ServiceError as exc:
+                if exc.code != "database_busy" or attempt == 4: raise
+                time.sleep(.05)
+
+    def _serve(self):
+        while True:
+            try:
+                job = self._queue.get(timeout=.1)
+            except queue.Empty:
+                if self._closing: return
+                continue
+            self._run(job)
+
+    def _run(self, job):
+        key = job.lease.id
+        run = None
+        summary = {"mode": "offline", "samples": 0, "source_bytes": job.lease.written}
+        retained = 0
+        status, error = "failed", None
+        try:
+            check_cancel(job.cancel)
+            if not self.db.write("start", {"id": key}):
+                raise AnalysisError("cancelled", "Job was cancelled before analysis started")
+            self.events.offer("job.updated", {"job_id": key, "status": "running"}, key=key, mode="offline")
+            # The engine is shared; only the layout changes per run, not the model.
+            analyzer = self.analyzer
+            if analyzer.config.csv_layout != job.layout:
+                analyzer.config = replace(analyzer.config, csv_layout=job.layout)
+            run = analyzer.run(job.lease.path, kind=job.lease.kind, cancel=job.cancel)
+            last_update = 0.0
+            with closing(run.iter_chunks()) as chunks:
+                for chunk in chunks:
+                    check_cancel(job.cancel)
+                    # All observed predictions reach the bounded policy, even
+                    # after detailed history retention fills. No second model.
+                    records = list(chunk.rows())
+                    if records or time.monotonic() - last_update >= 1:
+                        appended = self.db.write("append_batch", {"id": key, "records": records, "progress": chunk.progress,
+                            "model_checksum": chunk.inference.model_checksum,
+                            "feature_schema_checksum": chunk.inference.feature_schema_checksum})
+                        retained += appended['retained_rows']
+                        self.publish_alert_changes(key, 'offline', appended['alert_changes'])
+                        last_update = time.monotonic()
+                        self.events.offer("job.progress", {"job_id": key, **chunk.progress}, key=key, mode="offline")
+            check_cancel(job.cancel)
+            summary = run.summary
+            status = "complete"
+        except Exception as exc:
+            if run is not None: summary = run.summary
+            status = "cancelled" if getattr(exc, "code", None) == "cancelled" else "failed"
+            error = {"code": getattr(exc, "code", "analysis_failed"), "message": str(exc)[:4096]}
+        finally:
+            summary["source"] = job.lease.filename
+            summary["mode"] = "offline"
+            summary["input_copy_retained"] = False
+            summary["retained_detections"] = retained if status == "complete" else 0
+            summary["detail_retention_policy"] = "first_n_records; full-file counts remain in this summary"
+            try:
+                status = self._finish(key, status, summary, error)
+            except Exception as exc:
+                status = "failed"
+                error = {"code": "terminal_persistence_failed", "message": str(exc)[:4096]}
+                with self._lock: self._failures[key] = error
+            try:
+                self.storage.discard(job.lease)
+            except Exception as exc:
+                with self._lock:
+                    self._failures[key] = {"code": "upload_cleanup_failed", "message": str(exc)[:4096]}
+            with self._lock:
+                self._jobs.pop(key, None)
+                self._metadata_bytes -= job.metadata_bytes
+                self._slots.discard(job.slot)
+            self.events.offer("job.updated", {"job_id": key, "status": status, "retained_rows": retained if status == "complete" else 0,
+                                               "error": error}, key=key, mode="offline")
+
+    def publish_alert_changes(self, key, mode, changes):
+        if changes['count']:
+            self.events.offer('alerts.changed', {'job_id': key, **changes, 'evidence_status': 'provisional'},
+                              key='alerts.'+key, mode=mode)

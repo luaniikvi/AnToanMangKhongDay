@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="WiFi Sentinel AI — không gian phân tích an ninh Wi-Fi trên máy của bạn.">
+  <title>Dashboard · WiFi Sentinel AI</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/vendor/chart.umd.4.6.2.js"></script>
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Bỏ qua điều hướng</a>
+  <div class="nav-backdrop" id="nav-backdrop" hidden></div>
+  <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
+    <a class="brand" href="#/dashboard" aria-label="WiFi Sentinel AI — Dashboard">
+      <span class="brand-mark"><svg aria-hidden="true"><use href="/static/icons.svg#shield"></use></svg></span>
+      <span><strong>WiFi Sentinel<span class="brand-ai">AI</span></strong><small>SECURITY OPERATIONS</small></span>
+    </a>
+    <div class="nav-label">WORKSPACE</div>
+    <nav id="primary-nav">
+      <a href="#/dashboard" data-route="dashboard"><svg><use href="/static/icons.svg#dashboard"></use></svg><span>Dashboard</span></a>
+      <a href="#/live" data-route="live"><svg><use href="/static/icons.svg#radio"></use></svg><span>Live Monitoring</span></a>
+      <a href="#/analysis" data-route="analysis"><svg><use href="/static/icons.svg#scan"></use></svg><span>Packet Analysis</span></a>
+      <a href="#/alerts" data-route="alerts"><svg><use href="/static/icons.svg#alert"></use></svg><span>Threat Alerts</span></a>
+      <a href="#/history" data-route="history"><svg><use href="/static/icons.svg#history"></use></svg><span>Detection History</span></a>
+      <a href="#/model" data-route="model"><svg><use href="/static/icons.svg#model"></use></svg><span>AI Model Insights</span></a>
+      <a href="#/reports" data-route="reports"><svg><use href="/static/icons.svg#report"></use></svg><span>Reports</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <a class="settings-link" href="#/settings" data-route="settings"><svg><use href="/static/icons.svg#settings"></use></svg><span>Settings</span></a>
+      <a class="model-mini" href="#/model"><span class="model-mini-icon"><svg><use href="/static/icons.svg#chip"></use></svg></span><span><strong id="model-mini-title">Đang kết nối model</strong><small id="model-mini-detail">Chờ thông tin backend</small></span></a>
+      <div class="local-footer"><svg><use href="/static/icons.svg#lock"></use></svg> Local-first · Dữ liệu trên máy</div>
+    </div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar">
+      <div class="topbar-left"><button class="icon-button mobile-menu" id="menu-toggle" aria-label="Mở điều hướng" aria-controls="sidebar" aria-expanded="false"><svg><use href="/static/icons.svg#menu"></use></svg></button><span class="workspace-label">Security workspace</span><span class="breadcrumb-divider">/</span><span id="breadcrumb">Dashboard</span></div>
+      <div class="topbar-right"><span class="connection" id="api-connection" role="status"><span class="status-dot"></span><span>Đang kết nối</span></span><span class="socket-status" id="socket-status">Events: chờ kết nối</span><span class="local-avatar" title="Không gian làm việc local"><svg><use href="/static/icons.svg#shield"></use></svg></span></div>
+    </header>
+    <div class="connection-banner" id="connection-banner" role="status" hidden></div>
+    <main id="main" tabindex="-1"><div id="view" aria-live="off"><div class="initial-state"><span class="spinner"></span><p>Đang kết nối không gian phân tích…</p></div></div></main>
+    <footer class="workspace-footer"><span>WiFi Sentinel AI <span class="footer-separator">·</span> Local security analysis</span><span id="last-sync">Chưa đồng bộ</span></footer>
+  </div>
+  <div id="toasts" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+  <dialog id="app-dialog" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
+  <noscript><div class="noscript">Ứng dụng cần JavaScript để kết nối backend và hiển thị kết quả.</div></noscript>
+</body>
+</html>

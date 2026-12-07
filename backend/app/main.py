@@ -1,0 +1,560 @@
+"""Local API, SOC UI and evidence-based triage. Startup never trains/captures."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from functools import partial
+import logging
+from pathlib import Path
+import time
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+import anyio
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import FileResponse, JSONResponse
+from starlette.staticfiles import StaticFiles
+
+from .api.guard import LocalGuard
+from .api.presentation import router as presentation_router
+from .api.schemas import AlertCreate, AlertStatus, AlertUpdate, AlertOrigin, EvidenceStatus, CaptureStart, JobStatus, Mode, PredictionStatus, ReplayStart, ReportCreate, ReportFormat, ReportScope, Settings, Severity, StreamStop
+from .core.analysis_errors import AnalysisError
+from .core.inference import get_inference_engine
+from .database.store import Store
+from .server_config import ServerConfig
+from .services.errors import ServiceError
+from .services.events import EventHub, wire
+from .services.jobs import JobManager
+from .services.process_lock import ProcessLock
+from .services.reports import Reports
+from .services.pdf_report import capabilities as report_capabilities
+from .services.defense import recommendations
+from .core.threat_policy import policy_info
+from .services.storage import Storage
+from .services.recordings import Recordings
+from .services.streaming import Streaming
+
+log = logging.getLogger("wifi_sentinel")
+Limit = Annotated[int, Query(ge=1, le=200)]
+Offset = Annotated[int, Query(ge=0, le=1_000_000)]
+
+
+def timestamp(value):
+    if value is None: return None
+    if value.tzinfo is None:
+        raise ServiceError("time_filter", "Time filters require an explicit timezone", 422)
+    return value.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+
+class Runtime:
+    def __init__(self, config, engine):
+        self.config, self.engine = config, engine
+        self.db = Store(config)
+        self.storage = None
+        self.jobs = None
+        self.events = EventHub(config)
+        self.reports = None
+        self.recordings = None
+        self.streaming = None
+        self.io_slots = asyncio.Semaphore(4)
+        self.started = time.monotonic()
+        self._dashboard = None
+        self._dashboard_time = 0.0
+        self.maintenance_task = None
+
+    async def work(self, function, *args, **kwargs):
+        async with self.io_slots:
+            return await asyncio.to_thread(partial(function, *args, **kwargs))
+
+    async def dashboard(self):
+        if self._dashboard is None or time.monotonic() - self._dashboard_time >= 1:
+            self._dashboard = await self.work(self.db.read, "dashboard")
+            self._dashboard_time = time.monotonic()
+        live = self.streaming.status('live') if self.streaming else None
+        replay = self.streaming.status('replay') if self.streaming else None
+        current = live if live and live['active'] else replay if replay and replay['active'] else None
+        return {**self._dashboard, "resource_state": self.jobs.stats(),
+                'current_stream': current, 'packet_rate': live['packet_rate'] if live and live['active'] else None,
+                'live_monitoring': live['status'] if live else 'initializing'}
+
+    def invalidate(self):
+        self._dashboard_time = 0
+
+    async def maintenance(self):
+        try:
+            while True:
+                await asyncio.sleep(30)
+                try:
+                    result = await self.work(self.db.write, "maintenance")
+                    if result["pruned_jobs"]:
+                        self.invalidate()
+                        self.events.offer("history.changed", result)
+                except ServiceError as exc:
+                    log.warning("Database maintenance deferred: %s", exc.code)
+        except asyncio.CancelledError:
+            return
+
+
+class PinnedReportResponse(FileResponse):
+    def __init__(self, path, storage, **kwargs):
+        self.storage = storage
+        self.report_path = path
+        super().__init__(path, **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        self.storage.pin(self.report_path)
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.storage.unpin(self.report_path)
+
+
+def create_app(config: ServerConfig | None = None, *, engine=None):
+    config = config or ServerConfig()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        lock = ProcessLock(config.runtime_dir)
+        runtime = Runtime(config, engine or get_inference_engine())
+        acquired = False
+        db_started = False
+        try:
+            await runtime.work(lock.acquire)
+            acquired = True
+            await runtime.work(runtime.db.start)
+            db_started = True
+            runtime.storage = await runtime.work(Storage, config)
+            recovery = await runtime.work(runtime.db.write, "recover")
+            await runtime.work(runtime.db.write, "maintenance")
+            await runtime.work(runtime.storage.recover, recovery["inputs"])
+            runtime.recordings = Recordings(config, runtime.db, runtime.storage)
+            await runtime.work(runtime.recordings.recover)
+            runtime.reports = Reports(config, runtime.db, runtime.storage, runtime.events)
+            await runtime.work(runtime.reports.recover, recovery["building_reports"])
+            await runtime.work(runtime.engine.load)
+            saved = await runtime.work(runtime.db.read, "settings")
+            settings = Settings.model_validate(saved or {}).model_dump()
+            await runtime.work(runtime.db.write, "settings", settings)
+            runtime.jobs = JobManager(config, runtime.engine, runtime.db, runtime.storage, runtime.events)
+            await runtime.work(runtime.jobs.start, settings)
+            runtime.streaming = Streaming(config, runtime.engine, runtime.db, runtime.storage, runtime.jobs, runtime.recordings, runtime.events)
+            info = await runtime.work(runtime.engine.model_info)
+            await runtime.work(runtime.db.write, "model", {"checksum": info["checksums"]["wifi_ids_lgbm.pkl"], "info": info})
+            runtime.events.start()
+            runtime.maintenance_task = asyncio.create_task(runtime.maintenance(), name="database-maintenance")
+            app.state.runtime = runtime
+            yield
+        finally:
+            if runtime.maintenance_task is not None:
+                runtime.maintenance_task.cancel()
+                await runtime.maintenance_task
+            try:
+                try:
+                    if runtime.streaming is not None: await runtime.work(runtime.streaming.close)
+                finally:
+                    if runtime.jobs is not None: await runtime.work(runtime.jobs.stop)
+            finally:
+                try:
+                    await runtime.events.close()
+                finally:
+                    try:
+                        if db_started or runtime.db._thread.is_alive(): await runtime.work(runtime.db.close)
+                    finally:
+                        if acquired: await runtime.work(lock.close)
+
+    # No CDN-backed Swagger/ReDoc UI in this local-first API-only phase.
+    app = FastAPI(title="WiFi Sentinel AI", version="0.7.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(CORSMiddleware, allow_origins=list(config.origins), allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Content-Type"], expose_headers=["Content-Disposition"])
+    app.add_middleware(LocalGuard, config=config)
+    static_root = Path(__file__).with_name("static")
+    app.mount("/static", StaticFiles(directory=static_root), name="static")
+    app.include_router(presentation_router)
+
+    @app.exception_handler(ServiceError)
+    async def service_error(request, exc):
+        return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status)
+
+    @app.exception_handler(AnalysisError)
+    async def source_error(request, exc):
+        return JSONResponse({'error': {'code': exc.code, 'message': str(exc)[:4096]}}, status_code=422)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        details = [{"loc": list(error["loc"]), "message": error["msg"][:256], "type": error["type"]} for error in exc.errors()[:10]]
+        return JSONResponse({"error": {"code": "validation_error", "message": "Request validation failed", "details": details}}, status_code=422)
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request, exc):
+        log.error("Backend request failed", exc_info=exc)
+        return JSONResponse({"error": {"code": "internal_error", "message": "Request failed; no prediction or success was fabricated"}}, status_code=500)
+
+    def runtime(request):
+        return request.app.state.runtime
+
+    @app.get("/")
+    async def root():
+        return FileResponse(static_root / "index.html", media_type="text/html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api")
+    async def api_metadata():
+        return {"application": "WiFi Sentinel AI", "phase": 7, "api_schema": "/openapi.json", "dashboard_ui": "/"}
+
+    @app.get("/api/health")
+    async def health(request: Request):
+        rt = runtime(request)
+        database = await rt.work(rt.db.stats)
+        storage = await rt.work(rt.storage.stats)
+        jobs = rt.jobs.stats()
+        live, replay = rt.streaming.status('live'), rt.streaming.status('replay')
+        current_mode = 'live' if live['active'] else 'replay' if replay['active'] else 'offline'
+        return {"status": "degraded" if jobs["persistence_failures"] or rt.streaming._failed else "ok", "phase": 7, "mode": current_mode,
+                "uptime_seconds": time.monotonic() - rt.started, "model_loaded": True, "database": database,
+                "storage": storage, "jobs": jobs, "websocket": rt.events.stats(),
+                "features": {"frontend": True, "csv": True, "pcap": True, "websocket": True, "manual_review_alerts": True,
+                             "automatic_alert_policy": True, "live": True, "replay": True, 'pdf_reports':report_capabilities()['pdf']},
+                'capture_path_verified': rt.streaming.status('live')['capture_verified']}
+
+    @app.get("/api/model/info")
+    async def model_info(request: Request):
+        rt = runtime(request)
+        return await rt.work(rt.engine.model_info)
+
+    @app.get("/api/model/metrics")
+    async def model_metrics(request: Request):
+        rt = runtime(request)
+        info = await rt.work(rt.engine.model_info)
+        return {"source": "saved_training_metadata", "recorded": info["recorded_training_metadata"],
+                "independent_evaluation_performed": False, "current_network_accuracy": None}
+
+    async def upload(request, filename, kind, layout, *, recording=False):
+        rt = runtime(request)
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+        if content_type not in {"application/octet-stream", "application/vnd.tcpdump.pcap", "application/x-pcapng", "text/csv"}:
+            raise ServiceError("content_type", "Send the raw file body, not JSON or multipart/form-data", 415)
+        if request.headers.get("content-encoding", "identity") != "identity":
+            raise ServiceError("content_encoding", "Compressed upload bodies are not accepted", 415)
+        declared = int(request.headers["content-length"]) if "content-length" in request.headers else None
+        slot = rt.jobs.reserve()
+        lease = None
+        try:
+            lease = await rt.work(rt.storage.acquire, filename, kind, declared)
+            stream = request.stream()
+            try:
+                async with asyncio.timeout(config.upload_timeout_seconds):
+                    while True:
+                        try:
+                            chunk = await asyncio.wait_for(anext(stream), timeout=config.upload_idle_seconds)
+                        except StopAsyncIteration:
+                            break
+                        if chunk: await rt.work(rt.storage.append, lease, chunk)
+            except asyncio.TimeoutError as exc:
+                raise ServiceError("upload_timeout", "Upload exceeded the idle/total timeout; temporary copy discarded", 408) from exc
+            finally:
+                await stream.aclose()
+            await rt.work(rt.storage.finish, lease)
+            # Once handoff begins, finish it even if the HTTP caller disconnects.
+            task = asyncio.create_task(rt.work(rt.recordings.register, lease) if recording else rt.work(rt.jobs.submit, slot, lease, layout))
+            try:
+                key = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+            rt.invalidate()
+            if recording:
+                rt.events.offer('sources.updated', {'source_id': key['id']}, mode='replay')
+                return key
+            return {"id": key, "session_id": key, "mode": "offline", "job_url": f"/api/analysis/jobs/{key}"}
+        finally:
+            if lease is None or not lease.transferred:
+                if lease is not None: await rt.work(rt.storage.discard, lease)
+                rt.jobs.release(slot)
+            elif recording: rt.jobs.release(slot)
+
+    binary_body = {"requestBody": {"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}}
+
+    @app.post("/api/analyze/csv", status_code=202, openapi_extra=binary_body)
+    async def analyze_csv(request: Request, filename: Annotated[str, Query(min_length=1, max_length=200)],
+                          csv_layout: Literal["awid", "features"] = "awid"):
+        return await upload(request, filename, "csv", csv_layout)
+
+    @app.post("/api/analyze/pcap", status_code=202, openapi_extra=binary_body)
+    async def analyze_pcap(request: Request, filename: Annotated[str, Query(min_length=1, max_length=200)]):
+        return await upload(request, filename, "pcap", "awid")
+
+    @app.post('/api/replay/sources', status_code=201, openapi_extra=binary_body)
+    async def add_recorded_source(request: Request, filename: Annotated[str, Query(min_length=1, max_length=200)]):
+        return await upload(request, filename, 'pcap', 'awid', recording=True)
+
+    @app.get('/api/replay/sources')
+    async def recorded_sources(request: Request, limit: Limit = 50, offset: Offset = 0):
+        return await runtime(request).work(runtime(request).db.read, 'sources', {'limit': limit, 'offset': offset})
+
+    @app.delete('/api/replay/sources/{key}')
+    async def remove_recorded_source(request: Request, key: UUID):
+        rt = runtime(request)
+        await rt.work(rt.recordings.remove, key.hex)
+        rt.events.offer('sources.updated', {'source_id': key.hex}, mode='replay')
+        return {'id': key.hex, 'deleted': True}
+
+    @app.get("/api/analysis/jobs")
+    async def jobs(request: Request, limit: Limit = 50, offset: Offset = 0, status: JobStatus | None = None, mode: Mode | None = None):
+        rt = runtime(request)
+        result = await rt.work(rt.db.read, "jobs", {"limit": limit, "offset": offset, "status": status, "mode": mode})
+        result["items"] = [rt.jobs.overlay(row) for row in result["items"]]
+        return result
+
+    @app.get("/api/analysis/jobs/{key}")
+    async def job(request: Request, key: UUID):
+        rt = runtime(request)
+        return rt.jobs.overlay(await rt.work(rt.db.read, "job", {"id": key.hex}))
+
+    @app.post("/api/analysis/jobs/{key}/cancel", status_code=202)
+    async def cancel_job(request: Request, key: UUID):
+        rt = runtime(request)
+        record = await rt.work(rt.db.read, 'job', {'id': key.hex})
+        await rt.work(rt.streaming.cancel_job, key.hex)
+        await rt.work(rt.jobs.cancel, key.hex)
+        return {"id": key.hex, "cancel_requested": True, "mode": record['mode']}
+
+    @app.delete("/api/analysis/jobs/{key}")
+    async def delete_job(request: Request, key: UUID):
+        rt = runtime(request)
+        await rt.work(rt.db.write, "delete_job", {"id": key.hex})
+        await rt.work(rt.db.write, "maintenance")
+        rt.invalidate()
+        rt.events.offer("history.changed", {"job_id": key.hex, "operation": "deleted"})
+        return {"deleted": key.hex}
+
+    @app.get("/api/analysis/sessions")
+    async def sessions(request: Request, limit: Limit = 50, offset: Offset = 0, mode: Mode | None = None):
+        rt = runtime(request)
+        return await rt.work(rt.db.read, "sessions", {"limit": limit, "offset": offset, "mode": mode})
+
+    @app.get("/api/analysis/sessions/{key}")
+    async def session(request: Request, key: UUID):
+        rt = runtime(request)
+        return await rt.work(rt.db.read, "session", {"id": key.hex})
+
+    @app.get("/api/detections")
+    @app.get("/api/history")
+    async def detections(request: Request, limit: Limit = 50, offset: Offset = 0, job_id: UUID | None = None,
+                         class_id: Annotated[int | None, Query(ge=0, le=3)] = None, mode: Mode | None = None,
+                         severity: Severity | None = None,
+                         status: PredictionStatus | None = None, from_time: datetime | None = None, to_time: datetime | None = None,
+                         include_provisional: bool = False, q: Annotated[str | None, Query(max_length=128)] = None):
+        rt = runtime(request)
+        start, end = timestamp(from_time), timestamp(to_time)
+        if start and end and start > end: raise ServiceError("time_filter", "from_time must be before to_time", 422)
+        return await rt.work(rt.db.read, "detections", {"limit": limit, "offset": offset,
+            "job_id": job_id.hex if job_id else None, "class_id": class_id, "mode": mode, "status": status,
+            "severity": severity,
+            "from_time": start, "to_time": end, "include_provisional": include_provisional, 'q':q})
+
+    @app.get('/api/threat-policy')
+    async def threat_policy():
+        return {'implemented':True, 'policy':policy_info(), 'alert_limit':1000,
+                'review_actions_per_alert':20, 'recommendations':{str(key):recommendations(key) for key in (1,2,3)},
+                'evidence_states':['provisional','valid','invalidated'],
+                'lifecycle':'Open / Investigating / Resolved; new evidence preserves review state and flags activity after review'}
+
+    @app.get("/api/dashboard/stats")
+    async def dashboard(request: Request):
+        return await runtime(request).dashboard()
+
+    @app.get("/api/alerts")
+    async def alerts(request: Request, limit: Limit = 50, offset: Offset = 0, status: AlertStatus | None = None,
+                     severity: Severity | None = None, mode: Mode | None = None,
+                     class_id: Annotated[int | None, Query(ge=1, le=3)] = None,
+                     origin: AlertOrigin | None = None, evidence_status: EvidenceStatus | None = None,
+                     job_id: UUID | None = None, q: Annotated[str | None, Query(max_length=128)] = None,
+                     from_time: datetime | None = None, to_time: datetime | None = None):
+        rt = runtime(request)
+        start, end = timestamp(from_time), timestamp(to_time)
+        if start and end and start > end: raise ServiceError('time_filter','from_time must be before to_time',422)
+        return await rt.work(rt.db.read, "alerts", {"limit":limit, "offset":offset, "status":status, "severity":severity,
+            "mode":mode, "class_id":class_id, 'origin':origin, 'evidence_status':evidence_status,
+            'job_id':job_id.hex if job_id else None, 'q':q, 'from_time':start, 'to_time':end})
+
+    @app.get("/api/alerts/{key}")
+    async def alert(request: Request, key: UUID):
+        rt = runtime(request)
+        return await rt.work(rt.db.read, "alert", {"id": key.hex})
+
+    @app.post("/api/alerts", status_code=201)
+    async def create_alert(request: Request, body: AlertCreate):
+        rt = runtime(request)
+        key = uuid4().hex
+        await rt.work(rt.db.write, "alert_create", {"id": key, **body.model_dump()})
+        result = await rt.work(rt.db.read, "alert", {"id": key})
+        rt.invalidate()
+        rt.events.offer("alert.updated", {"alert_id": key, "origin": "manual_review", "status": result["status"]}, key=key, mode=result["mode"])
+        return result
+
+    @app.patch("/api/alerts/{key}")
+    async def update_alert(request: Request, key: UUID, body: AlertUpdate):
+        rt = runtime(request)
+        await rt.work(rt.db.write, "alert_update", {"id": key.hex, **body.model_dump(exclude_none=True)})
+        result = await rt.work(rt.db.read, "alert", {"id": key.hex})
+        rt.invalidate()
+        rt.events.offer("alert.updated", {"alert_id": key.hex, "status": result["status"], "origin": result["origin"]}, key=key.hex, mode=result["mode"])
+        return result
+
+    @app.get("/api/reports")
+    async def reports(request: Request, limit: Limit = 50, offset: Offset = 0, job_id: UUID | None = None,
+                      format: ReportFormat | None = None, scope: ReportScope | None = None):
+        rt = runtime(request)
+        return await rt.work(rt.db.read, "reports", {"limit": limit, "offset": offset,
+            'job_id':job_id.hex if job_id else None, 'format':format, 'scope':scope})
+
+    @app.get('/api/reports/capabilities')
+    async def formats():
+        return report_capabilities()
+
+    @app.post("/api/reports", status_code=201)
+    async def create_report(request: Request, body: ReportCreate):
+        rt = runtime(request)
+        return await rt.work(rt.reports.create, body.job_id.hex, body.scope, body.format)
+
+    @app.get("/api/reports/{key}")
+    async def get_report(request: Request, key: UUID):
+        rt = runtime(request)
+        return await rt.work(rt.db.read, "report", {"id": key.hex})
+
+    @app.get("/api/reports/{key}/download")
+    async def download_report(request: Request, key: UUID):
+        rt = runtime(request)
+        record = await rt.work(rt.db.read, "report_private", {"id": key.hex})
+        if record["status"] != "ready": raise ServiceError("report_state", "Report is still being built", 409)
+        format = record['format']
+        return await rt.work(PinnedReportResponse, Path(record["path"]), rt.storage,
+                             filename=f"wifi-sentinel-{key.hex}.{format}", media_type='application/pdf' if format=='pdf' else "text/csv")
+
+    @app.delete("/api/reports/{key}")
+    async def delete_report(request: Request, key: UUID):
+        rt = runtime(request)
+        await rt.work(rt.reports.delete, key.hex)
+        return {"deleted": key.hex}
+
+    @app.get("/api/settings")
+    async def settings(request: Request):
+        rt = runtime(request)
+        return {"settings": dict(rt.jobs.settings), "read_only_limits": {
+            "database_bytes_including_wal_shm": config.db_budget_bytes, "capture_bytes": config.capture_storage_bytes,
+            "csv_upload_bytes": config.csv_upload_bytes, "capture_upload_bytes": config.capture_upload_bytes,
+            "report_bytes": config.report_storage_bytes, "retained_detections_per_job": config.max_detections_per_job,
+            "history_jobs": config.history_max_jobs, "history_rows": config.history_max_rows,
+            "history_days": config.history_days, "analysis_workers": 1, "inference_cpu_threads": 2,
+            'stream_queue_items': config.stream_queue_items, 'stream_queue_bytes': config.stream_queue_bytes,
+            'stream_batch_rows': config.stream_batch_rows, 'stream_batch_bytes': config.stream_batch_bytes,
+            'stream_max_seconds': config.stream_max_seconds,
+        }}
+
+    @app.put("/api/settings")
+    async def save_settings(request: Request, body: Settings):
+        rt = runtime(request)
+        return {"settings": await rt.work(rt.jobs.update_settings, body.model_dump())}
+
+    @app.get("/api/capture/status")
+    @app.get("/api/replay/status")
+    async def capture_status(request: Request):
+        return runtime(request).streaming.status('replay' if '/replay/' in request.url.path else 'live')
+
+    @app.get("/api/interfaces")
+    async def interfaces(request: Request, refresh: bool = False):
+        rt = runtime(request)
+        return await rt.work(rt.streaming.diagnostics.interfaces, refresh)
+
+    @app.get('/api/interfaces/{key}/capabilities')
+    async def interface_capabilities(request: Request, key: str, refresh: bool = False):
+        rt = runtime(request)
+        return await rt.work(rt.streaming.diagnostics.capabilities, key, refresh)
+
+    @app.get('/api/wifi/connection')
+    async def wifi_connection(request: Request):
+        rt = runtime(request)
+        return await rt.work(rt.streaming.diagnostics.connected_networks)
+
+    @app.post("/api/capture/start", status_code=202)
+    async def start_capture(request: Request, body: CaptureStart):
+        rt = runtime(request)
+        if body.duration_seconds > config.stream_max_seconds: raise ServiceError('duration_limit', 'Session exceeds configured duration limit', 422)
+        return JSONResponse(await rt.work(rt.streaming.start_live, body.model_dump()), status_code=202)
+
+    @app.post("/api/capture/stop", status_code=202)
+    async def stop_capture(request: Request, body: StreamStop):
+        rt = runtime(request)
+        return JSONResponse(await rt.work(rt.streaming.request_stop, 'live', body.session_id.hex), status_code=202)
+
+    @app.post("/api/replay/start", status_code=202)
+    async def start_replay(request: Request, body: ReplayStart):
+        rt = runtime(request)
+        if body.duration_seconds > config.stream_max_seconds: raise ServiceError('duration_limit', 'Replay exceeds configured duration limit', 422)
+        options = {**body.model_dump(), 'source_id': body.source_id.hex}
+        return JSONResponse(await rt.work(rt.streaming.start_replay, options), status_code=202)
+
+    @app.post("/api/replay/stop", status_code=202)
+    async def stop_replay(request: Request, body: StreamStop):
+        rt = runtime(request)
+        return JSONResponse(await rt.work(rt.streaming.request_stop, 'replay', body.session_id.hex), status_code=202)
+
+    @app.websocket("/ws/events")
+    async def websocket_events(socket: WebSocket):
+        rt = socket.app.state.runtime
+        try:
+            subscriber = rt.events.subscribe()
+        except ServiceError:
+            await socket.close(code=1013)
+            return
+        sender = receiver = None
+        try:
+            await socket.accept()
+
+            async def send_events():
+                while True:
+                    try:
+                        message = await asyncio.wait_for(subscriber.get(), timeout=15)
+                    except asyncio.TimeoutError:
+                        message = wire({"type": "heartbeat", "server_id": rt.events.server_id, "sequence": rt.events.sequence})
+                    await asyncio.wait_for(socket.send_text(message), timeout=5)
+                    if '"type":"server_stopping"' in message:
+                        await socket.close(code=1001)
+                        return
+
+            async def receive_control():
+                last_ping = 0.0
+                while True:
+                    packet = await socket.receive()
+                    if packet["type"] == "websocket.disconnect":
+                        raise WebSocketDisconnect(packet.get("code", 1000))
+                    message = packet.get("text")
+                    if message is None:
+                        await socket.close(code=1003)
+                        return
+                    if len(message.encode("utf8")) > 4096 or message != "ping" or time.monotonic() - last_ping < 1:
+                        await socket.close(code=1008)
+                        return
+                    last_ping = time.monotonic()
+                    subscriber.offer(wire({"type": "pong", "server_id": rt.events.server_id}))
+
+            sender = asyncio.create_task(send_events())
+            receiver = asyncio.create_task(receive_control())
+            done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+            for task in done: task.result()
+        except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError):
+            pass
+        except asyncio.CancelledError:
+            pass
+        finally:
+            rt.events.unsubscribe(subscriber)
+            for task in (sender, receiver):
+                if task is not None: task.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(*(task for task in (sender, receiver) if task is not None), return_exceptions=True)
+
+    return app
+
+
+app = create_app()

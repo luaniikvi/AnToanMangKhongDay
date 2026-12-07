@@ -7,12 +7,8 @@ from datetime import datetime
 
 import joblib
 import lightgbm as lgb
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import requests
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
-import seaborn as sns
 from tqdm import tqdm
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +53,8 @@ DATASET_MIRROR_URL = ""  # Ví dụ: "https://huggingface.co/datasets/.../resolv
 
 def download_file(url: str, dest_path: str):
     """Tải file từ URL với thanh tiến trình tqdm."""
+    import requests
+
     response = requests.get(url, stream=True, timeout=30)
     response.raise_for_status()
     total_size = int(response.headers.get("content-length", 0))
@@ -592,6 +590,11 @@ def preprocess_for_inference(df_raw: pd.DataFrame, feature_names: list[str]) -> 
 
 
 def evaluate_and_save(model, X_test, y_test, feature_names, sessions_increment: int = 1):
+    # Inference must not import the plotting/training-report stack at startup.
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
+
     print("\n[*] Đang đánh giá mô hình trên tập Test độc lập...")
     y_pred = model.predict(X_test)
 
