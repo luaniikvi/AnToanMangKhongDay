@@ -49,6 +49,24 @@ Trên máy mới, làm theo [hướng dẫn cài đặt Windows](docs/INSTALL_WI
 
 Không cần dataset huấn luyện để khởi động ứng dụng. Launcher không tự train lại, tải dataset, cài driver hoặc bắt đầu thu gói. Ứng dụng mặc định chạy trên localhost; chưa cấu hình cho dịch vụ nhiều người dùng công khai trên Internet.
 
+## Khởi động trên Linux
+
+Lấy đúng nhánh ứng dụng hiện tại và tạo môi trường Python riêng trên Linux:
+
+```bash
+git clone --branch feature/wifi-sentinel-dashboard --single-branch https://github.com/luaniikvi/AnToanMangKhongDay.git
+cd AnToanMangKhongDay
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -B scripts/serve.py
+```
+
+Mở **http://127.0.0.1:8000/**. Linux dùng `scripts/serve.py`, không dùng `start.bat`; không sao chép `.venv` từ Windows và không cần train lại model.
+
+PCAP/Replay cần TShark; Live cần thêm Dumpcap, card/driver monitor mode và quyền thu phù hợp. **Npcap chỉ dành cho Windows.** Tự đọc mạng/BSSID hiện chỉ hỗ trợ Windows; trên Linux nhập BSSID thủ công, chuẩn bị đúng kênh và kiểm tra trạng thái adapter sau Stop.
+
+**Chưa thực hiện kiểm thử trên máy Linux.** Các lệnh trên là hướng dẫn thiết lập theo mã nguồn hiện tại, không phải kết quả nghiệm thu Linux/Live. Xem [hướng dẫn cài đặt Linux](docs/INSTALL_LINUX.md) để kiểm tra dependency, công cụ capture và giới hạn hỗ trợ.
+
 ## Sử dụng dữ liệu
 
 **CSV:** chọn file tương thích tại Packet Analysis. Dữ liệu AWID gốc có 154 cột đầu vào, hoặc 155 cột khi kèm nhãn; chế độ 75 cột yêu cầu đúng schema của model.
@@ -96,6 +114,7 @@ Giữ mã nguồn, schema `backend/app/core/data/awid2_schema.json`, tests, tài
 ## Tài liệu
 
 - [Cài đặt Windows](docs/INSTALL_WINDOWS.md)
+- [Cài đặt Linux](docs/INSTALL_LINUX.md)
 - [Hướng dẫn sử dụng](docs/USER_GUIDE.md)
 - [Mapping đặc trưng AWID](docs/FEATURE_MAPPING.md)
 - [Live Monitoring và Replay](docs/PHASE5_MONITORING.md)
