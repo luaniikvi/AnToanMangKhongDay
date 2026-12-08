@@ -1,127 +1,102 @@
 # WiFi Sentinel AI
 
-Công cụ hỗ trợ phát hiện tấn công mạng Wi-Fi phục vụ đồ án, sử dụng model **LightGBM đã huấn luyện trên AWID 2 / AWID-CLS-R**. Ứng dụng ưu tiên Windows, xử lý dữ liệu trên máy và cung cấp giao diện SOC Dashboard.
+Ứng dụng phân tích Wi-Fi local bằng Python/FastAPI và model LightGBM có sẵn (AWID 2 / AWID-CLS-R). HTML/CSS/JavaScript và Chart.js được phục vụ cùng backend, không cần build frontend, GPU hoặc API key.
 
-Repository: [luaniikvi/AnToanMangKhongDay](https://github.com/luaniikvi/AnToanMangKhongDay).
+## Cấu trúc tối giản trên Git
 
-## Trạng thái dự án
+```text
+backend/              API, inference, CSV/PCAP, Live/Replay, SQLite, giao diện
+saved_models/         2 pickle gốc, metadata và 2 ảnh Model Insights
+scripts/serve.py      Launcher backend Windows/Linux
+file_manager.py       Nạp model và tiền xử lý gốc, backend dùng trực tiếp
+main.py               CLI gốc (chỉ dùng --predict khi inference)
+model.py              Module tương thích CLI gốc
+wifi_ids_pipeline.py  Pipeline CLI gốc
+requirements.txt      Dependency chạy ứng dụng
+start.bat             Launcher Windows
+README.md             Cài đặt, sử dụng, giới hạn và Git
+.gitattributes        Giữ nguyên byte thư viện vendor
+.gitignore            Loại file local khỏi Git
+```
 
-**Bản đang phát triển — cập nhật 07/12/2026.** Các mô-đun phần mềm đã được triển khai và có kiểm thử theo phạm vi ghi trong tài liệu. Live Monitoring đang ở giai đoạn thử nghiệm, cần nghiệm thu trên phần cứng và lưu lượng 802.11 thực tế phù hợp.
+Giữ các thư mục con trong `backend/`, đặc biệt `core/data/awid2_schema.json`, static/vendor, font, giấy phép và provenance. Cả 5 file `saved_models/` phục vụ inference hoặc trang Model Insights. Các module CLI gốc được giữ để bảo toàn hành vi cũ.
 
-| Thành phần | Phạm vi hiện có |
-|---|---|
-| AI Inference Engine | Nạp model một lần, kiểm tra thứ tự 75 đặc trưng, dự đoán theo batch |
-| CSV Analysis | CSV AWID 2 hoặc 75 cột đúng schema; xử lý theo chunk |
-| PCAP / PCAPNG Analysis | Trích xuất qua TShark; yêu cầu capture Wi-Fi 802.11 / Radiotap tương thích |
-| Live Monitoring | Thử nghiệm: nhận diện interface, chẩn đoán khả năng thu, Start/Stop và xử lý theo batch |
-| Replay Mode | Phát lại PCAP/PCAPNG theo timestamp, có Start/Stop và điều chỉnh tốc độ |
-| SOC Dashboard | Tám trang, biểu đồ, bảng dữ liệu và cập nhật qua WebSocket |
-| Alerts / History | Tổng hợp sự kiện, hạn chế trùng lặp, review, tìm kiếm, lọc và phân trang |
-| Reports / Settings | Xuất CSV, PDF tóm tắt khi có thư viện/font phù hợp; cấu hình ứng dụng |
+## Cài mới trên Windows
 
-Offline, Replay và Live được ghi nguồn riêng. Kết quả từ Replay hoặc kiểm thử phần mềm không được coi là bằng chứng Live thực tế. Danh sách giới hạn chi tiết nằm trong [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
-
-## Công nghệ
-
-- **Backend:** Python, FastAPI, Uvicorn, Pydantic, SQLite3 và WebSocket.
-- **Frontend:** HTML5, CSS3, Vanilla JavaScript, Chart.js phục vụ từ máy local.
-- **AI:** LightGBM có sẵn, không cần GPU hoặc API key dịch vụ AI bên ngoài.
-- **Capture trên Windows:** TShark, Dumpcap và Npcap.
-
-Không cần bước build frontend, Node.js, React, Docker, VMware hoặc Kali Linux để mở ứng dụng. Linux là phương án tương thích capture bổ sung.
-
-## Khởi động trên Windows
-
-Nếu project đã có môi trường `.venv` và model gốc:
+Cần Python 3.13 phù hợp với model. Mở PowerShell tại nơi muốn lưu project:
 
 ```powershell
+git clone --branch feature/wifi-Uiiiiiiii --single-branch https://github.com/luaniikvi/AnToanMangKhongDay.git
+cd AnToanMangKhongDay
+$env:TEMP = "$PWD\work\install-temp"
+$env:TMP = $env:TEMP
+$env:PIP_CACHE_DIR = "$PWD\work\pip-cache"
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
 .\start.bat
 ```
 
-Mở **http://127.0.0.1:8000/**. Launcher mở trình duyệt sau khi backend sẵn sàng. Dừng Live/Replay trước, sau đó nhấn **Ctrl+C** trong cửa sổ server để thoát.
+Nếu đã có môi trường hoạt động, chỉ chạy `start.bat`. Không chép `.venv` từ máy khác. Launcher mở trình duyệt khi backend sẵn sàng tại **http://127.0.0.1:8000/**, dùng một worker và hai luồng inference. `work/` và `runtime/` được tạo khi cần. Mặc định chỉ bind loopback; chưa triển khai làm dịch vụ công khai.
 
-Trên máy mới, làm theo [hướng dẫn cài đặt Windows](docs/INSTALL_WINDOWS.md) để tạo môi trường Python và cài `requirements.txt`. Không sao chép `.venv` từ máy khác. Môi trường đã kiểm thử dùng Python 3.13; phiên bản tham chiếu nằm trong `requirements-lock.txt`.
+Dừng Live/Replay bằng Stop, chờ inactive rồi nhấn Ctrl+C trong cửa sổ server. Có thể dùng `start.bat --no-browser --port 8001`; không chạy hai server dùng chung runtime. Xem tham số bằng `start.bat --help`.
 
-Ứng dụng dùng hai artifact tin cậy trong `saved_models/`:
+Không cần dataset huấn luyện để khởi động. Không chạy `main.py` mặc định hoặc `--eval-only` vì có thể train/ghi lại artifact. Giữ nguyên hai pickle tin cậy, không train để thay model khi gặp lỗi môi trường.
 
-- `wifi_ids_lgbm.pkl`: model đã huấn luyện.
-- `model_features.pkl`: thứ tự 75 đặc trưng đầu vào.
+## Linux (chưa kiểm thử trực tiếp)
 
-Không cần dataset huấn luyện để khởi động ứng dụng. Launcher không tự train lại, tải dataset, cài driver hoặc bắt đầu thu gói. Ứng dụng mặc định chạy trên localhost; chưa cấu hình cho dịch vụ nhiều người dùng công khai trên Internet.
-
-## Khởi động trên Linux
-
-Lấy đúng nhánh ứng dụng hiện tại và tạo môi trường Python riêng trên Linux:
+Clone cùng nhánh trên, vào root và tạo môi trường riêng; Npcap chỉ dành cho Windows:
 
 ```bash
-git clone --branch feature/wifi-sentinel-dashboard --single-branch https://github.com/luaniikvi/AnToanMangKhongDay.git
-cd AnToanMangKhongDay
+mkdir -p work/server-temp work/pip-cache
+export TMPDIR="$PWD/work/server-temp"
+export PIP_CACHE_DIR="$PWD/work/pip-cache"
+export PYTHONDONTWRITEBYTECODE=1
 python3.13 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip check
 .venv/bin/python -B scripts/serve.py
 ```
 
-Mở **http://127.0.0.1:8000/**. Linux dùng `scripts/serve.py`, không dùng `start.bat`; không sao chép `.venv` từ Windows và không cần train lại model.
+Mở cùng địa chỉ localhost. Khả năng nạp thư viện/model và capture phải kiểm tra trên máy đích; chưa có xác nhận nghiệm thu Linux.
 
-PCAP/Replay cần TShark; Live cần thêm Dumpcap, card/driver monitor mode và quyền thu phù hợp. **Npcap chỉ dành cho Windows.** Tự đọc mạng/BSSID hiện chỉ hỗ trợ Windows; trên Linux nhập BSSID thủ công, chuẩn bị đúng kênh và kiểm tra trạng thái adapter sau Stop.
+## Sử dụng và demo
 
-**Chưa thực hiện kiểm thử trên máy Linux.** Các lệnh trên là hướng dẫn thiết lập theo mã nguồn hiện tại, không phải kết quả nghiệm thu Linux/Live. Xem [hướng dẫn cài đặt Linux](docs/INSTALL_LINUX.md) để kiểm tra dependency, công cụ capture và giới hạn hỗ trợ.
+1. Mở Dashboard, AI Model Insights và Settings; kiểm tra model có 75 đặc trưng/bốn lớp. Biểu đồ/metadata model là kết quả lịch sử.
+2. Packet Analysis: upload CSV AWID 2 (154 cột, hoặc 155 khi có nhãn), hoặc 75 cột đúng schema model. Dùng dữ liệu tương thích do bạn cung cấp; dữ liệu thiếu hoàn toàn phải được báo insufficient data.
+3. PCAP/PCAPNG cần TShark tương thích mapping và capture Wi-Fi 802.11/Radiotap. Ethernet/IP thông thường không tương thích. Mapping hiện yêu cầu TShark 5.0.x; 4.6.0 không được chấp nhận. Có thể truyền đường dẫn bằng `start.bat --tshark "C:\duong-dan\tshark.exe"`.
+4. Replay dùng PCAP/PCAPNG có timestamp. CSV chỉ phân tích Offline. Nguồn Offline, Replay và Live được ghi riêng trên giao diện/lưu trữ/report.
+5. Live cần thêm Dumpcap, Npcap trên Windows, adapter/driver và quyền thu raw 802.11 thực sự. Chọn thiết bị và mạng được phép, đọc chẩn đoán, xác nhận quyền giám sát rồi nhấn Start. Chỉ thu thụ động; không injection/jamming/disconnect. Monitor mode có thể ngắt kết nối adapter; kiểm tra khôi phục sau Stop.
+6. Xem Alerts/History, lọc/phân trang và review sự kiện; xuất CSV hoặc PDF trong Reports. PDF cần ReportLab/font Unicode phù hợp; xem capability trong UI. Không tạo cảnh báo giả để demo.
 
-## Sử dụng dữ liệu
+Ô tần số Live chỉ đối chiếu frame, không tự đặt/đảo kênh. Tự đọc BSSID hỗ trợ Windows; Linux cần nhập thủ công và kiểm tra kênh/trạng thái adapter. Cài/đổi driver hoặc Npcap là thao tác riêng do người dùng chủ động, không nâng quyền toàn bộ ứng dụng. Thành công Offline/Replay không xác nhận Live hoạt động.
 
-**CSV:** chọn file tương thích tại Packet Analysis. Dữ liệu AWID gốc có 154 cột đầu vào, hoặc 155 cột khi kèm nhãn; chế độ 75 cột yêu cầu đúng schema của model.
+## Giới hạn và lỗi thường gặp
 
-**PCAP/PCAPNG:** dùng capture 802.11 / Radiotap phù hợp. Máy phân tích không cần tự thu nếu đã có file tương thích. Capture Ethernet/IP thông thường không tương thích với model AWID hiện tại.
+- Model chỉ phân loại Normal, Flooding, Impersonation, Injection theo schema AWID 2; không tự tương thích AWID3 hoặc mọi lưu lượng Wi-Fi. Score chưa hiệu chỉnh thành xác suất bị tấn công; cảnh báo cần được xem xét.
+- Chưa có dữ liệu độc lập phù hợp và chưa tìm thấy AWID Test khả dụng trong project. Metadata/ảnh là kết quả lịch sử, không phải độ chính xác trên mạng của người dùng. Fixture/mock chỉ kiểm tra hợp đồng phần mềm; đối chiếu mapping với dữ liệu thực và nghiệm thu Live vẫn cần bằng chứng riêng.
+- Thiếu `.venv`: tạo môi trường theo hướng dẫn trên. Thiếu model: khôi phục artifact gốc, không train lại. Sai phiên bản TShark/link type: dùng công cụ/capture phù hợp, không đổi đuôi Ethernet để giả Wi-Fi.
+- Không có traffic: đọc chẩn đoán về công cụ, driver, quyền, kênh và link type; không tự kết luận nguyên nhân. Capture chỉ bắt đầu sau Start có ủy quyền.
+- Cổng/runtime đang dùng: dừng phiên của mình hoặc dùng runtime/cổng khác; không xóa lock hay kết thúc tiến trình lạ. Lỗi backend: xem cửa sổ server.
+- SQLite có mục tiêu 200 MiB kể cả WAL/SHM; capture có cap 500 MiB, report 100 MiB. Upload mặc định CSV 32 MiB/capture 64 MiB. Quản lý dung lượng trong Settings; không đưa dữ liệu riêng tư lên Git.
 
-**Replay:** dùng PCAP/PCAPNG có timestamp; giao diện luôn ghi rõ chế độ REPLAY. CSV hiện chỉ hỗ trợ phân tích Offline.
+## File local và cách ignore
 
-**Live:** chọn mạng được phép và thiết bị thu, xem chẩn đoán, xác nhận quyền giám sát rồi Start. Card/driver phải có đường thu 802.11 thực tế phù hợp. Ô tần số chỉ đối chiếu dữ liệu thu, không tự đặt hoặc đảo kênh. Xem [hướng dẫn Live Monitoring](docs/LIVE_MONITORING_GUIDE.md).
+`.venv/`, cache Python/editor, `.env`/khóa bí mật, dataset, `work/`, `runtime/`, capture, database, log, uploads/reports và project trùng không thuộc source phân phối. Dependency phải cài trên máy mới; dữ liệu vận hành được tạo khi chạy.
 
-Có thể phân tích file bằng CLI hiện có:
+Bản Git tối giản cũng bỏ theo dõi `tests/`, `docs/`, AGENTS/PROGRESS/PROJECT_PLAN/FINAL_AUDIT, requirements dành cho dev/tham chiếu và các script kiểm thử/phân tích/demo phụ. Các file này vẫn giữ local để phát triển, không bắt buộc để mở web app. Clone tối giản không kèm bộ kiểm thử hoặc lịch sử audit chi tiết.
+
+`.gitignore` không tự gỡ file đã tracked. Khi thêm file local không cần chia sẻ, thêm đường dẫn vào `.gitignore`, rồi chạy:
 
 ```powershell
-.\scripts\run_analysis.ps1 "D:\du-lieu\file-cua-ban.csv"
+git rm --cached -- ten-file
+# Hoặc với thư mục:
+git rm -r --cached -- ten-thu-muc
+git diff --cached --stat
+git add .gitignore
+git commit -m "Exclude local files from source distribution"
+git push origin HEAD
 ```
 
-Thay đường dẫn bằng file của bạn; hỗ trợ cả `.pcap` và `.pcapng`. [Hướng dẫn bộ phân tích file](docs/USER_GUIDE.md) mô tả schema và giới hạn; xem trợ giúp của `scripts/analyze_file.py` để tra tham số CLI.
-
-## Phạm vi AI và kiểm thử
-
-Model hiện phân loại bốn nhóm **Normal, Flooding, Impersonation và Injection** theo 75 đặc trưng AWID 2. Không tự tương thích AWID3, CIC-Bell-DNS, WSN-DS hoặc mọi loại lưu lượng Wi-Fi.
-
-- Chưa có dữ liệu độc lập phù hợp; chưa tìm thấy AWID Test khả dụng trong project để đánh giá lại. Các chỉ số trong `training_meta.json` là kết quả lịch sử của model, không phải độ chính xác trên Wi-Fi của người dùng.
-- Mapping đặc trưng đã được kiểm tra ở mức hợp đồng phần mềm; đối chiếu PCAP/AWID thực tế cùng frame vẫn cần dữ liệu tham chiếu.
-- Score của classifier chưa được hiệu chỉnh thành xác suất bị tấn công. Cảnh báo là sự kiện cần xem xét, không tự xác nhận mạng an toàn hoặc một cuộc tấn công.
-- Fixture/mock dùng để kiểm tra phần mềm; không phải dữ liệu tấn công độc lập hoặc số liệu vận hành thực.
-
-Kết quả kiểm thử được ghi theo từng thời điểm trong [PROGRESS.md](PROGRESS.md); [FINAL_AUDIT.md](FINAL_AUDIT.md) là bản audit ngày 05/12/2026. Không dùng các kết quả đó để suy ra mọi phần cứng hoặc dữ liệu đã được nghiệm thu. Cách bổ sung dữ liệu đánh giá nằm trong [hướng dẫn kiểm thử độc lập](docs/INDEPENDENT_VALIDATION.md).
-
-## Cấu trúc mã nguồn và GitHub
-
-```text
-backend/app/       API, inference, capture, database, dịch vụ và giao diện
-scripts/           Launcher, phân tích file và công cụ kiểm tra
-tests/             Mã kiểm thử và fixture phần mềm
-docs/              Hướng dẫn cài đặt, sử dụng và demo
-saved_models/      Model, schema đặc trưng, metadata và ảnh kết quả lịch sử
-start.bat          Khởi động ứng dụng trên Windows
-```
-
-Giữ mã nguồn, schema `backend/app/core/data/awid2_schema.json`, tests, tài liệu, các file requirements và artifact model cần thiết khi chia sẻ project. `.gitignore` loại môi trường Python, file bí mật, dataset local, runtime/database, capture, log, cache, thư mục `work/` và bản project trùng ở bên trong.
-
-`work/evidence.zip`, nếu có trên máy phát triển, là bằng chứng kiểm thử lưu local và không nằm trong bản clone GitHub. Không cần file đó để chạy ứng dụng. `.gitignore` chỉ áp dụng cho file chưa được Git theo dõi; với bản clone đã có lịch sử, kiểm tra các file chuẩn bị commit trước khi push.
-
-## Tài liệu
-
-- [Cài đặt Windows](docs/INSTALL_WINDOWS.md)
-- [Cài đặt Linux](docs/INSTALL_LINUX.md)
-- [Hướng dẫn sử dụng](docs/USER_GUIDE.md)
-- [Mapping đặc trưng AWID](docs/FEATURE_MAPPING.md)
-- [Live Monitoring và Replay](docs/LIVE_MONITORING_GUIDE.md)
-- [Alerts, History và Reports](docs/USER_GUIDE.md)
-- [Kịch bản demo đồ án](docs/DEMO_SCENARIO.md)
-- [Kế hoạch phát triển](PROJECT_PLAN.md)
-
-**CLI gốc bên dưới chỉ để tham khảo.** Khi chỉ dùng ứng dụng/model, không chạy `main.py` mặc định vì lệnh đó có thể train tiếp. `--eval-only` cũng có thể ghi lại artifact. Chỉ dùng thao tác inference như `main.py --predict ...` hoặc launcher/phần phân tích file ở trên.
-
-Bản repo đã bỏ tài liệu bàn giao theo từng phase và wrapper `scripts/run_server.ps1` trùng chức năng. Windows dùng `start.bat`; Linux dùng `scripts/serve.py`. Giữ bộ kiểm thử và các probe để có thể kiểm tra lại mã nguồn.
+Thay tên mẫu bằng đường dẫn thật. `--cached` giữ file trên máy. Không dùng `git add -f` cho dữ liệu đã ignore. Thao tác này chỉ gỡ khỏi phiên bản mới; file vẫn tồn tại trong lịch sử Git cũ.

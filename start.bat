@@ -25,7 +25,7 @@ echo Server exited with code %SENTINEL_EXIT%. Check the message above and README
 if "%~1"=="" pause
 exit /b %SENTINEL_EXIT%
 :missing_python
-echo Project .venv is missing. Follow docs\INSTALL_WINDOWS.md. No automatic install was attempted.
+echo Project .venv is missing. Follow README.md. No automatic install was attempted.
 if "%~1"=="" pause
 exit /b 1
 :missing_model
