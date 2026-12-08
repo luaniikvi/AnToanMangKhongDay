@@ -39,7 +39,7 @@ Normal/Flooding/Impersonation/Injection là nhãn model AWID. Score chưa đư�
 
 ## Cảnh báo và độ trễ
 
-Policy `wifi-triage-v1` chỉ xét dự đoán bất thường đủ chất lượng, score >=0.8, coverage >=0.2, tối thiểu 3 mẫu đủ điều kiện trong cửa sổ xác định. Nó gộp/deduplicate và đưa **ưu tiên review theo bằng chứng**, không tự xác nhận tấn công. Quy tắc đầy đủ ở [PHASE6_THREATS](PHASE6_THREATS.md).
+Policy `wifi-triage-v1` chỉ xét dự đoán bất thường đủ chất lượng, score >=0.8, coverage >=0.2, tối thiểu 3 mẫu đủ điều kiện trong cửa sổ xác định. Nó gộp/deduplicate và đưa **ưu tiên review theo bằng chứng**, không tự xác nhận tấn công. Cấu hình ngưỡng và cửa sổ cụ thể nằm trong `backend/app/core/threat_policy.py`; fixture kiểm tra hợp đồng phần mềm nằm trong `tests/test_phase6_threats.py`.
 
 Bằng chứng tạm khi chạy, hợp lệ sau hoàn tất, mất hiệu lực khi lỗi/hủy/khởi động lại. Hợp lệ nghĩa là xử lý hoàn tất. Review hỗ trợ Mở/Đang điều tra/Đã giải quyết và ưu tiên thủ công; hoạt động mới sau review được giữ riêng.
 

@@ -2,7 +2,7 @@
 
 Ngày bàn giao: **05/12/2026, Asia/Saigon**. Đây là audit sau Phase1–7, không xây lại ứng dụng.
 
-**Vị trí evidence sau thu gọn 07/12/2026:** các file `work/...` được dẫn trong báo cáo này đã được lưu trong [work/evidence.zip](work/evidence.zip), với đường dẫn tương đối từ `work/`. Chỉ giải nén mục cần kiểm tra về `work/`; ứng dụng chạy bình thường khi giữ nguyên ZIP. Kết quả audit bên dưới vẫn là kết quả ngày 05/12/2026.
+**Evidence local sau thu gọn 07/12/2026:** ghi chép trước đây đặt các file `work/...` trong `work/evidence.zip`, với đường dẫn tương đối từ `work/`. ZIP này không thuộc repo và không hiện có trong lần kiểm tra 08/12/2026; người clone không cần nó để chạy ứng dụng. Kết quả audit bên dưới vẫn là kết quả lịch sử ngày 05/12/2026. Danh sách hướng dẫn cuối báo cáo đã được cập nhật sang các tài liệu còn giữ sau khi thu gọn repo.
 
 ## 1. Tổng quan
 
@@ -175,8 +175,6 @@ So SHA256 snapshot100 relevant files trước audit và file mới; không giả
 - `docs/INSTALL_WINDOWS.md`
 - `docs/LIMITATIONS.md`
 - `docs/LIVE_MONITORING_GUIDE.md`
-- `docs/PHASE5_MONITORING.md`
-- `docs/PHASE6_THREATS.md`
 - `docs/USER_GUIDE.md`
 - `scripts/verify_phase3.py`
 - `tests/test_final_audit.py`
