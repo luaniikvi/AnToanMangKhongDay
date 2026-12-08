@@ -3,7 +3,7 @@ import {el, icon, pageHeader, button, panel, stat, badge, notice, table, number,
 export function mount(app, root, ctx) {
   const content = el('div'); let loaded = false; let loadedSettings = '';
   const settingKey = value => JSON.stringify([value?.batch_size, value?.confidence_threshold]);
-  root.append(pageHeader('AI Model Insights', 'Nguồn gốc model, đặc trưng và kết quả training đã được lưu.', [button('Tải lại metadata', 'refresh', () => { loaded = false; app.refresh(); })]), content);
+  root.append(pageHeader('Mô hình AI', 'Nguồn gốc model, đặc trưng và kết quả training đã được lưu.', [button('Tải lại metadata', 'refresh', () => { loaded = false; app.refresh(); })]), content);
   return async () => {
     if (loaded && loadedSettings === settingKey(app.settings)) return;
     const [info, insights, current] = await Promise.all([ctx.get('/api/model/info'), ctx.get('/api/model/insights'), ctx.get('/api/settings')]);
@@ -21,6 +21,8 @@ export function mount(app, root, ctx) {
       detail('Luồng CPU inference', number(info.runtime_cpu_threads)), detail('Batch cho phiên mới', number(current.settings.batch_size)), detail('Ngưỡng low confidence cho phiên mới', percent(current.settings.confidence_threshold)),
       detail('Chuyển đổi giá trị', 'Numeric / Hex → float32'), el('hr', {class: 'panel-divider'}), classList)),
       panel('Định danh artifact', 'SHA-256 · chỉ đọc, không train lại', el('div', {class: 'panel-body'}, checksums)));
+    const evaluation = panel('Đánh giá độc lập', 'Chỉ số ngoài tập training',
+      el('div', {class: 'panel-body detail-list'}, ...['Accuracy', 'Precision', 'Recall', 'F1-Score', 'ROC Curve'].map(label => detail(label, 'Chưa có dữ liệu đánh giá độc lập'))));
     const visuals = el('div', {class: 'grid-even'});
     for (const visual of insights.visuals) {
       const body = el('div', {class: 'panel-body'});
@@ -42,7 +44,7 @@ export function mount(app, root, ctx) {
     const featurePanel = panel('Schema đặc trưng', `${number(insights.features.length)} định nghĩa được đối chiếu với AWID 2`,
       el('div', {}, el('div', {class: 'feature-search'}, search), rowsContainer)); featurePanel.classList.add('feature-table');
     content.replaceChildren(header, cards, notice('Các chỉ số và hình ảnh ở đây đến từ artifact training. Chưa có dữ liệu độc lập hoặc cặp PCAP/AWID CSV để kiểm chứng lại; chưa xác lập hiệu quả trên Wi-Fi nhà riêng hoặc WPA2/WPA3.', 'warn', 'Phân biệt training và vận hành'),
-      el('div', {class: 'section-gap'}, detailPanels), visuals, featurePanel);
+      el('div', {class: 'section-gap'}, detailPanels), evaluation, visuals, featurePanel);
     loaded = true; loadedSettings = settingKey(current.settings);
   };
 }

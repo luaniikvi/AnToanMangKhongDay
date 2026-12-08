@@ -1,8 +1,10 @@
+import {pipeline} from '../pipeline.js';
 import {post, remove, ApiError} from '../api.js';
 import {$, el, icon, pageHeader, button, link, panel, notice, empty, field, select, badge, mode, status, table, pager, number, bytes, date, detail, score, percent, toast, showError, confirmAction, shortId} from '../ui.js';
 import {records} from '../records.js';
 
 export function mount(app, root, ctx) {
+  const flow = pipeline();
   const uploadBody = el('div', {class: 'panel-body'}); const jobArea = el('div'); const listArea = el('div'); const resultsArea = el('div');
   const selectedKey = ctx.params.get('job'); let selectedFile = null; let limits = null; let listOffset = 0; let resultsOffset = 0; let revision = 0;
   const errors = el('div', {class: 'section-gap', role: 'status'});
@@ -54,8 +56,8 @@ export function mount(app, root, ctx) {
   uploadBody.append(dropzone, chosen, el('div', {class: 'upload-options'}, layoutField),
     el('div', {class: 'upload-actions'}, el('div', {class: 'file-types'}, ['CSV', 'PCAP', 'PCAPNG'].map(type => el('span', {}, type))), submit),
     el('div', {class: 'section-gap'}, limitText), uploadProgress, errors);
-  root.append(pageHeader('Packet Analysis', 'Phân tích file với model hiện tại. Dữ liệu được xử lý trên máy của bạn.', [badge('UPLOAD OFFLINE', 'info')]),
-    el('div', {class: 'grid-2'}, panel('Phân tích file mới', 'Không train lại model · Không upload lên cloud', uploadBody), panel('Phiên đang xem', 'Theo dõi trạng thái và kết quả từ backend', el('div', {class: 'panel-body'}, jobArea))),
+  root.append(pageHeader('Phân tích & phát hiện AI', 'Phân tích file với model hiện tại. Dữ liệu được xử lý trên máy của bạn.', [badge('UPLOAD OFFLINE', 'info')]),
+    el('div', {class: 'grid-2'}, panel('Phân tích file mới', 'Không train lại model · Không upload lên cloud', uploadBody), panel('Phiên đang xem', 'Theo dõi trạng thái và kết quả từ backend', el('div', {}, flow.node, el('div', {class: 'panel-body section-gap'}, jobArea)))),
     resultsArea, panel('Các phiên phân tích', 'Chọn một phiên để xem kết quả chi tiết', listArea));
   jobArea.append(empty('Chưa chọn phiên', 'Tải một file mới hoặc mở phiên trong danh sách bên dưới.', 'scan'));
 
@@ -70,6 +72,7 @@ export function mount(app, root, ctx) {
       status(value.status), number(value.summary?.samples), number(value.retained_rows), date(value.created_at, true), el('a', {class: 'text-button', href: '#/analysis?job=' + value.id}, 'Xem phiên')]);
     listArea.replaceChildren(table(['File nguồn', 'Trạng thái', 'Mẫu đã xử lý', 'Chi tiết giữ lại', 'Thời gian tạo', ''], listRows,
       {title: 'Chưa có phiên phân tích', description: 'File được nhận thành công sẽ tạo một phiên trong danh sách này.'}), pager(jobs, offset => { listOffset = offset; revision++; app.refresh(); }));
+    flow.update(job);
     if (!job) return;
     jobArea.replaceChildren(el('div', {class: 'job-heading'}, el('div', {}, el('strong', {class: 'filename'}, job.filename), el('div', {class: 'job-meta'}, status(job.status), mode(job.mode), badge(job.kind.toUpperCase())))));
     const p = job.progress; const running = ['queued', 'running'].includes(job.status);

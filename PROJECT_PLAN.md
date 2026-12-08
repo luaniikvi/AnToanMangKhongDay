@@ -187,3 +187,7 @@ AWID 2 is older WEP testbed data. Model availability does not establish useful p
 - https://npcap.com/guide/npcap-users-guide.html
 - https://www.wireshark.org/docs/man-pages/dumpcap.html
 - https://www.chartjs.org/docs/latest/getting-started/integration.html
+
+## User-authorized UI/UX upgrade — 2026-12-08
+
+Implemented on the existing architecture and eight routes; see [UI/UX implementation and verification](docs/UI_UX_REDESIGN.md). Delivered both local themes, serif typography, collapsible navigation, responsive views, truthful job pipeline and persistent chart/dashboard updates. Browser verification covers32 route/viewport combinations plus eight Light desktop views; applicable Python checks68 passed/4 deselected, final frontend subset14 passed (overlapping checks). Current-machine TShark/launcher harness limits and absence of independent traffic/physical Live/long-duration capture evidence remain explicit. Earlier Phase7 figures above are historical measurements, not a re-certification on this machine.

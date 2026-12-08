@@ -1,5 +1,13 @@
 # Cài đặt và khởi động Windows
 
+## Lần cài trên máy hiện tại — 2026-12-07
+
+Theo lựa chọn của người dùng, `.venv`, `work/` (temp/cache) và `runtime/` nằm ngay trong project trên ổ C:. Đã cài dependency bằng Python 3.13.7, `pip check` thành công và chạy `start.bat` tại `http://127.0.0.1:8000/`. Những đường dẫn D: và kết quả phần cứng bên dưới thuộc máy/lần kiểm thử trước; không cần tạo ổ D: để dùng launcher trên máy hiện tại.
+
+Chẩn đoán chỉ đọc hiện tại: TShark **4.6.0**, Npcap chạy nhưng `Dot11Support=false`. Mapping PCAP chỉ chấp nhận TShark 5.0.x; PCAP/Replay/Live chưa dùng được với cấu hình này. Dashboard, model và API đã được kiểm tra; không tự cài/nâng Wireshark, đổi Npcap/driver hoặc bắt gói. Kết quả chi tiết mới nhất trong [PROGRESS.md](../PROGRESS.md).
+
+## Tham chiếu môi trường kiểm thử trước
+
 Cập nhật Final Audit: Npcap1.90 chạy và raw802.11 bật; AX201 vẫn báo managed-only. Hướng dẫn USB mới ở [LIVE_MONITORING_GUIDE](LIVE_MONITORING_GUIDE.md), trạng thái ở [FINAL_AUDIT](../FINAL_AUDIT.md). Audit không cài/sửa driver.
 
 Bản project trên máy này đã có `.venv` ở D:, model gốc và TShark/Dumpcap 5.0.0 tại `D:\Wireshark`. Không cần cài lại môi trường, chuyển base Python khỏi C:, GPU, Node.js, Docker, Kali hoặc VMware.

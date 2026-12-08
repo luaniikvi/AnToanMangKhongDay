@@ -9,7 +9,7 @@ export function mount(app,root,ctx) {
   const scopeFilter=select([['','Mọi phạm vi'],['retained_detections','Chi tiết dự đoán'],['threat_events','Sự kiện & bằng chứng']]);
   const filters=el('form',{class:'filters'},field('reports-format','Định dạng',formatFilter),field('reports-scope','Phạm vi',scopeFilter),el('button',{type:'submit',class:'button primary'},'Lọc báo cáo'));
   filters.addEventListener('submit',event=>{event.preventDefault();params={format:formatFilter.value,scope:scopeFilter.value};offset=0;revision++;app.refresh();});
-  root.append(pageHeader('Reports','Xuất CSV chi tiết hoặc báo cáo PDF tổng hợp sự kiện.',[button('Tạo báo cáo','report',createReport,'primary')]),
+  root.append(pageHeader('Báo cáo','Xuất CSV chi tiết hoặc báo cáo PDF tổng hợp sự kiện.',[button('Tạo báo cáo','report',createReport,'primary')]),
     el('div',{class:'page-notice'},notice('Báo cáo giữ mode, provenance và giới hạn phạm vi. Sự kiện là cụm dự đoán cần review, không xác nhận tấn công. Chỉ phiên hoàn tất mới được xuất.')),
     panel('Báo cáo đã lưu','File local, phân trang và giới hạn dung lượng',el('div',{},filters,area)));
 

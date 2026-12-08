@@ -6,6 +6,7 @@ No registry, driver, Windows adapter or external network is changed.
 
 from dataclasses import replace
 import io
+import os
 import threading
 
 from fastapi.testclient import TestClient
@@ -17,6 +18,27 @@ from backend.app.server_config import ServerConfig
 from backend.app.services import capture_diagnostics as diagnostic_module
 from test_phase5_streaming import ContractDiagnostics, ContractChild, live_options, wait
 from capture_fixtures import pcap_bytes
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows tool search paths')
+@pytest.mark.parametrize('tool', ['tshark', 'dumpcap'])
+def test_tool_discovery_skips_unreadable_optional_volume(monkeypatch, tool):
+    # CONTRACT: reproduce WinError 1005 on the old D: location without changing drives.
+    from pathlib import Path
+    from backend.app.core import tshark as tshark_module
+    monkeypatch.delenv('WIFI_SENTINEL_TSHARK', raising=False)
+    monkeypatch.setattr(tshark_module.shutil, 'which', lambda name: None)
+    def is_file(path):
+        if str(path).startswith('D:'):
+            raise OSError(1005, 'Unrecognized file system')
+        return str(path) == rf'C:\Program Files\Wireshark\{tool}.exe'
+    monkeypatch.setattr(Path, 'is_file', is_file)
+    if tool == 'tshark':
+        result = tshark_module.find_tshark()
+    else:
+        monkeypatch.setattr(diagnostic_module, 'find_tshark', lambda path: None)
+        result = diagnostic_module.CaptureDiagnostics(ServerConfig()).tools()['dumpcap']
+    assert str(result) == rf'C:\Program Files\Wireshark\{tool}.exe'
 
 
 @pytest.fixture

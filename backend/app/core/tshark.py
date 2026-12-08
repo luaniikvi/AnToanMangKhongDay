@@ -37,8 +37,12 @@ def find_tshark(explicit: str | Path | None = None) -> Path:
             r"D:\Wireshark\tshark.exe", r"C:\Program Files\Wireshark\tshark.exe",
         ) if value]
     for path in candidates:
-        if path.is_file():
-            return path.resolve()
+        try:
+            if path.is_file():
+                return path.resolve()
+        except OSError:
+            # Optional search locations can be on absent/unreadable volumes.
+            continue
     raise CaptureToolError("missing_tshark", "TShark executable not found; pass --tshark or WIFI_SENTINEL_TSHARK. No Npcap/adapter conclusion can be drawn.")
 
 

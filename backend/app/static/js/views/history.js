@@ -22,7 +22,7 @@ export function mount(app, root, ctx) {
       from_time: from.value ? new Date(from.value).toISOString() : '', to_time: to.value ? new Date(to.value).toISOString() : ''};
     offset = 0; revision++; app.refresh();
   });
-  root.append(pageHeader('Detection History', 'Tra cứu các chi tiết dự đoán còn được lưu trong lịch sử.', [link('Phân tích file', 'analysis', 'scan', 'primary')]),
+  root.append(pageHeader('Lịch sử phân loại', 'Tra cứu các chi tiết dự đoán còn được lưu trong lịch sử.', [link('Phân tích file', 'analysis', 'scan', 'primary')]),
     el('div', {class: 'page-notice'}, notice('Lịch sử mặc định chỉ gồm phiên hoàn tất. Score chưa hiệu chỉnh; ưu tiên đến từ sự kiện được policy tổng hợp hoặc review thủ công, không xác nhận tấn công.')),
     panel('Lịch sử phân loại', 'Thời gian lọc theo múi giờ của trình duyệt · Có phân trang', el('div', {}, form, filterErrors, results)));
   return async () => {

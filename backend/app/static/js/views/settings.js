@@ -3,7 +3,7 @@ import {el, pageHeader, button, panel, field, select, notice, detail, bytes, num
 
 export function mount(app, root, ctx) {
   const content = el('div'); let dirty = false; let initialized = false; let saved;
-  root.append(pageHeader('Settings', 'Cấu hình inference và tùy chọn cho không gian làm việc.', [button('Tải lại cài đặt', 'refresh', () => { dirty = false; initialized = false; app.refresh(); })]), content);
+  root.append(pageHeader('Cài đặt', 'Cấu hình inference và tùy chọn cho không gian làm việc.', [button('Tải lại cài đặt', 'refresh', () => { dirty = false; initialized = false; app.refresh(); })]), content);
   return async () => {
     if (dirty || initialized) return;
     const [value, health] = await Promise.all([ctx.get('/api/settings'), ctx.get('/api/health')]);
@@ -12,7 +12,7 @@ export function mount(app, root, ctx) {
     const threshold = el('input', {type: 'number', min: 0, max: 1, step: .01, required: true, value: saved.confidence_threshold});
     const batchOptions = [...new Set([32, 64, 128, 256, 512, saved.batch_size])].sort((a, b) => a - b).map(n => [String(n), String(n) + ' mẫu']);
     const batch = select(batchOptions, saved.batch_size);
-    const theme = select([['dark', 'Dark Mode'], ['light', 'Light Mode']], saved.theme);
+    const theme = select([['dark', 'Dark Mode'], ['light', 'Light Mode']], document.documentElement.dataset.theme);
     const size = el('input', {type: 'number', min: 1, max: 200, step: 1, required: true, value: saved.page_size});
     const errors = el('div'); const submit = el('button', {type: 'submit', class: 'button primary'}, 'Lưu cài đặt');
     form.append(el('div', {class: 'form-grid'}, field('threshold', 'Ngưỡng đánh dấu low confidence', threshold, 'Giá trị 0–1. Không phải xác suất mạng bị xâm nhập.'),
@@ -23,7 +23,7 @@ export function mount(app, root, ctx) {
     form.addEventListener('submit', async event => {
       event.preventDefault(); errors.replaceChildren(); submit.disabled = true;
       const body = {confidence_threshold: Number(threshold.value), batch_size: Number(batch.value), theme: theme.value, page_size: Number(size.value)};
-      try { const result = await put('/api/settings', body); saved = result.settings; app.setSettings(saved); dirty = false; initialized = false; toast('Đã lưu cài đặt.'); app.refresh(); }
+      try { const result = await put('/api/settings', body); saved = result.settings; app.applyTheme(document.documentElement.dataset.theme); app.setSettings(saved); dirty = false; initialized = false; toast('Đã lưu cài đặt.'); app.refresh(); }
       catch (error) { showError(errors, error); } finally { submit.disabled = false; }
     });
     if (health.jobs.admitted_uploads_and_jobs || health.jobs.stream_active) { submit.disabled = true; errors.append(notice('Có upload, phân tích file hoặc Live/Replay đang hoạt động. Chờ tác vụ kết thúc rồi tải lại cài đặt để lưu thay đổi.', 'warn')); }

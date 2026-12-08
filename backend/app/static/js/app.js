@@ -2,10 +2,10 @@ import {get, query, ApiError} from './api.js';
 import {$, $$, el, icon, loading, showError, toast, date, closeDialog} from './ui.js';
 
 const ROUTES = {
-  dashboard: ['Dashboard', () => import('./views/dashboard.js')], live: ['Live Monitoring', () => import('./views/live.js')],
-  analysis: ['Packet Analysis', () => import('./views/analysis.js')], alerts: ['Threat Alerts', () => import('./views/alerts.js')],
-  history: ['Detection History', () => import('./views/history.js')], model: ['AI Model Insights', () => import('./views/model.js')],
-  reports: ['Reports', () => import('./views/reports.js')], settings: ['Settings', () => import('./views/settings.js')],
+  dashboard: ['Tổng quan', () => import('./views/dashboard.js')], live: ['Giám sát mạng', () => import('./views/live.js')],
+  analysis: ['Phân tích & phát hiện AI', () => import('./views/analysis.js')], alerts: ['Cảnh báo an ninh', () => import('./views/alerts.js')],
+  history: ['Lịch sử phân loại', () => import('./views/history.js')], model: ['Mô hình AI', () => import('./views/model.js')],
+  reports: ['Báo cáo', () => import('./views/reports.js')], settings: ['Cài đặt', () => import('./views/settings.js')],
 };
 const mobileLayout = window.matchMedia('(max-width: 800px)');
 
@@ -18,8 +18,18 @@ class Workspace {
   }
   setHealth(value) { this.health = value; this.healthError = false; this.updateShell(); this.synced(); }
   setSettings(value) {
-    this.settings = value; document.documentElement.dataset.theme = value.theme;
-    try { localStorage.setItem('wifi-sentinel-theme', value.theme); } catch { /* optional browser preference */ }
+    this.settings = value;
+    let theme = value.theme;
+    try { const stored = localStorage.getItem('wifi-sentinel-theme'); if (stored === 'light' || stored === 'dark') theme = stored; } catch { /* optional */ }
+    this.applyTheme(theme);
+  }
+  applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const toggle = $('#theme-toggle');
+    toggle.setAttribute('aria-label', theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối');
+    toggle.setAttribute('aria-pressed', String(theme === 'light'));
+    document.dispatchEvent(new Event('sentinel:theme'));
+    try { localStorage.setItem('wifi-sentinel-theme', theme); } catch { /* optional browser preference */ }
   }
   synced() { $('#last-sync').textContent = 'Đồng bộ lúc ' + date(new Date().toISOString(), true); }
   updateShell() {
@@ -56,6 +66,7 @@ class Workspace {
     const hash = location.hash || '#/dashboard';
     const [name, search = ''] = hash.replace(/^#\/?/, '').split('?');
     const route = ROUTES[name];
+    document.body.dataset.route = name;
     if (!route) { history.replaceState(null, '', '#/dashboard'); return this.route(); }
     this.previousHash = hash; this.menu(false); closeDialog();
     this.current?.controller.abort(); this.current?.cleanups.forEach(fn => fn());
@@ -67,6 +78,8 @@ class Workspace {
     for (const item of $$('[data-route]')) {
       if (item.dataset.route === name) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
     }
+    const activeNav = $('#primary-nav [aria-current="page"]');
+    if (activeNav) $('#primary-nav').style.setProperty('--active-y', `${activeNav.offsetTop}px`);
     try {
       const module = await route[1](); if (token !== this.generation) return;
       content.replaceChildren();
@@ -100,7 +113,7 @@ class Workspace {
     if (this.closed || this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return;
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(`${protocol}//${location.host}/ws/events`); this.socket = socket;
-    socket.addEventListener('open', () => { this.socketState = 'connected'; this.backoff = 1000; this.updateShell(); });
+    socket.addEventListener('open', () => { this.socketState = 'connected'; this.backoff = 1000; this.updateShell(); this.scheduleRefresh(); });
     socket.addEventListener('message', event => {
       if (typeof event.data !== 'string' || event.data.length > 32768) { socket.close(1009); return; }
       let message; try { message = JSON.parse(event.data); } catch { socket.close(1008); return; }
@@ -135,7 +148,7 @@ class Workspace {
   stop() {
     this.closed = true; clearInterval(this.pollTimer); clearTimeout(this.reconnect); clearTimeout(this.refreshTimer);
     this.pollTimer = this.reconnect = this.refreshTimer = null;
-    this.socket?.close(1000); this.current?.controller.abort();
+    this.socket?.close(1000); this.current?.controller.abort(); this.current?.cleanups.forEach(fn => fn());
   }
   async uploadFile(file, layout, onProgress, endpoint = null) {
     if (this.upload) throw new ApiError('Đang có một lượt tải file.', 'job_capacity');
@@ -160,6 +173,16 @@ class Workspace {
 }
 
 const app = new Workspace();
+$('#theme-toggle').addEventListener('click', () => app.applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+$('#sidebar-collapse').addEventListener('click', () => {
+  const compact = document.documentElement.classList.toggle('nav-compact');
+  $('#sidebar-collapse').setAttribute('aria-expanded', String(!compact));
+  $('#sidebar-collapse').setAttribute('aria-label', compact ? 'Mở rộng điều hướng' : 'Thu gọn điều hướng');
+  try { localStorage.setItem('wifi-sentinel-nav', compact ? 'collapsed' : 'expanded'); } catch { /* optional */ }
+});
+$('#sidebar-collapse').setAttribute('aria-expanded', String(!document.documentElement.classList.contains('nav-compact')));
+for (const a of $$('[data-route]')) { a.title = a.textContent.trim(); }
+
 try { const stored = localStorage.getItem('wifi-sentinel-theme'); if (stored === 'light' || stored === 'dark') document.documentElement.dataset.theme = stored; } catch { /* browser preference is optional */ }
 $('#menu-toggle').addEventListener('click', () => app.menu(!document.body.classList.contains('nav-open')));
 $('#nav-backdrop').addEventListener('click', () => app.menu(false));

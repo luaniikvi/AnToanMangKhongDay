@@ -25,8 +25,8 @@ export function mount(app, root, ctx) {
     await readNetworks(true);
     if(selectConnectedInterface())await probeInterface();
   }),'small ghost');
-  const start = el('button', {class:'button primary', type:'submit', disabled:true}, icon('radio'),'Start Monitoring');
-  const stop = button('Stop Monitoring','stop',()=>action(async()=>{
+  const start = el('button', {class:'button primary', type:'submit', disabled:true}, icon('radio'),'Bắt đầu giám sát');
+  const stop = button('Dừng giám sát','stop',()=>action(async()=>{
     await post('/api/capture/stop',{session_id:live.session_id}); toast('Đã yêu cầu dừng. Chờ đóng tiến trình và khôi phục adapter.');
   }),'danger'); stop.disabled=true;
   function check(label, input) { return el('label',{class:'check-line'},input,el('span',{},label)); }
@@ -194,7 +194,7 @@ export function mount(app, root, ctx) {
   const chartCanvas=el('canvas',{'aria-label':'Packet rate quan sát theo thời gian',role:'img'}),chartEmpty=el('p',{class:'subtext'},'Chưa có tốc độ gói từ phiên đang hoạt động.');
   const chartScope=badge('CHƯA CÓ PHIÊN','info');
   const points=[];let rateKey='',chartSession='',chartMode='';
-  root.append(pageHeader('Live Monitoring','Giám sát thụ động được cấp phép và Replay theo dữ liệu nguồn.',[button('Nhận diện lại interface','refresh',()=>action(discover))]),errors,
+  root.append(pageHeader('Giám sát mạng','Giám sát thụ động được cấp phép và Replay theo dữ liệu nguồn.',[button('Nhận diện lại interface','refresh',()=>action(discover))]),errors,
     el('div',{class:'grid-even'},panel('Live Wi-Fi Monitoring','Start chỉ thu mạng được cấp phép · có thể ngắt kết nối adapter',el('div',{class:'panel-body'},form)),
       panel('Thiết bị & khả năng thu thập','Chỉ đọc; raw link type và frame thực được xác minh riêng',el('div',{class:'panel-body'},hardware))),
     el('div',{class:'grid-even'},panel('Trạng thái Live','Packet rate là gói của BSSID được lọc, không phải toàn bộ mạng',el('div',{class:'panel-body'},liveState)),
@@ -232,6 +232,7 @@ export function mount(app, root, ctx) {
   return async()=>{
     const data=await Promise.all([ctx.get('/api/capture/status'),ctx.get('/api/replay/status'),ctx.get('/api/replay/sources',{limit:64})]);
     [live,replay]=data;
+    root.dataset.captureActive = String(live.status === 'running' && live.capture_verified === true);
     if(!discovered){await discover();discovered=true;}
     renderState(live,liveState);renderState(replay,replayState);
     const version=JSON.stringify(data[2].items.map(x=>x.id));
@@ -243,7 +244,7 @@ export function mount(app, root, ctx) {
     }
     syncButtons();
     const active=live.active?live:replay.active?replay:null;
-    if(active && chartSession!==active.session_id){points.length=0;charts.destroy();chartSession=active.session_id;chartMode=active.mode;rateKey='';chartEmpty.hidden=false;chartEmpty.textContent='Đang chờ packet rate của phiên '+active.mode.toUpperCase()+'.';}
+    if(active && chartSession!==active.session_id){points.length=0;charts.clear();chartSession=active.session_id;chartMode=active.mode;rateKey='';chartEmpty.hidden=false;chartEmpty.textContent='Đang chờ packet rate của phiên '+active.mode.toUpperCase()+'.';}
     chartScope.textContent=active?active.mode.toUpperCase()+' · '+shortId(active.session_id)+' · Đang hoạt động':chartSession?chartMode.toUpperCase()+' · '+shortId(chartSession)+' · Phiên đã kết thúc':'CHƯA CÓ PHIÊN';
     if(active&&Number.isFinite(active.packet_rate)&&active.rate_sampled_at&&rateKey!==active.session_id+active.rate_sampled_at){
       rateKey=active.session_id+active.rate_sampled_at;points.push({time:active.rate_sampled_at,rate:active.packet_rate,mode:active.mode});if(points.length>300)points.shift();

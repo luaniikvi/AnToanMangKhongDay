@@ -37,7 +37,7 @@ class LocalGuard:
                         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                         "img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; "
                         "frame-ancestors 'none'; form-action 'self'; connect-src 'self' "
-                        f"ws://127.0.0.1:{self.config.port} ws://localhost:{self.config.port} ws://[::1]:{self.config.port}"
+                        f"ws://127.0.0.1:{self.config.port} ws://localhost:{self.config.port}"
                     ).encode('ascii'))])
                 if scope['path'].startswith('/api/'):
                     values = [(key,value) for key,value in values if key.lower()!=b'cache-control']

@@ -1,8 +1,26 @@
 import {COLORS, CLASS_NAMES} from './ui.js';
 export class Charts {
-  constructor() { this.items = new Map(); }
+  constructor() {
+    this.items = new Map();
+    this.onTheme = () => { for (const chart of this.items.values()) { this.theme(chart); chart.update('none'); } };
+    document.addEventListener('sentinel:theme', this.onTheme);
+  }
+  theme(chart) {
+    const css = getComputedStyle(document.documentElement), muted = css.getPropertyValue('--muted').trim(), border = css.getPropertyValue('--border').trim();
+    const tooltip = chart.options.plugins.tooltip;
+    Object.assign(tooltip, {backgroundColor: css.getPropertyValue('--panel-2').trim(), titleColor: css.getPropertyValue('--text').trim(), bodyColor: muted, borderColor: border});
+    for (const axis of Object.values(chart.options.scales || {})) { if (axis.ticks) axis.ticks.color = muted; if (axis.grid && axis.grid.display !== false) axis.grid.color = border; }
+    for (const dataset of chart.data.datasets) {
+      if (chart.config.type === 'line') { dataset.borderColor = css.getPropertyValue('--cyan').trim(); dataset.backgroundColor = css.getPropertyValue('--cyan-soft').trim(); }
+      if (chart.config.type === 'doughnut') dataset.backgroundColor = ['--green','--orange','--purple','--red'].map(token => css.getPropertyValue(token).trim());
+    }
+  }
   create(canvas, type, data, options = {}) {
-    this.items.get(canvas)?.destroy();
+    const existing = this.items.get(canvas);
+    if (existing && existing.config.type === type) {
+      existing.data = data; this.theme(existing); existing.update('none'); return true;
+    }
+    existing?.destroy();
     if (!window.Chart) return false;
     const css = getComputedStyle(document.documentElement);
     const color = css.getPropertyValue('--faint').trim();
@@ -15,9 +33,10 @@ export class Charts {
         x: {grid: {display: false}, border: {display: false}, ticks: {color, maxTicksLimit: 7, font: {size: 11}}},
         y: {beginAtZero: true, border: {display: false}, grid: {color: border, drawTicks: false}, ticks: {color, precision: 0, maxTicksLimit: 5, padding: 12, font: {size: 11}}},
       }}), ...options}});
-    this.items.set(canvas, chart); return true;
+    this.theme(chart); chart.update('none'); this.items.set(canvas, chart); return true;
   }
-  destroy() { for (const chart of this.items.values()) chart.destroy(); this.items.clear(); }
+  clear() { for (const chart of this.items.values()) chart.destroy(); this.items.clear(); }
+  destroy() { this.clear(); document.removeEventListener('sentinel:theme', this.onTheme); }
 }
 export function distributionData(counts) {
   const keys = Object.keys(CLASS_NAMES);

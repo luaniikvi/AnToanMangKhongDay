@@ -50,7 +50,7 @@ export function sourceTime(value) {
 }
 export const shortId = value => value ? String(value).slice(0, 8) : '—';
 export const CLASS_NAMES = {normal: 'Normal', flooding: 'Flooding', impersonation: 'Impersonation', injection: 'Injection'};
-export const COLORS = {normal: '#47d7a8', flooding: '#ffb668', impersonation: '#ad9aff', injection: '#fa8797'};
+export const COLORS = {normal: 'var(--green)', flooding: 'var(--orange)', impersonation: 'var(--purple)', injection: 'var(--red)'};
 export function badge(text, tone = '') { return el('span', {class: 'badge ' + tone}, text); }
 const STATES = {queued: ['Đang chờ', ''], running: ['Đang phân tích', 'info'], complete: ['Hoàn tất', 'good'],
   failed: ['Thất bại', 'bad'], cancelled: ['Đã hủy', ''], predicted: ['Đã phân loại', ''],
@@ -74,7 +74,7 @@ export function empty(title, description, name = 'file', action = null) {
   return el('div', {class: 'empty-state'}, el('div', {class: 'empty-icon'}, icon(name)), el('h3', {}, title), el('p', {}, description), action);
 }
 export function pageHeader(title, description, actions = []) {
-  return el('div', {class: 'page-header'}, el('div', {}, el('div', {class: 'eyebrow'}, 'WIFI SENTINEL / SECURITY OPERATIONS'), el('h1', {}, title), el('p', {}, description)), el('div', {class: 'header-actions'}, actions));
+  return el('div', {class: 'page-header'}, el('div', {}, el('h1', {}, title), el('p', {}, description)), el('div', {class: 'header-actions'}, actions));
 }
 export function loading(target) { target.replaceChildren(el('div', {class: 'initial-state'}, el('span', {class: 'spinner', 'aria-hidden': 'true'}), el('p', {}, 'Đang tải dữ liệu…'))); }
 export function panel(title, subtitle, body, action = null) {

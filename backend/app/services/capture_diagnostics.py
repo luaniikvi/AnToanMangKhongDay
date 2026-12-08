@@ -87,7 +87,15 @@ class CaptureDiagnostics:
         if os.name == 'nt': candidates.extend([Path(r'D:\Wireshark\dumpcap.exe'),Path(r'C:\Program Files\Wireshark\dumpcap.exe')])
         found = shutil.which('dumpcap')
         if found: candidates.append(Path(found))
-        dumpcap = next((p.resolve() for p in candidates if p.is_file()), None)
+        dumpcap = None
+        for path in candidates:
+            try:
+                if path.is_file():
+                    dumpcap = path.resolve()
+                    break
+            except OSError:
+                # An unavailable optional volume must not abort discovery.
+                continue
         helper = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/Npcap/WlanHelper.exe'
         return {'tshark': str(tshark) if tshark else None, 'dumpcap': str(dumpcap) if dumpcap else None,
                 'wlanhelper': str(helper) if os.name == 'nt' and helper.is_file() else None, 'error': error}

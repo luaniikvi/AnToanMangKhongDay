@@ -70,3 +70,7 @@ Test API/static/security gồm phân phối asset, module graph, CSP/origin, ven
 ## Phần vẫn chưa hoàn thành
 
 Đây là bàn giao Phase 4. **Phase 5 sau đó đã bổ sung phần mềm Live/Replay** vào màn hình này; xem [PHASE5_MONITORING.md](PHASE5_MONITORING.md) để biết luồng hiện tại. Kiểm chứng Live trên phần cứng hiện tại vẫn bị chặn; Phase 6 tự tổng hợp cảnh báo, đánh giá dữ liệu độc lập và parity PCAP/AWID trên traffic thật vẫn chờ. Không xác nhận model phù hợp với Wi-Fi gia đình hoặc WPA2/WPA3 chỉ từ fixture hay metadata training.
+
+## Nâng cấp giao diện 2026-12-08
+
+Bản triển khai hiện tại, theme, kiểm thử và giới hạn máy hiện tại được ghi tại [UI/UX redesign](UI_UX_REDESIGN.md). Tài liệu Phase4 phía trên giữ lại phạm vi lịch sử; ứng dụng hiện có policy cảnh báo và CSV/PDF từ các phase sau.

@@ -28,7 +28,7 @@ export function mount(app, root, ctx) {
       evidence_status:evidence.value,q:search.value,from_time:from.value?new Date(from.value).toISOString():'',to_time:to.value?new Date(to.value).toISOString():''};
     offset=0;revision++;app.refresh();
   });
-  root.append(pageHeader('Threat Alerts','Tổng hợp dự đoán bất thường thành sự kiện có bằng chứng.',[link('Xem lịch sử','history','history')]),
+  root.append(pageHeader('Cảnh báo an ninh','Tổng hợp dự đoán bất thường thành sự kiện có bằng chứng.',[link('Xem lịch sử','history','history')]),
     el('div',{class:'page-notice'},notice('Ưu tiên phục vụ xem xét, không xác nhận tấn công. Live, Replay và Offline tách riêng. Sự kiện đang chạy là tạm thời; lỗi/hủy phiên làm bằng chứng mất hiệu lực.')),
     panel('Danh sách cảnh báo','Tự tổng hợp có ngưỡng, chống trùng lặp và giữ trạng thái review',el('div',{},form,errors,dataArea)));
 

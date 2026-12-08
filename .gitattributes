@@ -1,0 +1,2 @@
+# Preserve the exact bytes checked against vendor/PROVENANCE.json on Windows.
+backend/app/static/vendor/* text eol=lf

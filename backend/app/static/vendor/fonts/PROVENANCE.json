@@ -1,0 +1,27 @@
+{
+  "family": "Noto Serif",
+  "license": "SIL OFL 1.1",
+  "license_source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserif/OFL.txt",
+  "files": [
+    {
+      "file": "NotoSerif-400.ttf",
+      "source": "https://fonts.gstatic.com/s/notoserif/v33/ga6iaw1J5X9T9RW6j9bNVls-hfgvz8JcMofYTa32J4wsL2JAlAhZqFCjwA.ttf",
+      "sha256": "5473d2e43bdd018ee124a4addba8091fd0a29894b121cbb741023af6549662b6"
+    },
+    {
+      "file": "NotoSerif-500.ttf",
+      "source": "https://fonts.gstatic.com/s/notoserif/v33/ga6iaw1J5X9T9RW6j9bNVls-hfgvz8JcMofYTa32J4wsL2JAlAhZmlCjwA.ttf",
+      "sha256": "4ac293744360aaf983c105398e3fb4b5bfe03c784689c3c4f5c0071dce73e8df"
+    },
+    {
+      "file": "NotoSerif-600.ttf",
+      "source": "https://fonts.gstatic.com/s/notoserif/v33/ga6iaw1J5X9T9RW6j9bNVls-hfgvz8JcMofYTa32J4wsL2JAlAhZdlejwA.ttf",
+      "sha256": "6f232358fe1ca18c9ef85a5e6ef09b82188794256c9e8873f8f323f424eb6373"
+    },
+    {
+      "file": "NotoSerif-700.ttf",
+      "source": "https://fonts.gstatic.com/s/notoserif/v33/ga6iaw1J5X9T9RW6j9bNVls-hfgvz8JcMofYTa32J4wsL2JAlAhZT1ejwA.ttf",
+      "sha256": "0fb67e6eecf823169409867bdda4fe1b91d6ff1adee5288f233cba0d42dc4734"
+    }
+  ]
+}
