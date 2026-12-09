@@ -24,7 +24,7 @@ class LocalGuard:
     async def __call__(self, scope, receive, send):
         if scope['type'] not in {'http','websocket'}:
             return await self.app(scope,receive,send)
-        pairs = [(key.lower(),value.decode('latin1')) for key,value in scope['headers']]
+        pairs = [(key.decode('latin1').lower(), value.decode('latin1')) for key, value in scope['headers']]
         headers = dict(pairs)
 
         async def secured_send(message):
@@ -50,12 +50,12 @@ class LocalGuard:
                 return await send({'type':'websocket.close','code':1008})
             return await JSONResponse({'error':{'code':code,'message':message}},status_code=status)(scope,receive,secured_send)
 
-        hosts = [value for key,value in pairs if key==b'host']
-        origins = [value for key,value in pairs if key==b'origin']
+        hosts = [value for key, value in pairs if key == 'host']
+        origins = [value for key, value in pairs if key == 'origin']
         if (len(hosts)!=1 or not self.allowed_host(hosts[0]) or len(origins)>1
                 or (origins and origins[0] not in self.config.origins)):
             return await reject('local_origin','Exact local Host/port and same-origin access required',403)
-        if headers.get(b'sec-fetch-site')=='cross-site' and scope['path'].startswith('/api/'):
+        if headers.get('sec-fetch-site') == 'cross-site' and scope['path'].startswith('/api/'):
             return await reject('local_origin','Cross-site API access is not allowed',403)
         if scope['type']=='websocket':
             return await self.app(scope,receive,send)
@@ -63,7 +63,7 @@ class LocalGuard:
             return await reject('http_capacity','HTTP capacity reached',503)
         upload = scope['path'] in {'/api/analyze/csv','/api/analyze/pcap','/api/replay/sources'}
         limit = (self.config.csv_upload_bytes if scope['path'].endswith('/csv') else self.config.capture_upload_bytes) if upload else 16*1024
-        lengths = [value for key,value in pairs if key==b'content-length']
+        lengths = [value for key, value in pairs if key == 'content-length']
         if len(lengths)>1:
             return await reject('ambiguous_headers','Duplicate Content-Length is not accepted',400)
         try:
