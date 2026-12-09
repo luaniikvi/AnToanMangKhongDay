@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from file_manager import _parse_series_to_float32, preprocess_for_inference
+from file_manager import _parse_series_to_float32
 
 from .errors import InputValidationError
 from .feature_schema import FeatureSchema
@@ -26,7 +26,7 @@ def _normalise_missing(series: pd.Series) -> pd.Series:
     return series
 
 
-def _check_numeric(series: pd.Series, name: str) -> None:
+def _validated_float32(series: pd.Series, name: str) -> pd.Series:
     if pd.api.types.is_complex_dtype(series.dtype):
         raise InputValidationError(f"{name}: complex numbers are not AWID numeric fields")
     try:
@@ -40,6 +40,7 @@ def _check_numeric(series: pd.Series, name: str) -> None:
     values = parsed.to_numpy(dtype=np.float32, na_value=np.nan)
     if np.isinf(values).any():
         raise InputValidationError(f"{name}: infinity or float32 overflow is not supported")
+    return parsed
 
 
 def prepare_raw_awid(frame: pd.DataFrame, schema: FeatureSchema) -> pd.DataFrame:
@@ -47,14 +48,13 @@ def prepare_raw_awid(frame: pd.DataFrame, schema: FeatureSchema) -> pd.DataFrame
     require_frame(frame)
     if frame.shape[1] not in (154, 155):
         raise InputValidationError(f"AWID input needs 154 or 155 columns; received {frame.shape[1]}")
-    normalised = frame.copy(deep=True)
+    converted = {}
     for name, index in zip(schema.names, schema.column_indices):
         series = _normalise_missing(frame.iloc[:, index])
-        _check_numeric(series, name)
-        normalised.isetitem(index, series)
-    # Keep the established conversion, order and NaN semantics for valid input.
-    result = preprocess_for_inference(normalised, list(schema.names))
-    return result.astype(np.float32)
+        converted[name] = _validated_float32(series, name)
+    # Build only the 75 model columns; labels and unrelated AWID fields never
+    # need to be copied or converted during inference.
+    return pd.DataFrame(converted, index=frame.index, dtype=np.float32)
 
 
 def prepare_named_features(frame: pd.DataFrame, schema: FeatureSchema) -> pd.DataFrame:
@@ -69,8 +69,5 @@ def prepare_named_features(frame: pd.DataFrame, schema: FeatureSchema) -> pd.Dat
     converted = {}
     for name in schema.names:
         series = _normalise_missing(frame[name])
-        _check_numeric(series, name)
-        # Reuse the same scalar conversion as the legacy raw-data path.
-        parsed, _ = _parse_series_to_float32(series)
-        converted[name] = parsed
+        converted[name] = _validated_float32(series, name)
     return pd.DataFrame(converted, index=frame.index, dtype=np.float32)
