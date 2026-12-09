@@ -16,6 +16,6 @@ def linked(path):
     if is_junction is not None:
         return bool(is_junction())
     try:
-        return bool(getattr(candidate.stat(), "st_file_attributes", 0) & _REPARSE_POINT)
+        return bool(getattr(candidate.lstat(), "st_file_attributes", 0) & _REPARSE_POINT)
     except OSError:
         return False
