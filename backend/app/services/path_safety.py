@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+_REPARSE_POINT = 0x0400
+
 
 def linked(path):
     candidate = Path(path)
@@ -11,4 +13,9 @@ def linked(path):
     # compatible with the project's supported interpreters without weakening
     # the check when the method is available.
     is_junction = getattr(candidate, "is_junction", None)
-    return bool(is_junction and is_junction())
+    if is_junction is not None:
+        return bool(is_junction())
+    try:
+        return bool(getattr(candidate.stat(), "st_file_attributes", 0) & _REPARSE_POINT)
+    except OSError:
+        return False
