@@ -27,6 +27,30 @@ main{max-width:1640px;margin:auto;padding:34px 36px;min-width:0}.page-header{pad
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
 main:focus-visible{outline:none}
+
+/* TreeSHAP explanations: signed contributions, never bare percentages. */
+.shap-chart{height:280px;margin:16px 0 4px}
+.shap-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:14px 0;border-bottom:1px solid var(--border)}
+.shap-head .subtext{margin:0}
+.shap-picker{display:flex;flex-wrap:wrap;gap:8px;padding:14px 0}
+.shap-picker .button{font-family:var(--mono)}
+.shap-picker details{width:100%}
+.shap-picker summary{cursor:pointer;font-size:12px;color:var(--muted);padding:6px 0}
+.shap-equation{font:12px/1.9 var(--mono);color:var(--muted);padding:10px 14px;border-left:2px solid var(--cyan);background:var(--cyan-soft);border-radius:0 3px 3px 0}
+.shap-pos{color:var(--red);font-family:var(--mono)}
+.shap-neg{color:var(--cyan);font-family:var(--mono)}
+.shap-legend{display:flex;gap:18px;font-size:12px;color:var(--muted);padding:6px 0 0}
+.shap-legend span{display:inline-flex;align-items:center;gap:6px}
+.shap-legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
+
+/* Held-out evaluation: hits vs misses must read differently at a glance. */
+.conf-hit{color:var(--green);font-family:var(--mono);font-weight:600}
+.conf-miss{color:var(--red);font-family:var(--mono)}
+.playbook-list{margin:8px 0 16px;padding-left:20px;font-size:13px;line-height:1.75;color:var(--muted)}
+.playbook-list li{margin-bottom:6px}
+.playbook-list li::marker{color:var(--cyan)}
+.mitre-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.mitre-chip{font:11px/1.5 var(--mono);padding:4px 8px;border:1px solid var(--border);border-radius:3px;color:var(--cyan);background:var(--cyan-soft)}
 [data-capture-active="true"] svg:has(use[href$="#radio"]){animation:signal 2s ease-in-out infinite;transform-origin:center}
 @keyframes signal{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.65;transform:scale(1.07)}}
 @media(prefers-reduced-motion:reduce){[data-capture-active="true"] svg{animation:none!important}}

@@ -8,6 +8,8 @@
 backend/              API, inference, CSV/PCAP, Live/Replay, SQLite, giao diện
 saved_models/         2 pickle gốc, metadata và 2 ảnh Model Insights
 scripts/serve.py      Launcher backend Windows/Linux
+scripts/evaluate_model.py  Tái lập đánh giá trên tập giữ lại (mới)
+BAO_CAO_DO_AN.md      Báo cáo đồ án đầy đủ: phương pháp, kiến trúc, kết quả
 file_manager.py       Nạp model và tiền xử lý gốc, backend dùng trực tiếp
 main.py               CLI gốc (chỉ dùng --predict khi inference)
 model.py              Module tương thích CLI gốc
@@ -71,6 +73,44 @@ Mở cùng địa chỉ localhost. Khả năng nạp thư viện/model và captu
 6. Xem Alerts/History, lọc/phân trang và review sự kiện; xuất CSV hoặc PDF trong Reports. PDF cần ReportLab/font Unicode phù hợp; xem capability trong UI. Không tạo cảnh báo giả để demo.
 
 Ô tần số Live chỉ đối chiếu frame, không tự đặt/đảo kênh. Tự đọc BSSID hỗ trợ Windows; Linux cần nhập thủ công và kiểm tra kênh/trạng thái adapter. Cài/đổi driver hoặc Npcap là thao tác riêng do người dùng chủ động, không nâng quyền toàn bộ ứng dụng. Thành công Offline/Replay không xác nhận Live hoạt động.
+
+## Giải thích quyết định của AI (TreeSHAP)
+
+Mỗi phiên phân tích hoàn tất giữ tối đa **24 gói tin bất thường thật** (score ≥ 0.80) và tính **TreeSHAP chính xác** cho từng gói. Giá trị Shapley thoả mãn `Σ đóng góp + giá trị nền = margin` của lớp được dự đoán, nên phần giải thích kiểm chứng được bằng số học chứ không phải hình minh hoạ.
+
+- Đơn vị là **log-odds margin**, không phải xác suất; UI luôn ghi rõ điều này.
+- TreeSHAP tốn ~100× `predict_proba` (≈6.5 ms/dòng), nên chỉ chạy cho cửa sổ mẫu có giới hạn, không chạy cho mọi gói.
+- Tên đặc trưng lấy từ schema AWID đã đối chiếu chỉ số, không suy đoán từ `feat_N`.
+- Mẫu được chọn cân bằng giữa Flooding / Impersonation / Injection để không bị một lớp chiếm hết.
+- Xem tại *Phân tích & phát hiện AI* → "Vì sao AI kết luận như vậy?" sau khi phiên hoàn tất, hoặc `GET /api/analysis/jobs/{id}/explanations`.
+
+## Đánh giá trên tập giữ lại
+
+Model đóng băng được đánh giá lại từ tập test chưa từng dùng để train:
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts\evaluate_model.py
+```
+
+Báo cáo gồm ma trận nhầm lẫn 4×4, precision/recall/F1 từng lớp, accuracy, macro/weighted F1, balanced accuracy, **expected calibration error (ECE)**, **threshold sweep** (precision/recall/FPR theo ngưỡng) và **robustness** (accuracy khi xoá ngẫu nhiên đặc trưng, mô phỏng capture thiếu trường). JSON ghi vào `work/evaluation.json`.
+
+Số liệu tham chiếu đo trên máy này (120.000 dòng test, seed 4242):
+
+| Chỉ số | Giá trị |
+|---|---|
+| Accuracy | 98.26% |
+| Macro F1 | 89.67% |
+| Balanced accuracy | 86.94% |
+| ECE | 0.0154 |
+| Flooding recall | 64.6% — điểm yếu cần nêu rõ |
+
+Ngưỡng 0.90 cho precision 96.1%, recall 72.9%, FPR 0.25%. Xoá 50% giá trị đặc trưng vẫn giữ accuracy 92.9%: model không phụ thuộc một trường duy nhất.
+
+Đây là **đánh giá học thuật trên AWID 2** (testbed WEP), không phải độ chính xác trên mạng WPA2/WPA3 thực tế. Trang *Mô hình AI* hiển thị cùng số liệu này kèm playbook phòng thủ.
+
+## Playbook phòng thủ và ATT&CK
+
+`GET /api/playbooks` trả về cho mỗi lớp: dấu hiệu cần đối chiếu, việc cần làm theo thứ tự, kỹ thuật ATT&CK liên hệ, nguyên nhân dương tính giả thường gặp và nguồn công khai (NIST SP 800-153/97, CISA, IEEE 802.11w). Ánh xạ nhãn → ATT&CK là **diễn giải của ứng dụng** để tạo ngữ cảnh vận hành, không phải kết luận classifier đã quan sát một khai thác.
 
 ## Giới hạn và lỗi thường gặp
 

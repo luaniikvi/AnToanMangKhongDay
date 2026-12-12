@@ -66,3 +66,4 @@ id_ed25519
 # The web application only needs this launcher from scripts/.
 /scripts/*
 !/scripts/serve.py
+!/scripts/evaluate_model.py

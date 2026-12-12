@@ -43,3 +43,49 @@ export function distributionData(counts) {
   if (keys.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0)) throw new Error('Thống kê phân loại không hợp lệ.');
   return {labels: keys.map(key => CLASS_NAMES[key]), datasets: [{data: keys.map(key => counts[key]), backgroundColor: keys.map(key => COLORS[key]), hoverOffset: 3}]};
 }
+
+// Signed horizontal bars: one bar per explained feature, coloured by direction.
+// Long labels are shortened because Chart.js cannot wrap them in an axis tick.
+export function contributionChart(canvas, features, {height = 260} = {}) {
+  if (!window.Chart) return false;
+  const wrap = canvas.parentElement;
+  if (wrap) wrap.style.height = `${Math.max(height, features.length * 30)}px`;
+  const css = getComputedStyle(document.documentElement);
+  const positive = css.getPropertyValue('--red').trim();
+  const negative = css.getPropertyValue('--cyan').trim();
+  const short = label => label.length > 34 ? label.slice(0, 33) + '…' : label;
+  const existing = window.Chart.getChart(canvas);
+  existing?.destroy();
+  new window.Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: features.map(feature => short(feature.label)),
+      datasets: [{
+        data: features.map(feature => Number(feature.contribution.toFixed(4))),
+        backgroundColor: features.map(feature => feature.contribution > 0 ? positive : negative),
+        borderRadius: 2, barThickness: 14,
+      }],
+    },
+    options: {
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: {display: false},
+        tooltip: {
+          backgroundColor: css.getPropertyValue('--panel-2').trim(), titleColor: css.getPropertyValue('--text').trim(),
+          bodyColor: css.getPropertyValue('--muted').trim(), borderColor: css.getPropertyValue('--border').trim(), borderWidth: 1,
+          callbacks: {
+            label: context => `${context.parsed.x > 0 ? '+' : ''}${context.parsed.x.toFixed(3)} log-odds`,
+            afterLabel: context => features[context.dataIndex].awid_field || '',
+          },
+        },
+      },
+      scales: {
+        x: {grid: {color: css.getPropertyValue('--border').trim()}, border: {display: false},
+            ticks: {color: css.getPropertyValue('--muted').trim(), font: {size: 10}}},
+        y: {grid: {display: false}, border: {display: false},
+            ticks: {color: css.getPropertyValue('--muted').trim(), font: {size: 11}}},
+      },
+    },
+  });
+  return true;
+}

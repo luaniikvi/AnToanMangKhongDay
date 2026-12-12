@@ -4,20 +4,20 @@ export class ApiError extends Error {
   }
 }
 
-export function query(path, params = {}) {
+export function query(path, params) {
   const values = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
+  for (const [key, value] of Object.entries(params || {})) {
     if (value !== null && value !== undefined && value !== '' && value !== false) values.set(key, String(value));
   }
   return path + (values.size ? '?' + values.toString() : '');
 }
 
-export async function request(path, {method = 'GET', body, signal} = {}) {
+export async function request(path, {method = 'GET', body, signal, timeout = 10000} = {}) {
   const controller = new AbortController();
   const stop = () => controller.abort();
   if (signal?.aborted) throw new DOMException('View closed', 'AbortError');
   signal?.addEventListener('abort', stop, {once: true});
-  const timer = setTimeout(stop, 10000);
+  const timer = setTimeout(stop, timeout);
   try {
     const response = await fetch(path, {method, signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
       headers: body === undefined ? {} : {'Content-Type': 'application/json'},
@@ -40,7 +40,7 @@ export async function request(path, {method = 'GET', body, signal} = {}) {
   }
 }
 
-export const get = (path, params, signal) => request(query(path, params), {signal});
+export const get = (path, params, signal, timeout) => request(query(path, params), {signal, timeout});
 export const post = (path, body, signal) => request(path, {method: 'POST', body, signal});
 export const patch = (path, body, signal) => request(path, {method: 'PATCH', body, signal});
 export const put = (path, body, signal) => request(path, {method: 'PUT', body, signal});

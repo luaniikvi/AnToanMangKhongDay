@@ -15,9 +15,14 @@ from .awid_mapping import feature_mapping, mapping_checksum
 from .capture_file import inspect_capture
 from .csv_analysis import iter_csv_chunks
 from .errors import InputValidationError
+from .explanations import explain_features
 from .inference import InferenceEngine, get_inference_engine
 from .pcap_analysis import iter_pcap_chunks
+from .preprocessing import prepare_named_features, prepare_raw_awid
 from .tshark import TShark
+
+EXPLAIN_SCORE = .80
+EXPLAIN_LIMIT = 24
 
 
 def _fingerprint(path: Path):
@@ -115,6 +120,9 @@ class AnalysisRun:
         self.analyzer, self.path, self.kind, self.cancel = analyzer, path, kind, cancel
         self._used = False
         self._metrics = LabelMetrics()
+        self._samples = []
+        self._samples_skipped = 0
+        self._explain_done = False
         self._summary = {
             "status": "pending", "mode": "offline", "input_kind": kind,
             "source": str(path), "source_bytes": path.stat().st_size,
@@ -136,6 +144,68 @@ class AnalysisRun:
     @property
     def summary(self):
         return deepcopy(self._summary)
+
+    def _explain_samples(self, block, inference):
+        """Explain a few real anomalous packets instead of asserting a result.
+
+        Only rows the shipped model already labelled as an attack with an
+        uncalibrated score >= EXPLAIN_SCORE are kept, at most EXPLAIN_LIMIT per
+        run, so the extra TreeSHAP cost stays bounded and the explanation always
+        refers to a packet that actually travelled through the pipeline.
+        """
+        if self._explain_done or len(self._samples) >= EXPLAIN_LIMIT:
+            return
+        candidates = []
+        for position, prediction in enumerate(inference.predictions):
+            if (prediction.class_id not in (1, 2, 3) or prediction.status != "predicted"
+                    or prediction.prediction_score is None or prediction.prediction_score < EXPLAIN_SCORE):
+                continue
+            candidates.append(position)
+        room = EXPLAIN_LIMIT - len(self._samples)
+        # Round-robin the classes so a long Normal/Injection prefix cannot consume
+        # the whole explanation budget for one category.
+        wanted, seen = [], {1: 0, 2: 0, 3: 0}
+        rank = sorted(candidates, key=lambda position: inference.predictions[position].prediction_score,
+                      reverse=True)
+        for prediction_class in (1, 2, 3):
+            quota = max(1, room // 3)
+            for position in rank:
+                if len(wanted) >= room or seen[prediction_class] >= quota:
+                    break
+                if inference.predictions[position].class_id == prediction_class and position not in wanted:
+                    wanted.append(position)
+                    seen[prediction_class] += 1
+        wanted.sort()
+        if not wanted:
+            return
+        frame = block.frame.iloc[wanted]
+        try:
+            if block.prepared:
+                prepared = prepare_named_features(frame, self.analyzer.engine.schema)
+            else:
+                prepared = prepare_raw_awid(frame, self.analyzer.engine.schema)
+            result = explain_features(self.analyzer.engine, prepared, limit=len(wanted))
+        except Exception as exc:  # an explanation must never fail the analysis
+            self._explain_done = True
+            self._summary["explanation_status"] = {"status": "unavailable", "reason": str(exc)[:200]}
+            return
+        for offset, row in enumerate(result["rows"]):
+            source = wanted[offset]
+            self._samples.append({
+                "source_row": block.source_rows[source],
+                "source_timestamp": block.source_timestamps[source],
+                "class_id": row["class_id"], "predicted_label": row["predicted_label"],
+                "prediction_score": row["prediction_score"], "base_value": row["base_value"],
+                "raw_margin": row["raw_margin"], "available_features": row["available_features"],
+                "features": row["features"], "families": row["families"],
+            })
+        self._summary["explanation_status"] = {
+            "status": "available", "method": result["method"], "version": result["version"],
+            "units": result["units"], "explained_rows": len(self._samples),
+            "candidate_rows_not_explained": max(0, len(candidates) - len(wanted)) + self._samples_skipped,
+        }
+        if len(self._samples) >= EXPLAIN_LIMIT:
+            self._explain_done = True
 
     def inspect(self):
         """Capture structure + tool/schema checks; CSV validation completes while reading."""
@@ -198,6 +268,7 @@ class AnalysisRun:
                         summary["class_counts"][prediction.predicted_label] += 1
                     summary["low_confidence_samples"] += prediction.status == "low_confidence"
                     self._metrics.add(expected, prediction)
+                self._explain_samples(block, inference)
                 summary["metrics"] = self._metrics.to_dict()
                 progress = {"status": "running", "mode": "offline", "processed_samples": summary["samples"],
                             "total_samples": total_packets, "source_bytes": summary["source_bytes"],
@@ -210,6 +281,14 @@ class AnalysisRun:
                 raise AnalysisError("input_changed", "Input file changed during analysis; discard provisional results")
             self._summary["status"] = "complete"
             self._summary["compatibility"]["status"] = "validated_input_contract"
+            self._summary["explanations"] = self._samples
+            if self._samples:
+                self._summary.setdefault("explanation_status", {"status": "available", "method": "exact_tree_shap",
+                                                               "explained_rows": len(self._samples)})
+            else:
+                self._summary.setdefault("explanation_status", {
+                    "status": "no_candidate_rows",
+                    "note": "No packet reached the explainable score/class threshold for this input."})
         except GeneratorExit:
             self._summary.update(status="incomplete", error={"code": "consumer_closed", "message": "Result consumer stopped before completion"})
             raise

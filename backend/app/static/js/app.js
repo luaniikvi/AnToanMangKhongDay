@@ -84,7 +84,7 @@ class Workspace {
       const module = await route[1](); if (token !== this.generation) return;
       content.replaceChildren();
       const ctx = {signal: controller.signal, params: new URLSearchParams(search),
-        get: (path, params) => get(path, params, controller.signal), cleanup: fn => current.cleanups.push(fn)};
+        get: (path, params, timeout) => get(path, params, controller.signal, timeout), cleanup: fn => current.cleanups.push(fn)};
       current.refresh = module.mount(this, content, ctx);
       await this.refresh();
       if (token === this.generation) { window.scrollTo({top: 0, behavior: 'auto'}); $('#main').focus({preventScroll: true}); }

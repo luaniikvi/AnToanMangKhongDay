@@ -1,7 +1,72 @@
 import {pipeline} from '../pipeline.js';
 import {post, remove, ApiError} from '../api.js';
-import {$, el, icon, pageHeader, button, link, panel, notice, empty, field, select, badge, mode, status, table, pager, number, bytes, date, detail, score, percent, toast, showError, confirmAction, shortId} from '../ui.js';
+import {$, el, icon, pageHeader, button, link, panel, notice, empty, field, select, badge, mode, status, table, pager, number, bytes, date, detail, score, percent, toast, showError, confirmAction, shortId, sourceTime, dialog, closeDialog} from '../ui.js';
 import {records} from '../records.js';
+import {contributionChart} from '../charts.js';
+
+function explanationPanel(items, meta) {
+  const body = el('div', {class: 'panel-body'});
+  if (!items.length) {
+    body.append(notice(meta?.explanation_status?.note || 'Không có gói tin nào đạt ngưỡng để giải thích trong phiên này. Cần dự đoán bất thường với score ≥ 80% thì TreeSHAP mới được tính.',
+      'warn', 'Chưa có giải thích'));
+    return panel('Vì sao AI kết luận như vậy?', 'TreeSHAP chính xác trên gói tin thật · đơn vị log-odds', body);
+  }
+  const preview = el('div');
+  const chart = el('div', {class: 'chart-wrap shap-chart'});
+  const canvas = el('canvas', {role: 'img', 'aria-label': 'Đóng góp đặc trưng TreeSHAP'});
+  chart.append(canvas);
+  const show = row => {
+    preview.replaceChildren(
+      el('div', {class: 'shap-head'},
+        badge(`Frame #${number(row.source_row)}`, 'info'),
+        badge(row.predicted_label, 'warn'),
+        el('span', {class: 'subtext'}, `score ${percent(row.prediction_score)}`),
+        el('span', {class: 'subtext'}, `${number(row.available_features)}/75 đặc trưng`),
+        row.source_timestamp ? el('span', {class: 'subtext'}, sourceTime(row.source_timestamp)) : null),
+      chart,
+      el('div', {class: 'shap-legend'},
+        el('span', {}, el('i', {style: 'background:var(--red)'}), 'Đẩy về phía lớp dự đoán (+)'),
+        el('span', {}, el('i', {style: 'background:var(--cyan)'}), 'Kéo về phía lớp khác (−)')),
+      el('p', {class: 'shap-equation'}, `margin = giá trị nền ${row.base_value.toFixed(2)} + Σ đóng góp ${(row.raw_margin - row.base_value).toFixed(2)} = ${row.raw_margin.toFixed(2)}`),
+      el('p', {class: 'subtext'}, 'Bảng dưới chỉ hiện 8 đặc trưng mạnh nhất trong 75, nên tổng của nó nhỏ hơn Σ đóng góp. Tổng theo nhóm đặc trưng mới cộng đủ 75 và khớp đúng margin.'),
+      el('div', {class: 'grid-even section-gap'},
+        panel('Đặc trưng đóng góp mạnh nhất', 'Đẩy điểm lên (+) hoặc xuống (−)',
+          table(['Đặc trưng', 'Trường AWID', 'Đóng góp'], row.features.map(feature => [
+            el('span', {}, feature.label, el('div', {class: 'cell-secondary'}, feature.family_label)),
+            el('span', {class: 'mono'}, feature.awid_field || '—'),
+            el('span', {class: feature.contribution > 0 ? 'shap-pos' : 'shap-neg'},
+              (feature.contribution > 0 ? '+' : '') + feature.contribution.toFixed(3))]))),
+        panel('Theo nhóm đặc trưng', 'Tổng hợp có dấu trong cùng đơn vị',
+          table(['Nhóm', 'Tổng đóng góp'], row.families.map(family => [
+            family.family_label,
+            el('span', {class: family.contribution > 0 ? 'shap-pos' : 'shap-neg'},
+              (family.contribution > 0 ? '+' : '') + family.contribution.toFixed(3))])))));
+    contributionChart(canvas, row.features);
+    return preview;
+  };
+  const options = items.map((row, index) => [index, row]);
+  const picker = el('div', {class: 'shap-picker'});
+  const picked = new Set();
+  for (const [, row] of options) {
+    if (picked.size >= 9 || picked.has(row.predicted_label)) continue;
+    picked.add(row.predicted_label);
+    const option = button(`#${number(row.source_row)} · ${row.predicted_label} · ${percent(row.prediction_score, 0)}`,
+      null, () => show(row), 'small ghost');
+    picker.append(option);
+  }
+  if (picker.children.length < options.length) {
+    const all = el('details', {class: 'section-gap'},
+      el('summary', {}, `Xem tất cả ${number(options.length)} gói tin đã giải thích`),
+      el('div', {class: 'shap-picker'}, ...options.map(([, row]) =>
+        button(`#${number(row.source_row)} · ${row.predicted_label}`, null, () => show(row), 'small ghost'))));
+    picker.append(all);
+  }
+  body.append(
+    notice(`Giải thích được tính bằng TreeSHAP chính xác cho ${number(items.length)} gói tin bất thường thật trong phiên này. Giá trị là log-odds margin, không phải xác suất và không chứng minh tấn công.`, '', 'Phương pháp'),
+    picker, preview);
+  show(items[0]);
+  return panel('Vì sao AI kết luận như vậy?', 'Chọn một gói tin để xem đặc trưng nào đẩy quyết định', body);
+}
 
 export function mount(app, root, ctx) {
   const flow = pipeline();
@@ -102,6 +167,9 @@ export function mount(app, root, ctx) {
     const results = records(result, offset => { resultsOffset = offset; revision++; app.refresh(); }, () => app.refresh(), true);
     results.append(el('div', {class: 'retention-note'}, `${number(job.retained_rows)} / ${number(job.summary.samples)} chi tiết được giữ. ${number(job.retention.omitted_rows)} mẫu không lưu chi tiết. Score chưa hiệu chỉnh; thời gian nguồn có thể không có trong CSV.`));
     resultsArea.replaceChildren(panel('Kết quả phân tích', 'Chi tiết từ phiên hoàn tất · không bao gồm kết quả tạm', results));
+    const explanations = await ctx.get('/api/analysis/jobs/' + job.id + '/explanations');
+    if (version !== revision) return;
+    resultsArea.append(explanationPanel(explanations.items || [], explanations));
     if (job.summary.metrics) {
       const metrics = job.summary.metrics;
       resultsArea.append(panel('Đối chiếu nhãn trong file', 'Chưa xác minh tính độc lập của dữ liệu', el('div', {class: 'panel-body'},

@@ -21,6 +21,8 @@ from .api.guard import LocalGuard
 from .api.presentation import router as presentation_router
 from .api.schemas import AlertCreate, AlertStatus, AlertUpdate, AlertOrigin, EvidenceStatus, CaptureStart, JobStatus, Mode, PredictionStatus, ReplayStart, ReportCreate, ReportFormat, ReportScope, Settings, Severity, StreamStop
 from .core.analysis_errors import AnalysisError
+from .core.evaluation import cached_evaluation
+from .core.explanations import explain_features
 from .core.inference import get_inference_engine
 from .database.store import Store
 from .server_config import ServerConfig
@@ -30,7 +32,7 @@ from .services.jobs import JobManager
 from .services.process_lock import ProcessLock
 from .services.reports import Reports
 from .services.pdf_report import capabilities as report_capabilities
-from .services.defense import recommendations
+from .services.defense import catalogue as playbook_catalogue, playbook, recommendations
 from .core.threat_policy import policy_info
 from .services.storage import Storage
 from .services.recordings import Recordings
@@ -359,6 +361,39 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
                 'review_actions_per_alert':20, 'recommendations':{str(key):recommendations(key) for key in (1,2,3)},
                 'evidence_states':['provisional','valid','invalidated'],
                 'lifecycle':'Open / Investigating / Resolved; new evidence preserves review state and flags activity after review'}
+
+    @app.get('/api/playbooks')
+    async def playbooks():
+        return {'version': 'playbook-v1', 'classes': playbook_catalogue(),
+                'scope': 'Hướng dẫn phòng thủ gắn với nhãn phân loại, không phải kết luận tấn công đã xác minh.'}
+
+    @app.get('/api/playbooks/{class_id}')
+    async def playbook_one(class_id: int):
+        if class_id not in (0, 1, 2, 3):
+            raise ServiceError('not_found', 'Playbook is only defined for classes 0-3', 404)
+        return playbook(class_id)
+
+    @app.get('/api/model/evaluation')
+    async def model_evaluation(request: Request, sample: Annotated[int | None, Query(ge=1000, le=575_000)] = 120_000):
+        rt = runtime(request)
+        return await rt.work(cached_evaluation, rt.engine, sample=sample)
+
+    @app.get('/api/analysis/jobs/{key}/explanations')
+    async def job_explanations(request: Request, key: UUID):
+        rt = runtime(request)
+        record = await rt.work(rt.db.read, 'job', {'id': key.hex})
+        summary = record.get('summary') or {}
+        return {
+            'job_id': key.hex, 'status': record['status'],
+            'results_provisional': record['status'] != 'complete',
+            'method': 'exact_tree_shap', 'version': 'tree-shap-v1',
+            'units': 'log-odds margin (not probability)',
+            'explanation_status': summary.get('explanation_status'),
+            'candidate_limit': 24,
+            'thresholds': {'minimum_score': .80, 'classes': ['flooding', 'impersonation', 'injection']},
+            'items': summary.get('explanations') or [],
+            'note': 'Shapley values explain the model output for a specific packet; they do not prove an attack.',
+        }
 
     @app.get("/api/dashboard/stats")
     async def dashboard(request: Request):
