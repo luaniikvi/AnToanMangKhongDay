@@ -120,6 +120,11 @@ class AnalysisRun:
             "source": str(path), "source_bytes": path.stat().st_size,
             "source_sha256": None, "samples": 0, "predicted_samples": 0,
             "insufficient_samples": 0, "low_confidence_samples": 0,
+            # Factual observation counts, not a calibrated quality score or a
+            # new minimum-feature rule. Many AWID fields are frame-specific.
+            "input_information": {"single_value_samples": 0,
+                                  "minimum_observed_values": None,
+                                  "maximum_observed_values": None},
             "class_counts": {name: 0 for name in ID_TO_LABEL.values()},
             "inference_time_ms": 0.0, "elapsed_seconds": 0.0,
             "metrics": None, "independent_evaluation_performed": False,
@@ -192,6 +197,13 @@ class AnalysisRun:
                 summary["predicted_samples"] += inference.predicted_samples
                 summary["inference_time_ms"] += inference.inference_time_ms
                 for prediction, expected in zip(inference.predictions, block.expected_labels):
+                    information = summary["input_information"]
+                    observed = prediction.available_features
+                    information["single_value_samples"] += observed == 1
+                    minimum = information["minimum_observed_values"]
+                    maximum = information["maximum_observed_values"]
+                    information["minimum_observed_values"] = observed if minimum is None else min(minimum, observed)
+                    information["maximum_observed_values"] = observed if maximum is None else max(maximum, observed)
                     if prediction.class_id is None:
                         summary["insufficient_samples"] += 1
                     else:

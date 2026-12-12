@@ -11,6 +11,8 @@
 
 ## Required architecture
 
+- User-authorized SOC redesign (2026-12-12) supersedes the Tkinter default below: use PySide6 Essentials/QSS for the default native desktop and all eight workspaces. Preserve Tkinter compatibility, local backend/API/model/data/capture gates and loopback lifecycle. Keep downloads, pip cache, temporary files, GUI preferences and evidence on D:. No datasets/training/drivers/heavy infrastructure, physical capture or Git/GitHub actions in this redesign. This is an authorized Phase 7 usability implementation, not a publication phase.
+- User-authorized desktop conversion (2026-12-08): make a native Tkinter desktop tool the default launcher, retaining the existing local inference/FastAPI/SQLite/capture services and all provenance rules. The current request supersedes the HTML-only UI requirement for the default product; legacy web assets/CLI may remain for compatibility. No browser is opened by the desktop launcher. Do not access, fetch, commit, push or otherwise change GitHub for this task.
 - Python, FastAPI, Uvicorn, Pydantic, standard-library sqlite3, WebSocket.
 - HTML5, CSS3, vanilla JavaScript and locally served Chart.js; one backend serves API and static assets.
 - TShark, Dumpcap and Npcap for Windows capture. No required VMware or Kali Linux.

@@ -57,7 +57,11 @@ Project đã kiểm thử TShark 5.0.0 trên Windows. Phiên bản có sẵn tro
 
 Live yêu cầu quyền thu của Dumpcap, card/driver hỗ trợ monitor mode và đúng kênh mạng được phép. Thiết lập quyền/capture theo hướng dẫn của bản phân phối; **không chạy toàn bộ backend bằng sudo**. Cấu hình hoặc thay driver là thao tác hệ thống riêng. Hướng dẫn chính thức: [Wireshark Capture Setup](https://wiki.wireshark.org/CaptureSetup).
 
-Các giới hạn hiện tại:
+### Trạng thái thử nghiệm AR9271 ngày 12/12/2026
+
+AR9271 dùng driver `ath9k_htc` trên Linux và chỉ hỗ trợ 2,4 GHz. Chưa có kết quả chạy ứng dụng với thiết bị này trên Linux. Trước khi thử Live, kiểm tra quyền Dumpcap, chọn đúng USB và xác định BSSID cùng kênh của mạng 2,4 GHz được phép giám sát. Chỉ bấm **Start** khi đã có quyền thu. Cần xác nhận ứng dụng giải mã được khung 802.11 thật và kiểm tra trạng thái adapter sau **Stop**. Việc thấy tên USB trong danh sách chưa đủ để kết luận Live hoạt động.
+
+### Giới hạn hiện tại
 
 - Tự đọc tên mạng/BSSID dùng Windows Native Wi-Fi API; Linux trả `unsupported_platform`. Nhập BSSID trong phần tùy chỉnh thủ công của Live.
 - Nhận diện interface dựa trên Dumpcap; chẩn đoán monitor mode/kênh và tự khôi phục trên Linux chưa được nghiệm thu. Kiểm tra adapter sau Stop, không tự coi đã khôi phục.

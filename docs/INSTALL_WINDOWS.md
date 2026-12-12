@@ -7,9 +7,9 @@ Bản project trên máy này đã có `.venv` ở D:, model gốc và TShark/Du
 ## Dùng bản hiện tại
 
 1. Giữ cấu trúc thư mục project, `.venv`, `saved_models` và `backend`. Làm việc tại root, không mở bản trùng `AnToanMangKhongDay-main/` bên trong.
-2. Double-click `start.bat`. Giữ cửa sổ server mở. Trình duyệt mở sau khi chính backend này khởi động thành công.
-3. Mở `http://127.0.0.1:8000/` nếu trình duyệt không tự mở. Chỉ phục vụ loopback; không đổi thành `0.0.0.0` hoặc đưa trực tiếp ra Internet.
-4. Ctrl+C trong cửa sổ server để dừng; nếu đang có Live/Replay, nhấn Stop trên giao diện và chờ inactive trước. Không tắt bằng Task Manager khi còn ghi dữ liệu. Windows có thể hỏi `Terminate batch job (Y/N)?` sau Ctrl+C; nhấn Y để kết thúc wrapper. Trong PTY kiểm thử, wrapper trả exit 1 do ngắt bàn phím dù đã có log `Application shutdown complete`; không coi đó là zero-exit shutdown.
+2. Double-click `start.bat`. Cửa sổ SOC **WiFi Sentinel AI** mở và nạp model. Desktop mặc định dùng PySide6 Essentials/QSS; launcher không mở trình duyệt hoặc tự thu gói.
+3. Chọn **Phân tích file** để chọn/kéo thả CSV/PCAP/PCAPNG. Vào **Cài đặt → Giao diện** để chỉnh chữ hoặc dùng Ctrl+±; xem [hướng dẫn desktop](DESKTOP_GUIDE.md). Dịch vụ nằm trên loopback với cổng riêng cho cửa sổ.
+4. Đóng cửa sổ để dừng dịch vụ. Nếu còn tác vụ, ứng dụng hỏi có dừng và đóng hay không; chờ dọn tài nguyên hoàn tất. Không tắt bằng Task Manager khi còn ghi dữ liệu.
 
 Từ PowerShell, có thể chạy ở thư mục khác:
 
@@ -24,6 +24,8 @@ Không chạy hai server trên cùng runtime. Nếu cổng bận, dừng phiên 
 ```
 
 Launcher không tự cài dependency hay nâng quyền. TEMP/TMP/pip cache được đặt trong `work/` ở D:, tắt ghi bytecode; model nạp một lần/process, hai luồng inference, một Uvicorn worker, không reload.
+
+Bản thiết kế SOC đã bổ sung `PySide6-Essentials` và `shiboken6` 6.12.1 vào `.venv` hiện có trên D:. Hai wheel tải khoảng83,2MB; không cần Qt Addons/WebEngine hoặc bộ build. Không chạy lại pip nếu ứng dụng đã mở bình thường. Giao diện lưu theme/cỡ chữ và cấu hình hộp file trong runtime được chọn trên D:. Python nền sẵn có tại C: vẫn được dùng, không chuyển hoặc cài lại Python.
 
 ## Khi chuyển sang máy khác hoặc mất môi trường
 
@@ -71,4 +73,4 @@ Trên máy kiểm thử hiện tại: Npcap đang chạy, raw802.11 bật; drive
 | PDF chưa sẵn sàng | Xem capability Reports; CSV vẫn dùng được. PDF cần ReportLab và font Unicode sẵn có |
 | Backend mất kết nối | Xem cửa sổ server và URL/cổng; UI giữ thông báo dữ liệu có thể cũ |
 
-SQLite + WAL/SHM mục tiêu tối đa 200 MiB; capture 500 MiB; report 100 MiB. Giới hạn file mặc định: CSV 32 MiB, capture 64 MiB. File AWID Test lớn nên dùng CLI chunked ở hướng dẫn kiểm thử, không tăng giới hạn web tùy tiện. Project là bản giải nén không có `.git`; không có commit/release đã được tạo.
+SQLite + WAL/SHM mục tiêu tối đa 200 MiB; capture 500 MiB; report 100 MiB. Giới hạn file mặc định: CSV 32 MiB, capture 64 MiB. File AWID Test lớn nên dùng CLI chunked ở hướng dẫn kiểm thử, không tăng giới hạn web tùy tiện. Lịch sử Git đã được khởi tạo trong công việc được cho phép ngày07/12; đợt thiết kế giao diện này không thực hiện commit/push/release hay truy cập GitHub.

@@ -1,13 +1,17 @@
 # Bổ sung kiểm thử dữ liệu sau khi hoàn thành ứng dụng
 
-Hiện nhóm xác nhận không có dữ liệu độc lập. Không tìm thấy `data/AWID-CLS-R-Tst.csv`, archive dataset hoặc cache test trong các vị trí project sử dụng; `work/phase7_awid_test_evaluation.json` ghi **not_run / input_unavailable / metrics=null**. Không download hoặc train để lấp chỗ trống này.
+**Cập nhật sau yêu cầu tìm và lưu file Test ngày 12/12/2026:** đã tải riêng thành viên Test từ mirror công khai Kaggle `zhiqingcui/awidclsr` phiên bản 1. File ở `work/awid-test-search/files/AWID-CLS-R-Tst.csv`: 280.706.676 byte, 575.643 dòng, mỗi dòng 155 cột; có nhãn cả bốn lớp. File demo `AWID-CLS-R-Tst-demo-1000.csv` giữ nguyên 1.000 dòng được chọn, đủ nhỏ để dùng giao diện. Xem thư mục dữ liệu và hướng dẫn (cục bộ, `work/awid-test-search/README.md`); nguồn/hash/nhãn tại `work/awid-test-search/20261212-145359/`. Chưa xác minh checksum gốc nhà phát hành hoặc overlap với Train; dataset testing vẫn tách khỏi kiểm chứng traffic độc lập. Không train lại model. Tất cả file tải, temp và báo cáo của lượt này đặt trên D:.
+
+**Kết quả mức1 đã thực thi:** evaluator exit0, status `evaluated`, 575.643 dòng được đối chiếu nhãn, 0 insufficient và 1.140 low-confidence vẫn nằm trong metrics. Accuracy98,3233% / macro-F1 90,0812%; false alarm4.218/530.785 Normal (**0,7947%**); miss5.434/44.858 attack (**12,1138%**); Flooding recall **66,37%**. Report `work/awid-test-search/20261212-145359/evaluation.json`, số đo process-tree và hash trong `evaluation-execution.json`. Đây là metric từng dòng trên benchmark mirror, không phải accuracy mạng độc lập hay số sự kiện policy. Không tinh chỉnh ngưỡng hoặc train từ kết quả này.
+
+**Các lượt trước khi lấy được mirror là lịch sử:** `work/phase7_awid_test_evaluation.json` và lần thử `work/awid-level1-attempt-20261212-124650/evaluation.json` ghi **not_run / input_unavailable / metrics=null** vì lúc đó chưa có file ở các vị trí đã kiểm tra. Lần thử sau chạy thật script với đường dẫn mặc định và exit 2; không được đổi kết quả lịch sử thành PASS. Hash model giữ nguyên. Hiện file mới nằm trong `work/awid-test-search/files/`, không tự chuyển thành `data/AWID-CLS-R-Tst.csv`.
 
 ## Phân biệt ba loại bằng chứng
 
 | Nguồn | Có thể kết luận |
 |---|---|
 | CONTRACT fixtures | Kiểm tra code, schema, queue, lỗi, model thật được gọi và tài nguyên. Không tính hiệu quả phát hiện thật |
-| AWID Test có sẵn sau này | Kết quả trên benchmark AWID đó, sau kiểm tra không trùng train. Không tự biến thành bằng chứng mạng độc lập/nhà riêng |
+| AWID Test mirror hiện có | Kết quả trên bản benchmark đã lưu; đọc cùng hash/provenance và trạng thái chưa xác minh nguồn/overlap. Không tự biến thành bằng chứng mạng độc lập/nhà riêng |
 | Traffic được thu/labeled độc lập | Chỉ đánh giá trong phạm vi provenance, nhãn, capture path, thời gian/mạng và phân bố được cung cấp, sau đối chiếu mapping |
 
 ## Chuẩn bị bộ dữ liệu mới
@@ -20,11 +24,11 @@ Hiện nhóm xác nhận không có dữ liệu độc lập. Không tìm thấy
 
 ## Chạy đánh giá không sửa model
 
-AWID Test đã có trên ổ đĩa, không upload file lớn qua web:
+AWID Test đầy đủ đã lưu trên D:, vượt giới hạn upload CSV mặc định; dùng CLI theo chunk:
 
 ```powershell
 cd D:\AnToanMangKhongDay-main
-.\.venv\Scripts\python.exe -B scripts\evaluate_input.py 'D:\du-lieu\AWID-CLS-R-Tst.csv' --scope awid-test --chunk-rows 512 --output work\awid-test-result-01.json
+.\.venv\Scripts\python.exe -B scripts\evaluate_input.py work\awid-test-search\files\AWID-CLS-R-Tst.csv --scope awid-test --chunk-rows 512 --output work\awid-test-search\my-awid-test-result.json
 ```
 
 Dữ liệu do nhóm thu độc lập (đường dẫn dưới đây chỉ là ví dụ):

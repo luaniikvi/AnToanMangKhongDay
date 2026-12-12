@@ -6,7 +6,16 @@ Repository: [luaniikvi/AnToanMangKhongDay](https://github.com/luaniikvi/AnToanMa
 
 ## Trạng thái dự án
 
-**Bản đang phát triển — cập nhật 07/12/2026.** Các mô-đun phần mềm đã được triển khai và có kiểm thử theo phạm vi ghi trong tài liệu. Live Monitoring đang ở giai đoạn thử nghiệm, cần nghiệm thu trên phần cứng và lưu lượng 802.11 thực tế phù hợp.
+**Cập nhật 12/12/2026 · Sẵn sàng demo Offline trên Windows.** Chạy `start.bat`, mở **Phân tích file** và chọn CSV AWID 2 hoặc PCAP/PCAPNG Wi-Fi tương thích. Desktop PySide6 có tám màn hình tiếng Việt và hỗ trợ xuất báo cáo CSV tóm tắt. Xem [hướng dẫn desktop](docs/DESKTOP_GUIDE.md) và [kết quả đề tài](docs/KET_QUA_DE_TAI.md).
+
+| Phạm vi | Trạng thái kiểm thử |
+|---|---|
+| Offline và Replay trên Windows | Đã kiểm tra phân tích file, phát lại, cảnh báo, lịch sử và báo cáo. PCAP/PCAPNG cần TShark và khung 802.11 phù hợp. |
+| Live Monitor | Đã kiểm thử luồng phần mềm. Chưa xác nhận thu và giải mã khung 802.11 thật bằng AR9271. |
+| Linux | Có [hướng dẫn thiết lập](docs/INSTALL_LINUX.md). Chưa chạy thử trên Linux. Cần nhập BSSID thủ công và kiểm tra kênh cùng trạng thái adapter sau khi dừng. |
+| Hiệu quả AI | Đã đánh giá trên bản sao AWID Test. Chưa có dữ liệu mạng độc lập có nhãn để kiểm chứng. |
+
+## Chức năng
 
 | Thành phần | Phạm vi hiện có |
 |---|---|
@@ -24,7 +33,7 @@ Offline, Replay và Live được ghi nguồn riêng. Kết quả từ Replay ho
 ## Công nghệ
 
 - **Backend:** Python, FastAPI, Uvicorn, Pydantic, SQLite3 và WebSocket.
-- **Frontend:** HTML5, CSS3, Vanilla JavaScript, Chart.js phục vụ từ máy local.
+- **Giao diện mặc định:** desktop PySide6 Essentials/QSS, giao tiếp với dịch vụ local. Bản Tkinter và web HTML/CSS/JavaScript/Chart.js được giữ để tương thích.
 - **AI:** LightGBM có sẵn, không cần GPU hoặc API key dịch vụ AI bên ngoài.
 - **Capture trên Windows:** TShark, Dumpcap và Npcap.
 
@@ -38,7 +47,7 @@ Nếu project đã có môi trường `.venv` và model gốc:
 .\start.bat
 ```
 
-Mở **http://127.0.0.1:8000/**. Launcher mở trình duyệt sau khi backend sẵn sàng. Dừng Live/Replay trước, sau đó nhấn **Ctrl+C** trong cửa sổ server để thoát.
+Launcher mở cửa sổ **WiFi Sentinel AI**, không mở trình duyệt. Chọn **Phân tích file → Chọn file từ máy → Bắt đầu phân tích**, hoặc kéo thả file. Khi hoàn tất, đọc thẻ kết quả, số mẫu, các lưu ý và bước tiếp theo. **Ctrl+K** tìm trang, **Ctrl+R** làm mới; chỉnh chữ trong **Cài đặt → Giao diện** hoặc Ctrl+±. Nút mặt trời đổi sáng/tối, hộp chọn/lưu file dùng cùng bảng màu. Đóng cửa sổ để dừng dịch vụ; ứng dụng hỏi xác nhận nếu còn tác vụ. Xem [hướng dẫn desktop](docs/DESKTOP_GUIDE.md).
 
 Trên máy mới, làm theo [hướng dẫn cài đặt Windows](docs/INSTALL_WINDOWS.md) để tạo môi trường Python và cài `requirements.txt`. Không sao chép `.venv` từ máy khác. Môi trường đã kiểm thử dùng Python 3.13; phiên bản tham chiếu nằm trong `requirements-lock.txt`.
 
@@ -89,7 +98,8 @@ Thay đường dẫn bằng file của bạn; hỗ trợ cả `.pcap` và `.pcap
 
 Model hiện phân loại bốn nhóm **Normal, Flooding, Impersonation và Injection** theo 75 đặc trưng AWID 2. Không tự tương thích AWID3, CIC-Bell-DNS, WSN-DS hoặc mọi loại lưu lượng Wi-Fi.
 
-- Chưa có dữ liệu độc lập phù hợp; chưa tìm thấy AWID Test khả dụng trong project để đánh giá lại. Các chỉ số trong `training_meta.json` là kết quả lịch sử của model, không phải độ chính xác trên Wi-Fi của người dùng.
+- Bản sao AWID-CLS-R Test và file demo 1.000 dòng được lưu riêng trên máy thử nghiệm. Kho mã nguồn không kèm các file này. Chưa xác minh bản sao với bản gốc hoặc mức trùng với tập huấn luyện. Xem [nguồn dữ liệu](docs/INDEPENDENT_VALIDATION.md) và [kết quả theo từng lớp](docs/OFFLINE_REVIEW_20261212.md).
+- Đã chạy đánh giá lại toàn bộ 575.643 dòng của bản mirror: accuracy **98,3233%**, macro-F1 **90,0812%**, tỷ lệ Normal bị phân loại thành tấn công **0,7947%**, tỷ lệ tấn công bị phân loại thành Normal **12,1138%**. Recall Flooding **66,37%**; cần đọc per-class metrics thay vì chỉ accuracy. Đây là kết quả dataset trên model cố định, không phải kiểm chứng mạng độc lập hoặc metric alert đã tổng hợp. Hash model trước/sau không đổi.
 - Mapping đặc trưng đã được kiểm tra ở mức hợp đồng phần mềm; đối chiếu PCAP/AWID thực tế cùng frame vẫn cần dữ liệu tham chiếu.
 - Score của classifier chưa được hiệu chỉnh thành xác suất bị tấn công. Cảnh báo là sự kiện cần xem xét, không tự xác nhận mạng an toàn hoặc một cuộc tấn công.
 - Fixture/mock dùng để kiểm tra phần mềm; không phải dữ liệu tấn công độc lập hoặc số liệu vận hành thực.
@@ -100,6 +110,7 @@ Kết quả kiểm thử được ghi theo từng thời điểm trong [PROGRESS
 
 ```text
 backend/app/       API, inference, capture, database, dịch vụ và giao diện
+desktop/           Desktop Qt, design system và client local; bản Tkinter tương thích
 scripts/           Launcher, phân tích file và công cụ kiểm tra
 tests/             Mã kiểm thử và fixture phần mềm
 docs/              Hướng dẫn cài đặt, sử dụng và demo

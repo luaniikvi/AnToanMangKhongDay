@@ -56,9 +56,12 @@ class ReportCreate(Body):
     job_id: UUID
     scope: ReportScope = "retained_detections"
     format: ReportFormat = 'csv'
+    layout: Literal['technical','summary'] = 'technical'
 
     @model_validator(mode='after')
     def pdf_summary(self):
+        if self.layout == 'summary' and (self.format != 'csv' or self.scope != 'retained_detections'):
+            raise ValueError('Readable summary requires CSV and retained_detections scope')
         if self.format == 'pdf' and self.scope != 'threat_events':
             raise ValueError('PDF summarizes threat events; choose CSV for retained detection details')
         return self

@@ -13,6 +13,7 @@ from ..database.store import now
 from .errors import ServiceError
 from .storage import file_bytes
 from . import pdf_report
+from .report_summary import summary_rows
 
 EVENT_FIELDS = ('id','job_id','mode','origin','evidence_status','status','severity','policy_severity',
                 'class_id','predicted_label','sample_count','first_source_row','last_source_row',
@@ -54,7 +55,7 @@ class Reports:
                 self.storage.remove_report(part.with_suffix('.csv'))
                 part.unlink(missing_ok=True)
 
-    def create(self, job_id, scope='retained_detections', format='csv'):
+    def create(self, job_id, scope='retained_detections', format='csv', layout='technical'):
         if not self._lock.acquire(blocking=False):
             raise ServiceError('report_busy', 'One report export is already active', 429)
         report_id = uuid.uuid4().hex
@@ -64,6 +65,8 @@ class Reports:
         try:
             if scope not in ('retained_detections','threat_events') or format not in ('csv','pdf'):
                 raise ServiceError('report_format', 'Unsupported report scope or format', 422)
+            if layout not in ('technical','summary') or (layout=='summary' and (format!='csv' or scope!='retained_detections')):
+                raise ServiceError('report_layout', 'Readable summary requires a detection CSV report', 422)
             if format == 'pdf' and scope != 'threat_events':
                 raise ServiceError('report_scope', 'PDF is an event summary; use CSV for retained detection details', 422)
             if format == 'pdf' and not pdf_report.capabilities()['pdf']:
@@ -78,6 +81,7 @@ class Reports:
             total_alerts = boundary['total']
             included_alerts = min(total_alerts, pdf_report.PDF_EVENT_LIMIT) if format == 'pdf' else total_alerts
             metadata = {
+                'layout':layout,
                 'mode':job['mode'], 'scope':scope, 'format':format, 'retained_rows':job['retained_rows'],
                 'input_provenance':job['summary'].get('provenance','offline_user_file'),
                 'source_id':job['summary'].get('source_id'), 'source_sha256':job['source_sha256'],
@@ -94,13 +98,22 @@ class Reports:
                 'feature_schema_checksum':job['summary'].get('feature_schema_checksum'),
                 'score_semantics':'Uncalibrated classifier score, not probability of compromise',
             }
+            if layout=='summary':
+                metadata.update(all_input_results_included=False,scope_items_included=0,all_scope_items_included=False,
+                                summary_covers_all_input=True,technical_rows_included=0)
             self.db.write('report', {'id':report_id, 'job_id':job_id, 'path':str(target),
                                     'metadata':metadata, 'scope':scope, 'format':format})
             registered = True  # Protects the source job from retention/deletion.
             with part.open('xb') as output:
                 part_created = True
                 bounded = LimitedOutput(output, budget)
-                if format == 'pdf':
+                if layout=='summary':
+                    bounded.write(b'\xef\xbb\xbf')  # Excel recognizes Vietnamese UTF-8 headers.
+                    buffer=io.StringIO(newline='');writer=csv.writer(buffer,lineterminator='\n')
+                    for row in [('Nội dung','Kết quả'),*summary_rows(job,metadata)]:
+                        writer.writerow([spreadsheet_text(value) for value in row])
+                        bounded.write(buffer.getvalue().encode('utf-8'));buffer.seek(0);buffer.truncate(0)
+                elif format == 'pdf':
                     metadata['pages'] = pdf_report.render(bounded, job, metadata,
                         self._alerts(job_id, boundary['max_rowid'], included_alerts))
                 else:

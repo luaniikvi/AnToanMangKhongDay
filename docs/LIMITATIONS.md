@@ -1,11 +1,12 @@
 # Giới hạn và gate nghiệm thu
 
-Trạng thái chính: [FINAL_AUDIT](../FINAL_AUDIT.md). Snapshot Phase1–7 là lịch sử, không thay bằng số đo mới.
+Xem [trạng thái hiện tại](FINAL_STATUS.md) và [bản kiểm tra ngày 05/12/2026](../FINAL_AUDIT.md).
 
 ## AI và dữ liệu
 
-- Không có AWID Test/CSV/PCAP traffic thật phù hợp ở các vị trí project đã kiểm tra; không tải dataset. Không có metric đánh giá lại mới. Accuracy98.3233%/macroF1 90.0812% là metadata cũ, không phải kết quả mạng hiện tại.
-- Không có independent input; không dùng train tự tuyên bố holdout. Fixture/mock chỉ kiểm tra hợp đồng phần mềm, không phải traffic, attack evidence hoặc efficacy benchmark.
+- Theo yêu cầu tìm/lưu file Test ngày12/12/2026, đã có mirror Kaggle AWID-CLS-R Test:575.643 dòng/155 cột/cả bốn nhãn, lưu cùng nguồn/hash ở work/awid-test-search (cục bộ, `work/awid-test-search/README.md`). Byte identity với nhà phát hành và overlap Train chưa xác minh; không coi đây là independent traffic. Ba PCAP công khai Wireshark vẫn chỉ kiểm tra tương thích Offline: WPA2 hoàn tất16 frame, Nokia hoàn tất1.180 frame, WPA-Induction bị từ chối tại frame21; không có ground truth efficacy cho các PCAP đó. Nguồn/hash ở work/offline-samples (cục bộ, `work/offline-samples/README.md`). Accuracy98.3233%/macroF1 90.0812% trong training_meta vẫn là metadata cũ, không phải độ chính xác mạng hiện tại; kết quả chạy mirror phải đọc riêng trong báo cáo đánh giá.
+- Đánh giá lại toàn bộ mirror trên model cố định đã hoàn tất: accuracy98,3233%, macro-F1 90,0812%, row-level false alarm0,7947%, miss12,1138%. Recall Flooding chỉ66,37% (2.723/8.097 mẫu bị dự đoán Normal), Injection84,75%; không dùng accuracy toàn cục thay cho hiệu quả từng lớp. Metric gồm1.140 dự đoán điểm thấp; đây không phải metric alert aggregation/physical Live hoặc kiểm chứng độc lập, không giải quyết tự động giới hạn phương pháp training cũ.
+- Chưa có independent input có nhãn và provenance/overlap đã xác minh; không dùng train tự tuyên bố holdout hoặc xem PCAP công khai không nhãn là bằng chứng efficacy. Fixture/mock chỉ kiểm tra hợp đồng phần mềm, không phải traffic, attack evidence hoặc efficacy benchmark.
 - Model AWID2/CLS-R dùng75 feature/bốn nhóm tổng quát. Không tự tương thích AWID3/CIC/WSN, flow Ethernet/IP hoặc mọi WPA2/WPA3/nhà riêng. Score chưa hiệu chỉnh, không phải xác suất compromise.
 - Mapping có publisher/dissector/type/conversion contracts và TShark thật trên fixture bytes; **chưa có cặp PCAP/AWID thật cùng-frame**. Thiếu thật giữ NaN; lỗi column/type/ambiguity/truncation bị chặn. Coverage/quality vẫn cần đọc cùng score.
 - Policy heuristic chưa đánh giá/hiệu chỉnh trên independent traffic, không khẳng định kỹ thuật attack chi tiết hơn class. Đây là IDS, không IPS.

@@ -1,6 +1,6 @@
 # Sử dụng WiFi Sentinel AI
 
-Mở bằng `start.bat`, truy cập `http://127.0.0.1:8000/`. Mở ứng dụng không bắt đầu capture. Dữ liệu ở local; backend phục vụ cả giao diện và Chart.js.
+Mở `start.bat` để chạy cửa sổ desktop; không cần trình duyệt. Chọn **Phân tích file** để bắt đầu, dùng **A− / A+** để chỉnh chữ. Kết quả hoàn tất có tóm tắt, số mẫu và hướng dẫn; JSON chẩn đoán được chuyển sang tab **Thông tin kỹ thuật**. Xem [hướng dẫn desktop hiện tại](DESKTOP_GUIDE.md). Mở ứng dụng không bắt đầu capture; dữ liệu ở local. Các thao tác web được mô tả bên dưới là hướng dẫn tương thích cho giao diện cũ.
 
 Trạng thái mới: [FINAL_AUDIT](../FINAL_AUDIT.md), [Live/USB guide](LIVE_MONITORING_GUIDE.md), [demo A/B](DEMO_SCENARIO.md), [giới hạn](LIMITATIONS.md). Raw802.11 hiện bật, blocker AX201 còn monitor_unsupported. Refresh giữ adapter còn tồn tại và tự đọc lại capability. CSV Replay/Pause/Resume/global report date-range chưa có; policy dùng cửa sổ cố định và storage caps chỉ đọc. Không dùng CONTRACT trong work/tests làm traffic thật hoặc efficacy.
 

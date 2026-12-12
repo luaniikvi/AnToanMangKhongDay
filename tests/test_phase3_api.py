@@ -126,6 +126,31 @@ def test_real_model_upload_history_metrics_sessions_and_restart(tmp_path):
     assert artifact_checksums() == before
 
 
+def test_input_information_survives_retention_and_restart(tmp_path):
+    """CONTRACT upload: quality totals cover rows omitted from detailed history."""
+    cfg = ServerConfig(runtime_dir=tmp_path, max_detections_per_job=1)
+    row = ['?'] * 154
+    row[7] = '64'  # frame.len, verified by the bundled AWID publisher schema.
+    body = contract_csv(1) + (','.join(row) + '\n').encode() * 2
+    before = artifact_checksums()
+    with TestClient(create_app(cfg), base_url=BASE) as client:
+        key = submit(client, body, 'CONTRACT-information.csv')
+        result = wait_job(client, key)
+        assert result['status'] == 'complete' and result['retained_rows'] == 1
+        assert result['summary']['samples'] == 3
+        assert result['summary']['input_information']['single_value_samples'] == 2
+        assert result['summary']['input_information']['minimum_observed_values'] == 1
+    with TestClient(create_app(cfg), base_url=BASE) as client:
+        result = client.get(f'/api/analysis/jobs/{key}').json()
+        assert result['summary']['input_information']['single_value_samples'] == 2
+        assert result['retention']['omitted_rows'] == 2
+        from desktop.presentation import present_analysis
+        view = present_analysis(result)
+        assert any('2 dòng dữ liệu chỉ đọc được một thông tin' in item for item in view.notices)
+        assert view.tone == 'warn'
+    assert artifact_checksums() == before
+
+
 @pytest.mark.parametrize("kind", ["pcap", "pcapng"])
 def test_actual_tshark_pcap_upload(client, kind):
     from backend.app.core.tshark import find_tshark
@@ -354,6 +379,45 @@ def test_report_quota_discards_owned_partial_and_metadata(tmp_path):
         assert response.status_code == 507
         assert client.get("/api/reports").json()["total"] == 0
         assert not list((tmp_path / "reports").iterdir())
+
+
+def test_readable_summary_csv_matches_persisted_counts_and_preserves_raw_export(client):
+    # Constructed contract input, not independent traffic or attack evidence.
+    key=submit(client,filename='=CONTRACT.csv');job=wait_job(client,key)
+    response=client.post('/api/reports',json={'job_id':key,'layout':'summary'})
+    assert response.status_code==201,response.text
+    report=response.json();assert report['metadata']['summary_covers_all_input']
+    assert not report['metadata']['all_input_results_included'] and report['metadata']['technical_rows_included']==0
+    body=client.get('/api/reports/'+report['id']+'/download').content
+    assert body.startswith(b'\xef\xbb\xbf')
+    rows=dict(csv.reader(io.StringIO(body.decode('utf-8-sig'))))
+    assert rows['Tệp phân tích']=="'=CONTRACT.csv"  # Spreadsheet formula injection is escaped.
+    assert int(rows['Tổng số mẫu'])==job['summary']['samples']==5
+    for key_name,label in (('normal','Bình thường'),('flooding','Flooding'),('impersonation','Giả mạo'),('injection','Chèn gói')):
+        assert int(rows[label])==job['summary']['class_counts'][key_name]
+    raw=client.post('/api/reports',json={'job_id':key}).json()
+    raw_rows=list(csv.DictReader(io.StringIO(client.get('/api/reports/'+raw['id']+'/download').text)))
+    assert len(raw_rows)==5 and 'predicted_label' in raw_rows[0]
+    assert raw['metadata']['layout']=='technical'
+
+
+def test_readable_summary_abstains_for_unobserved_samples_and_rejects_mixed_layouts(client):
+    key=submit(client,body=contract_csv(missing=True));wait_job(client,key)
+    report=client.post('/api/reports',json={'job_id':key,'layout':'summary'}).json()
+    data=client.get('/api/reports/'+report['id']+'/download').content.decode('utf-8-sig')
+    rows=dict(csv.reader(io.StringIO(data)))
+    assert rows['Kết quả tổng quát']=='Chưa đủ dữ liệu để nhận định'
+    assert int(rows['Chưa thể phân loại'])==5 and int(rows['Đã phân loại'])==0
+    assert client.post('/api/reports',json={'job_id':key,'layout':'summary','scope':'threat_events'}).status_code==422
+    assert client.post('/api/reports',json={'job_id':key,'layout':'summary','scope':'threat_events','format':'pdf'}).status_code==422
+
+
+def test_readable_summary_quota_rolls_back_files_and_record(tmp_path):
+    cfg=ServerConfig(runtime_dir=tmp_path,report_storage_bytes=1024)
+    with TestClient(create_app(cfg),base_url=BASE) as client:
+        key=submit(client);wait_job(client,key)
+        assert client.post('/api/reports',json={'job_id':key,'layout':'summary'}).status_code==507
+        assert client.get('/api/reports').json()['total']==0 and not list((tmp_path/'reports').iterdir())
 
 
 def test_report_active_download_pin_prevents_delete(client):

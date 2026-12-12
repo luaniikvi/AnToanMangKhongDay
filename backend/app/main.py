@@ -416,7 +416,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
     @app.post("/api/reports", status_code=201)
     async def create_report(request: Request, body: ReportCreate):
         rt = runtime(request)
-        return await rt.work(rt.reports.create, body.job_id.hex, body.scope, body.format)
+        return await rt.work(rt.reports.create, body.job_id.hex, body.scope, body.format, body.layout)
 
     @app.get("/api/reports/{key}")
     async def get_report(request: Request, key: UUID):

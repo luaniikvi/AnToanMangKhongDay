@@ -144,6 +144,33 @@ def test_csv_chunks_actual_engine_parity(tmp_path, engine, labeled, with_header)
     json.dumps(run.summary, allow_nan=False)
 
 
+def test_observation_summary_spans_chunks_without_changing_predictions(tmp_path, engine):
+    """Sparse CONTRACT rows check warnings, not real traffic or model efficacy."""
+    from desktop.presentation import present_analysis
+    path = tmp_path / 'CONTRACT-observed-information.csv'
+    rows = [['?'] * 75 for _ in range(4)]
+    rows[1][0] = '64'
+    rows[2][0:2] = ['64', '64']
+    rows[3] = ['1'] * 75
+    with path.open('w', newline='', encoding='utf-8') as output:
+        writer = csv.writer(output)
+        writer.writerow(engine.schema.names)
+        writer.writerows(rows)
+    before = artifact_checksums()
+    run = FileAnalyzer(engine, AnalysisConfig(csv_layout='features', chunk_rows=1)).run(path)
+    predictions = [p for block in consume(run) for p in block.inference.predictions]
+    assert [p.available_features for p in predictions] == [0, 1, 2, 75]
+    assert run.summary['input_information'] == {
+        'single_value_samples': 1, 'minimum_observed_values': 0, 'maximum_observed_values': 75}
+    assert run.summary['insufficient_samples'] == 1
+    expected = engine.predict_features(pd.DataFrame(rows, columns=engine.schema.names))
+    assert [p.class_probabilities for p in predictions] == [p.class_probabilities for p in expected.predictions]
+    assert artifact_checksums() == before
+    view = present_analysis({'status': 'complete', 'mode': 'offline', 'summary': run.summary})
+    assert any('chỉ đọc được một thông tin' in item for item in view.notices)
+    assert view.tone == 'warn'
+
+
 def test_csv_byte_budget_prepared_order_and_insufficient(tmp_path, engine):
     path = csv_fixture(tmp_path / "missing.csv", 10, missing=True)
     chunks = list(iter_csv_chunks(path, engine.schema, AnalysisConfig(chunk_rows=100, chunk_bytes=1024)))

@@ -1,10 +1,18 @@
-# Trạng thái cuối Phase 7 — 05/12/2026
+# Trạng thái ngày 12/12/2026
+
+**Windows đã sẵn sàng cho demo Offline.** Mở `start.bat` để chạy desktop PySide6. Xem [kết quả và giới hạn](KET_QUA_DE_TAI.md), [hướng dẫn desktop](DESKTOP_GUIDE.md) và [đánh giá Offline](OFFLINE_REVIEW_20261212.md).
+
+Linux và Live Monitor với AR9271 chưa được nghiệm thu trên phần cứng thật. Kết quả AWID Test chỉ áp dụng cho bộ dữ liệu đã đánh giá. Việc kiểm chứng trên lưu lượng độc lập vẫn còn mở.
+
+---
+
+## Bản lưu lịch sử cuối Phase 7 — 05/12/2026
 
 **Snapshot lịch sử Phase7.** Audit sau đó có chẩn đoán mới (Npcap1.90/raw bật), sửa lỗi và số đo mới: [FINAL_AUDIT](../FINAL_AUDIT.md). Không dùng raw-disabled hoặc số test/số đo dưới đây làm trạng thái hiện tại.
 
 Đã hoàn thiện phạm vi phần mềm local của Phase 7: hồi quy Phases 1–6, kiểm thử API/UI/lỗi/tài nguyên, đo latency có định nghĩa, tăng kiểm tra truy cập/file, launcher Windows và bộ hướng dẫn. **Nghiệm thu hiệu quả phát hiện độc lập và physical Live vẫn chưa hoàn tất** vì thiếu dữ liệu và giới hạn capture hiện tại. Đây không phải chứng nhận IDS sẵn sàng bảo vệ mọi mạng thực tế.
 
-## Chạy ứng dụng
+## Cách chạy bản web ngày 05/12/2026
 
 Double-click `D:\AnToanMangKhongDay-main\start.bat`; mở `http://127.0.0.1:8000/`. Dùng môi trường sẵn có trên D:, một worker/hai luồng inference; không train, tự cài gói hoặc tự capture. Có `--no-browser`, `--port`, `--runtime-dir`, `--tshark`. Ctrl+C dừng server; Windows có thể hỏi kết thúc batch. Log xác nhận lifespan đã dọn xong, nhưng PTY/cmd vẫn có thể trả exit 1 do ngắt bàn phím; không khẳng định launcher zero-exit shutdown.
 
