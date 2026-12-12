@@ -16,6 +16,7 @@ model.py              Module tương thích CLI gốc
 wifi_ids_pipeline.py  Pipeline CLI gốc
 requirements.txt      Dependency chạy ứng dụng
 start.bat             Launcher Windows
+HUONG_DAN_CHAY.md     Hướng dẫn chạy từng bước: chạy, đánh giá, giải thích, cài môi trường
 README.md             Cài đặt, sử dụng, giới hạn và Git
 .gitattributes        Giữ nguyên byte thư viện vendor
 .gitignore            Loại file local khỏi Git
