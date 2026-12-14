@@ -20,6 +20,42 @@ class Body(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class ApprovedAP(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    ssid: str = Field(min_length=1, max_length=32)
+    bssid: str = Field(pattern=r'^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+    channels: list[Annotated[StrictInt,Field(ge=1,le=233)]] = Field(default_factory=list,max_length=64)
+    security: str = Field(default='',max_length=128)
+    description: str = Field(default='',max_length=160)
+
+    @model_validator(mode='after')
+    def validate_profile(self):
+        import re
+        from ..core.wireless import unicast
+        self.bssid = self.bssid.lower()
+        if not unicast(self.bssid) or len(self.ssid.encode())>32 or not self.ssid.isprintable():
+            raise ValueError('Kiểm tra SSID (1–32 byte) và BSSID unicast.')
+        seen = set()
+        for token in self.security.split():
+            if not re.fullmatch(r'(?:Privacy|MFPC|MFPR)=[01]|(?:RSN|Group|AKM|Pairwise)=\d{1,3}(?:,\d{1,3})*',token):
+                raise ValueError('Ví dụ cấu hình hợp lệ: Privacy=1 AKM=2 MFPR=1')
+            field = token.split('=')[0]
+            if field in seen:
+                raise ValueError('Trường bảo mật bị lặp.')
+            seen.add(field)
+        return self
+
+
+class ApprovedList(Body):
+    items: list[ApprovedAP] = Field(max_length=32)
+
+    @model_validator(mode='after')
+    def unique(self):
+        if len({(p.ssid,p.bssid) for p in self.items})!=len(self.items):
+            raise ValueError('Trùng cặp SSID/BSSID.')
+        return self
+
+
 class Settings(Body):
     confidence_threshold: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = .6
     batch_size: Annotated[StrictInt, Field(ge=32, le=512)] = 512
@@ -56,9 +92,12 @@ class ReportCreate(Body):
     job_id: UUID
     scope: ReportScope = "retained_detections"
     format: ReportFormat = 'csv'
+    layout: Literal['technical','summary'] = 'technical'
 
     @model_validator(mode='after')
     def pdf_summary(self):
+        if self.layout == 'summary' and (self.format != 'csv' or self.scope != 'retained_detections'):
+            raise ValueError('Readable summary requires CSV and retained_detections scope')
         if self.format == 'pdf' and self.scope != 'threat_events':
             raise ValueError('PDF summarizes threat events; choose CSV for retained detection details')
         return self

@@ -29,6 +29,8 @@ def alert_record(row, full=False):
     if row is None: raise missing('Alert')
     value = dict(row)
     value['evidence'] = json.loads(value.pop('evidence_json'))
+    value['detection_source'] = 'AI · LightGBM' if value['origin']=='automatic_policy' else 'Manual review · LightGBM'
+    value['verification'] = 'unverified'
     evidence = value['evidence']
     value['prediction_score'] = (evidence['score_sum']/value['sample_count'] if 'score_sum' in evidence
                                  else evidence.get('score_mean', value.pop('anchor_score', None)))
@@ -54,6 +56,16 @@ def search(where, params, value, columns):
 
 
 def query(conn, operation, data):
+    if operation == 'approved_aps':
+        row = conn.execute('SELECT value_json FROM approved_aps WHERE id=1').fetchone()
+        return json.loads(row[0]) if row else {'items':[]}
+    if operation == 'observations':
+        key = data['job_id']
+        rows = conn.execute("""SELECT id,source_row,predicted_label FROM detections
+                               WHERE job_id=? ORDER BY source_row LIMIT 20000""", (key,)).fetchall()
+        alerts = conn.execute("""SELECT created_at FROM alerts WHERE job_id=? AND evidence_status='valid'
+                                 AND origin='automatic_policy' ORDER BY created_at LIMIT 1000""",(key,)).fetchall()
+        return rows, [r[0] for r in alerts]
     if operation == 'alert_boundary':
         row = conn.execute("SELECT count(*) AS total,COALESCE(max(rowid),0) AS max_rowid FROM alerts WHERE job_id=? AND evidence_status='valid'", (data['job_id'],)).fetchone()
         return dict(row)
@@ -98,6 +110,18 @@ def query(conn, operation, data):
             return detection_record(row)
         where = [] if data.get("include_provisional") else ["j.status='complete'"]
         params = []
+        if data.get('expected_class_id') is not None:
+            where.append('d.expected_class_id=?')
+            params.append(data['expected_class_id'])
+        comparison = data.get('comparison')
+        if comparison:
+            where.append({
+                'correct': 'd.class_id=d.expected_class_id',
+                'wrong': 'd.class_id<>d.expected_class_id',
+                'fp': 'd.expected_class_id=0 AND d.class_id>0',
+                'fn': 'd.expected_class_id>0 AND d.class_id=0',
+                'flood_miss': 'd.expected_class_id=1 AND d.class_id=0',
+            }[comparison])
         for key, column in (("job_id", "d.job_id"), ("class_id", "d.class_id"), ("mode", "d.mode"), ("status", "d.status"), ("severity", "a.severity")):
             if data.get(key) is not None:
                 where.append(f"{column}=?")

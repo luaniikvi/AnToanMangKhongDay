@@ -19,6 +19,7 @@ from typing import Iterator
 from .analysis_errors import AnalysisError, CaptureToolError
 from .analysis_types import AnalysisConfig, check_cancel
 from .awid_mapping import required_fields, schema_document
+from .frame_view import EXTRA
 
 
 METADATA_FIELDS = {
@@ -159,6 +160,7 @@ class TShark:
         self._lock = threading.Lock()
         self._probe = None
         self._fingerprint = None
+        self._optional = ()
 
     def probe(self, mapping: tuple[dict, ...], cancel=None) -> dict:
         with self._lock:
@@ -180,9 +182,12 @@ class TShark:
             if match is None or list(map(int, match.groups()[:2])) != series:
                 raise CaptureToolError("unsupported_tshark", "This AWID mapping is verified for TShark 5.0.x only; no silent alias/semantic fallback")
             observed = {}
+            optional = set()
             with closing(process_lines([str(self.path), "-G", "fields"], self.config, cancel)) as lines:
                 for line in lines:
                     parts = line.split("\t")
+                    if len(parts) > 3 and parts[0] == "F" and EXTRA.get(parts[2]) == parts[3]:
+                        optional.add(parts[2])
                     if len(parts) >= 3 and parts[0] == "P" and parts[2] in required:
                         observed[parts[2]] = "PROTOCOL"
                     if len(parts) > 3 and parts[0] == "F" and parts[2] in required:
@@ -197,11 +202,12 @@ class TShark:
                            "required_field_count": len(required), "mapping_status": "verified_schema_and_field_types",
                            "independent_capture_parity": "pending"}
             self._fingerprint = key
+            self._optional = tuple(sorted(optional))
             return dict(self._probe)
 
     def iter_fields(self, path: Path, mapping: tuple[dict, ...], cancel=None):
         self.probe(mapping, cancel)
-        names = tuple(dict.fromkeys([*METADATA_FIELDS, *required_fields(mapping)]))
+        names = tuple(dict.fromkeys([*METADATA_FIELDS, *required_fields(mapping), *self._optional]))
         args = [str(self.path), "-n", "-l", "-r", str(path), "-T", "fields",
                 "-E", "header=n", "-E", "separator=/t", "-E", "quote=n",
                 "-E", "occurrence=a", "-E", "aggregator=,",

@@ -2,11 +2,17 @@
 
 Ứng dụng phân tích Wi-Fi local bằng Python/FastAPI và model LightGBM có sẵn (AWID 2 / AWID-CLS-R). HTML/CSS/JavaScript và Chart.js được phục vụ cùng backend, không cần build frontend, GPU hoặc API key.
 
-## Cấu trúc tối giản trên Git
+## Desktop Windows
+
+Chạy `start.bat` để mở giao diện SOC PySide6 gồm tám trang. Trong **Phân tích file**, chọn CSV AWID 2 hoặc PCAP/PCAPNG Wi-Fi tương thích rồi bấm **Bắt đầu phân tích**. Với CSV có nhãn, mở **Sai số AI** và nhấp đúp vào một dòng để xem đóng góp của từng đặc trưng. Chọn **Xem gói tin và điểm phát Wi-Fi** để kiểm tra thông tin khung khi có dữ liệu phù hợp.
+
+## Cấu trúc trên Git
 
 ```text
 backend/              API, inference, CSV/PCAP, Live/Replay, SQLite, giao diện
 saved_models/         2 pickle gốc, metadata và 2 ảnh Model Insights
+desktop/              Giao diện SOC Windows và tài nguyên Qt
+scripts/desktop.py    Launcher desktop
 scripts/serve.py      Launcher backend Windows/Linux
 scripts/evaluate_model.py  Tái lập đánh giá trên tập giữ lại (mới)
 BAO_CAO_DO_AN.md      Báo cáo đồ án đầy đủ: phương pháp, kiến trúc, kết quả
@@ -29,7 +35,7 @@ Giữ các thư mục con trong `backend/`, đặc biệt `core/data/awid2_schem
 Cần Python 3.13 phù hợp với model. Mở PowerShell tại nơi muốn lưu project:
 
 ```powershell
-git clone --branch feature/wifi-Uiiiiiiii --single-branch https://github.com/luaniikvi/AnToanMangKhongDay.git
+git clone --branch main --single-branch https://github.com/luaniikvi/AnToanMangKhongDay.git
 cd AnToanMangKhongDay
 $env:TEMP = "$PWD\work\install-temp"
 $env:TMP = $env:TEMP
@@ -41,9 +47,9 @@ py -3.13 -m venv .venv
 .\start.bat
 ```
 
-Nếu đã có môi trường hoạt động, chỉ chạy `start.bat`. Không chép `.venv` từ máy khác. Launcher mở trình duyệt khi backend sẵn sàng tại **http://127.0.0.1:8000/**, dùng một worker và hai luồng inference. `work/` và `runtime/` được tạo khi cần. Mặc định chỉ bind loopback; chưa triển khai làm dịch vụ công khai.
+Nếu đã có `.venv` từ bản web, cập nhật thư viện theo `requirements.txt` để có PySide6. Desktop tự chọn cổng loopback và dùng hai luồng inference. Dừng Live/Replay bằng **Stop**, chờ trạng thái inactive rồi đóng cửa sổ để dừng dịch vụ.
 
-Dừng Live/Replay bằng Stop, chờ inactive rồi nhấn Ctrl+C trong cửa sổ server. Có thể dùng `start.bat --no-browser --port 8001`; không chạy hai server dùng chung runtime. Xem tham số bằng `start.bat --help`.
+Để mở riêng **bản web** tại http://127.0.0.1:8000/, chạy `.\.venv\Scripts\python.exe -B scripts\serve.py --open-browser`. Dừng bằng Ctrl+C trong cửa sổ server. Không chạy hai phiên dùng chung `runtime/`. Xem thêm [hướng dẫn chạy](HUONG_DAN_CHAY.md).
 
 Không cần dataset huấn luyện để khởi động. Không chạy `main.py` mặc định hoặc `--eval-only` vì có thể train/ghi lại artifact. Giữ nguyên hai pickle tin cậy, không train để thay model khi gặp lỗi môi trường.
 
@@ -77,7 +83,7 @@ Mở cùng địa chỉ localhost. Khả năng nạp thư viện/model và captu
 
 ## Giải thích quyết định của AI (TreeSHAP)
 
-Mỗi phiên phân tích hoàn tất giữ tối đa **24 gói tin bất thường thật** (score ≥ 0.80) và tính **TreeSHAP chính xác** cho từng gói. Giá trị Shapley thoả mãn `Σ đóng góp + giá trị nền = margin` của lớp được dự đoán, nên phần giải thích kiểm chứng được bằng số học chứ không phải hình minh hoạ.
+Bản web hiển thị tối đa **24 gói tin bất thường thật** (score ≥ 0.80) và tính **TreeSHAP chính xác** cho từng gói. Giá trị Shapley thoả mãn `Σ đóng góp + giá trị nền = margin` của lớp được dự đoán, nên phần giải thích kiểm chứng được bằng số học chứ không phải hình minh hoạ.
 
 - Đơn vị là **log-odds margin**, không phải xác suất; UI luôn ghi rõ điều này.
 - TreeSHAP tốn ~100× `predict_proba` (≈6.5 ms/dòng), nên chỉ chạy cho cửa sổ mẫu có giới hạn, không chạy cho mọi gói.
@@ -116,7 +122,7 @@ Ngưỡng 0.90 cho precision 96.1%, recall 72.9%, FPR 0.25%. Xoá 50% giá trị
 ## Giới hạn và lỗi thường gặp
 
 - Model chỉ phân loại Normal, Flooding, Impersonation, Injection theo schema AWID 2; không tự tương thích AWID3 hoặc mọi lưu lượng Wi-Fi. Score chưa hiệu chỉnh thành xác suất bị tấn công; cảnh báo cần được xem xét.
-- Chưa có dữ liệu độc lập phù hợp và chưa tìm thấy AWID Test khả dụng trong project. Metadata/ảnh là kết quả lịch sử, không phải độ chính xác trên mạng của người dùng. Fixture/mock chỉ kiểm tra hợp đồng phần mềm; đối chiếu mapping với dữ liệu thực và nghiệm thu Live vẫn cần bằng chứng riêng.
+- Chưa có dữ liệu độc lập phù hợp và bản Git không kèm AWID Test. Metadata/ảnh là kết quả lịch sử, không phải độ chính xác trên mạng của người dùng. Fixture/mock chỉ kiểm tra hợp đồng phần mềm; đối chiếu mapping với dữ liệu thực và nghiệm thu Live vẫn cần bằng chứng riêng.
 - Thiếu `.venv`: tạo môi trường theo hướng dẫn trên. Thiếu model: khôi phục artifact gốc, không train lại. Sai phiên bản TShark/link type: dùng công cụ/capture phù hợp, không đổi đuôi Ethernet để giả Wi-Fi.
 - Không có traffic: đọc chẩn đoán về công cụ, driver, quyền, kênh và link type; không tự kết luận nguyên nhân. Capture chỉ bắt đầu sau Start có ủy quyền.
 - Cổng/runtime đang dùng: dừng phiên của mình hoặc dùng runtime/cổng khác; không xóa lock hay kết thúc tiến trình lạ. Lỗi backend: xem cửa sổ server.
@@ -126,7 +132,7 @@ Ngưỡng 0.90 cho precision 96.1%, recall 72.9%, FPR 0.25%. Xoá 50% giá trị
 
 `.venv/`, cache Python/editor, `.env`/khóa bí mật, dataset, `work/`, `runtime/`, capture, database, log, uploads/reports và project trùng không thuộc source phân phối. Dependency phải cài trên máy mới; dữ liệu vận hành được tạo khi chạy.
 
-Bản Git tối giản cũng bỏ theo dõi `tests/`, `docs/`, AGENTS/PROGRESS/PROJECT_PLAN/FINAL_AUDIT, requirements dành cho dev/tham chiếu và các script kiểm thử/phân tích/demo phụ. Các file này vẫn giữ local để phát triển, không bắt buộc để mở web app. Clone tối giản không kèm bộ kiểm thử hoặc lịch sử audit chi tiết.
+Bản Git bỏ qua `tests/`, phần lớn `docs/`, AGENTS/PROGRESS/PROJECT_PLAN/FINAL_AUDIT, requirements dành cho dev/tham chiếu và các script kiểm thử/phân tích/demo phụ. Các file này vẫn giữ local để phát triển, không bắt buộc để chạy ứng dụng. Clone tối giản không kèm bộ kiểm thử hoặc lịch sử audit chi tiết.
 
 `.gitignore` không tự gỡ file đã tracked. Khi thêm file local không cần chia sẻ, thêm đường dẫn vào `.gitignore`, rồi chạy:
 

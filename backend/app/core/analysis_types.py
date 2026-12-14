@@ -75,6 +75,7 @@ class InputChunk:
     expected_labels: tuple[int | None, ...]
     bytes_processed: int
     prepared: bool = False
+    frames: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +85,8 @@ class AnalysisChunk:
     source_timestamps: tuple[str | None, ...]
     expected_labels: tuple[int | None, ...]
     progress: dict
+    frames: tuple[dict, ...] = ()
+    raw_csv: pd.DataFrame | None = None
 
     def rows(self):
         """Only one bounded chunk; consumers must stream instead of collecting."""

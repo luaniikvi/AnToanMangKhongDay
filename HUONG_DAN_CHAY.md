@@ -16,16 +16,15 @@ Mở PowerShell, `cd` vào thư mục project (thư mục chứa `start.bat`), r
 .\start.bat
 ```
 
-Launcher tự mở http://127.0.0.1:8000/ khi backend sẵn sàng. Giữ cửa sổ PowerShell trong lúc
-sử dụng. Không cần activate môi trường, cài lại thư viện hoặc chạy npm.
+Lệnh trên mở cửa sổ desktop Qt và tự chọn cổng nội bộ. Đóng cửa sổ để dừng dịch vụ. Nếu đã cài bản web trước đây, cập nhật thư viện bằng `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` để bổ sung PySide6.
 
-Nếu cổng 8000 đã có ứng dụng khác dùng:
+Để dùng giao diện web và kiểm tra API theo các mục dưới đây, đóng desktop rồi chạy lệnh sau.
 
 ```powershell
-.\start.bat --port 8001
+.\.venv\Scripts\python.exe -B scripts\serve.py --open-browser
 ```
 
-Sau đó mở http://127.0.0.1:8001/. Không chạy hai phiên dùng chung thư mục `runtime/`.
+Trình duyệt mở http://127.0.0.1:8000/ khi backend sẵn sàng. Giữ cửa sổ PowerShell trong lúc sử dụng. Nếu cổng 8000 đang bận, thêm `--port 8001` vào cuối lệnh. Không chạy hai phiên dùng chung thư mục `runtime/`.
 
 ## 2. Kiểm tra server
 

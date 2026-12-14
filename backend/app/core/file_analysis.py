@@ -73,7 +73,13 @@ class LabelMetrics:
             classes.append({"class_id": key, "label": ID_TO_LABEL[key], "support": support,
                             "precision": precision, "recall": recall,
                             "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0})
+        correct = sum(self.matrix[key][key] for key in range(4))
         return {
+            "correct": correct, "incorrect": self.evaluated - correct,
+            "false_positive": sum(self.matrix[0][1:]),
+            "false_negative": sum(row[0] for row in self.matrix[1:]),
+            "weighted_f1": (sum(c["support"] * c["f1"] for c in classes) / self.evaluated
+                            if self.evaluated else None),
             "class_order": [ID_TO_LABEL[key] for key in range(4)],
             "confusion_matrix_true_rows_predicted_columns": deepcopy(self.matrix),
             "labeled_rows": self.labeled, "evaluated_rows": self.evaluated,
@@ -128,6 +134,11 @@ class AnalysisRun:
             "source": str(path), "source_bytes": path.stat().st_size,
             "source_sha256": None, "samples": 0, "predicted_samples": 0,
             "insufficient_samples": 0, "low_confidence_samples": 0,
+            # Factual observation counts, not a calibrated quality score or a
+            # new minimum-feature rule. Many AWID fields are frame-specific.
+            "input_information": {"single_value_samples": 0,
+                                  "minimum_observed_values": None,
+                                  "maximum_observed_values": None},
             "class_counts": {name: 0 for name in ID_TO_LABEL.values()},
             "inference_time_ms": 0.0, "elapsed_seconds": 0.0,
             "metrics": None, "independent_evaluation_performed": False,
@@ -262,6 +273,13 @@ class AnalysisRun:
                 summary["predicted_samples"] += inference.predicted_samples
                 summary["inference_time_ms"] += inference.inference_time_ms
                 for prediction, expected in zip(inference.predictions, block.expected_labels):
+                    information = summary["input_information"]
+                    observed = prediction.available_features
+                    information["single_value_samples"] += observed == 1
+                    minimum = information["minimum_observed_values"]
+                    maximum = information["maximum_observed_values"]
+                    information["minimum_observed_values"] = observed if minimum is None else min(minimum, observed)
+                    information["maximum_observed_values"] = observed if maximum is None else max(maximum, observed)
                     if prediction.class_id is None:
                         summary["insufficient_samples"] += 1
                     else:
@@ -275,7 +293,8 @@ class AnalysisRun:
                             "processed_bytes": block.bytes_processed,
                             "byte_semantics": "CSV bytes consumed" if self.kind == "csv" else "captured frame bytes, excluding container headers",
                             "fraction": summary["samples"] / total_packets if total_packets else min(1.0, block.bytes_processed / summary["source_bytes"])}
-                yield AnalysisChunk(inference, block.source_rows, block.source_timestamps, block.expected_labels, progress)
+                yield AnalysisChunk(inference, block.source_rows, block.source_timestamps, block.expected_labels,
+                                    progress, block.frames, None if block.prepared else block.frame)
             check_cancel(self.cancel)
             if _fingerprint(self.path) != original:
                 raise AnalysisError("input_changed", "Input file changed during analysis; discard provisional results")
