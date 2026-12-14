@@ -74,7 +74,7 @@ Mở cùng địa chỉ localhost. Khả năng nạp thư viện/model và captu
 
 1. Mở Dashboard, AI Model Insights và Settings; kiểm tra model có 75 đặc trưng/bốn lớp. Biểu đồ/metadata model là kết quả lịch sử.
 2. Packet Analysis: upload CSV AWID 2 (154 cột, hoặc 155 khi có nhãn), hoặc 75 cột đúng schema model. Dùng dữ liệu tương thích do bạn cung cấp; dữ liệu thiếu hoàn toàn phải được báo insufficient data.
-3. PCAP/PCAPNG cần TShark tương thích mapping và capture Wi-Fi 802.11/Radiotap. Ethernet/IP thông thường không tương thích. Mapping hiện yêu cầu TShark 5.0.x; 4.6.0 không được chấp nhận. Có thể truyền đường dẫn bằng `start.bat --tshark "C:\duong-dan\tshark.exe"`.
+3. PCAP/PCAPNG cần TShark tương thích mapping và capture Wi-Fi 802.11/Radiotap. Ethernet/IP thông thường không tương thích. Backend chấp nhận TShark 4.4.x, 4.6.x hoặc 5.0.x khi đủ trường và đúng kiểu dữ liệu AWID. Có thể truyền đường dẫn bằng `start.bat --tshark "C:\duong-dan\tshark.exe"`.
 4. Replay dùng PCAP/PCAPNG có timestamp. CSV chỉ phân tích Offline. Nguồn Offline, Replay và Live được ghi riêng trên giao diện/lưu trữ/report.
 5. Live cần thêm Dumpcap, Npcap trên Windows, adapter/driver và quyền thu raw 802.11 thực sự. Chọn thiết bị và mạng được phép, đọc chẩn đoán, xác nhận quyền giám sát rồi nhấn Start. Chỉ thu thụ động; không injection/jamming/disconnect. Monitor mode có thể ngắt kết nối adapter; kiểm tra khôi phục sau Stop.
 6. Xem Alerts/History, lọc/phân trang và review sự kiện; xuất CSV hoặc PDF trong Reports. PDF cần ReportLab/font Unicode phù hợp; xem capability trong UI. Không tạo cảnh báo giả để demo.

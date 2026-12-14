@@ -179,8 +179,8 @@ class TShark:
                     version_lines.append(line)
             match = re.search(r"TShark[^\n]*?\b(\d+)\.(\d+)\.(\d+)", "\n".join(version_lines))
             series = schema_document()["tshark_version_series"]
-            if match is None or list(map(int, match.groups()[:2])) != series:
-                raise CaptureToolError("unsupported_tshark", "This AWID mapping is verified for TShark 5.0.x only; no silent alias/semantic fallback")
+            if match is None or list(map(int, match.groups()[:2])) not in ([4, 4], [4, 6], series):
+                raise CaptureToolError("unsupported_tshark", "TShark 4.4.x, 4.6.x or 5.0.x is required")
             observed = {}
             optional = set()
             with closing(process_lines([str(self.path), "-G", "fields"], self.config, cancel)) as lines:

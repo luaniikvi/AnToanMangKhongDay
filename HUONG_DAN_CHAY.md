@@ -148,7 +148,7 @@ Lệnh này cần `data/AWID-CLS-R-Trn.csv` và `data/AWID-CLS-R-Tst.csv` và m�
   đúng dữ liệu thật (đã kiểm tra bằng trình duyệt, không chỉ bằng API).
 
 Chưa kiểm tra:
-- PCAP/Replay: cần TShark 5.0.x; chưa có trong PATH trên máy thử.
+- PCAP/Replay: cần TShark 4.4.x, 4.6.x hoặc 5.0.x với đủ trường đúng kiểu dữ liệu AWID.
 - Live: cần Npcap, driver/adapter hỗ trợ thu raw 802.11 và quyền capture. Chưa cài driver,
   chưa bắt traffic thật.
 - Xuất báo cáo PDF (cần ReportLab và font Unicode phù hợp).
