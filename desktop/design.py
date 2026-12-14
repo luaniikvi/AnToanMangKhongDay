@@ -180,14 +180,14 @@ class Card(QFrame):
 
 
 class Metrics(QWidget):
-    def __init__(self, titles, colors=None):
+    def __init__(self, titles, colors=None, notes=None):
         super().__init__(); self.grid = QGridLayout(self); self.grid.setContentsMargins(0,0,0,0); self.grid.setSpacing(14)
         self.cards=[]; self.values=[]; self.columns=0
         for i,title in enumerate(titles):
             card=Card(); card.box.setSpacing(9)
             card.box.addWidget(text(title,'muted'))
             value=text('—','metric'); card.box.addWidget(value)
-            note=text('Dữ liệu từ các phiên đã lưu','muted'); note.setStyleSheet('font-size:10px')
+            note=text(notes[i] if notes else 'Dữ liệu từ các phiên đã lưu','muted',True); note.setStyleSheet('font-size:11px')
             card.box.addWidget(note); self.cards.append(card); self.values.append(value)
         self.setMinimumWidth(0)
 
@@ -258,11 +258,15 @@ class BadgeDelegate(QStyledItemDelegate):
     def __init__(self,parent): super().__init__(parent)
     def paint(self,painter,option,index):
         model=index.model(); key=model.sourceModel().columns[index.column()][0]
-        if key not in ('status','severity','mode','predicted_label','evidence_status','format'):
+        if key not in ('status','severity','mode','predicted_label','evidence_status','format','verdict'):
             return super().paint(painter,option,index)
         c=getattr(self.parent().window(),'colors',DARK)
         raw=index.data(Qt.ItemDataRole.UserRole)
         color=c['good'] if raw in ('normal','complete','valid','resolved') else c['bad'] if raw in ('high','failed','invalidated') else c['warn'] if raw in ('flooding','impersonation','injection','medium','low_confidence','provisional') else c['accent']
+        if key=='verdict':
+            color=c['good'] if raw=='Đúng' else c['muted'] if raw=='—' else c['warn']
+        elif key=='predicted_label' and model.sourceModel().rows[model.mapToSource(index).row()].get('verdict') not in (None,'—'):
+            color=c['text']
         painter.save();painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if option.state & QStyle.StateFlag.State_Selected: painter.fillRect(option.rect,QColor(c['selected']))
         caption=index.data();width=min(option.rect.width()-14,painter.fontMetrics().horizontalAdvance(caption)+18)

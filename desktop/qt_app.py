@@ -8,7 +8,7 @@ import threading
 import time
 
 from PySide6.QtCore import Qt,QTimer,QSize,Signal,QObject,QSettings
-from PySide6.QtGui import QFont,QKeySequence,QShortcut,QPalette,QColor
+from PySide6.QtGui import QFont,QIcon,QKeySequence,QShortcut,QPalette,QColor
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QVBoxLayout,QHBoxLayout,
     QStackedWidget,QLineEdit,QDialog,QListWidget,QLabel,QPushButton)
 
@@ -46,7 +46,9 @@ class SentinelWindow(QMainWindow):
         except (OSError,ValueError):pass
         self.theme_name=appearance.get('theme','dark');self.theme_name=self.theme_name if self.theme_name in ('dark','light') else 'dark'
         self.font_size=max(12,min(16,int(appearance.get('font_size',13))));self.collapsed=bool(appearance.get('collapsed',False));self.colors=DARK if self.theme_name=='dark' else LIGHT
-        self.setWindowTitle('WiFi Sentinel AI');self.setWindowIcon(icon('shield','#42cee5',32));self.resize(1440,960);self.setMinimumSize(1000,680)
+        self.setWindowTitle('WiFi Sentinel AI')
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name('assets') / 'sentinel.ico')))
+        self.resize(1440,960);self.setMinimumSize(1000,680)
         shell=QWidget();shell.setObjectName('shell');self.setCentralWidget(shell);layout=QHBoxLayout(shell);layout.setContentsMargins(0,0,0,0);layout.setSpacing(0)
         self.sidebar=QFrame();self.sidebar.setObjectName('sidebar');self.side=QVBoxLayout(self.sidebar);self.side.setContentsMargins(14,24,14,18);self.side.setSpacing(7);layout.addWidget(self.sidebar)
         brand=QHBoxLayout();logo=QLabel();logo.setPixmap(icon('shield','#42cee5',30).pixmap(30,30));brand.addWidget(logo);self.brand=text('WiFi Sentinel','brand');brand.addWidget(self.brand);self.side.addLayout(brand)
@@ -158,7 +160,7 @@ class SentinelWindow(QMainWindow):
             if now-self.last_health>=5:self.work('health',lambda:self.api.get('/api/health'),self.health_received);self.last_health=now
             if now-self.last_refresh>=3 or (self.events.changed.is_set() and now-self.last_refresh>=1):self.events.changed.clear();self.refresh()
     def health_received(self,value):
-        self.health=value;self.connection.setText('Hệ thống ổn định' if value['status']=='ok' else 'Cần kiểm tra vận hành');self.connection.setStyleSheet('color:'+self.colors['good' if value['status']=='ok' else 'warn'])
+        self.health=value;self.connection.setText('Ứng dụng sẵn sàng' if value['status']=='ok' else 'Ứng dụng cần kiểm tra');self.connection.setStyleSheet('color:'+self.colors['good' if value['status']=='ok' else 'warn'])
         self.ai.setText('AI sẵn sàng' if value.get('model_loaded') else 'AI chưa sẵn sàng');self.model_side.setText('LightGBM · Xử lý trên máy')
         if self.page=='settings':self.pages['settings'].update_health()
     def closeEvent(self,event):

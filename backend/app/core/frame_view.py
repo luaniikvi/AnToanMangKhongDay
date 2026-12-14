@@ -1,0 +1,65 @@
+"""Read-only projections of measured fields. Never used for prediction."""
+import re
+from .awid_mapping import schema_document
+
+# Optional columns. No change to required fields or their scalar conversion.
+EXTRA = {
+    'wlan.fc':'FT_UINT16', 'wlan.fc.tods':'FT_BOOLEAN', 'wlan.fc.fromds':'FT_BOOLEAN',
+    'wlan.seq':'FT_UINT16', 'wlan.ssid':'FT_BYTES', 'wlan_radio.channel':'FT_UINT32',
+    'wlan.rsn.akms.type':'FT_UINT8', 'wlan.rsn.pcs.type':'FT_UINT8',
+    **{'wlan.'+k:'FT_ETHER' for k in ('sa','da','ta','ra','bssid')},
+}
+FIELDS = ('frame.time_epoch','frame.len','wlan.fc.type','wlan.fc.subtype','wlan.fc','wlan.fc.ds',
+          'wlan.fc.tods','wlan.fc.fromds','wlan.fc.retry','wlan.fc.protected','wlan.seq','wlan.frag',
+          'wlan.sa','wlan.da','wlan.ta','wlan.ra','wlan.bssid','wlan.ssid','wlan.ds.current_channel',
+          'wlan_radio.channel','radiotap.channel.freq','radiotap.dbm_antsignal','wlan.fixed.beacon',
+          'wlan.fixed.capabilities.ess','wlan.fixed.capabilities.privacy','wlan.rsn.version',
+          'wlan.rsn.gcs.type','wlan.rsn.pcs.type','wlan.rsn.akms.type',
+          'wlan.rsn.capabilities.mfpc','wlan.rsn.capabilities.mfpr')
+TYPES = {'0':'Management','1':'Control','2':'Data'}
+MAC = re.compile(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}',re.I)
+
+
+def project(fields, *, capture=True):
+    result = {}
+    if capture and fields.get('frame.number'):
+        result['frame.number'] = fields['frame.number']
+    for key in FIELDS:
+        value = fields.get(key)
+        if not isinstance(value,str) or value in ('','?') or len(value)>96:
+            continue
+        if key == 'wlan.ssid' and capture:
+            if not re.fullmatch(r'(?:[a-fA-F0-9]{2}){1,32}',value):
+                continue
+            try:
+                value = bytes.fromhex(value).decode('utf8')
+            except UnicodeError:
+                result['wlan.ssid.hex'] = value
+                continue
+        if not value.isprintable():
+            continue
+        if key in ('wlan.sa','wlan.da','wlan.ta','wlan.ra','wlan.bssid'):
+            if not MAC.fullmatch(value):
+                continue
+            value = value.lower()
+        result[key] = value
+    ds = result.get('wlan.fc.ds')
+    if ds and re.fullmatch(r'(?:0x0*)?[0-3]',ds):
+        result.setdefault('wlan.fc.tods',str(int(ds,16)&1))
+        result.setdefault('wlan.fc.fromds',str(int(ds,16)>>1))
+    kind = TYPES.get(result.get('wlan.fc.type'))
+    if kind:
+        result['type'] = kind
+    return result
+
+
+def csv_frames(frame, count):
+    # Source fields only. The CSV line number is not the original frame number.
+    columns = schema_document()['columns']
+    positions = {}
+    for field in FIELDS:
+        source = field if field in columns else field.replace('wlan.', 'wlan_mgt.', 1)
+        if source in columns:
+            positions[field] = columns.index(source)
+    return tuple(project(dict(zip(positions, row)),capture=False)
+                 for row in frame.iloc[:count,list(positions.values())].itertuples(index=False,name=None))

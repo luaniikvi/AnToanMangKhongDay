@@ -39,6 +39,7 @@ def window(qt_application,tmp_path_factory):
 
 def test_eight_workspaces_dark_default_and_sidebar(window,qt_application):
     assert len(window.pages)==8 and window.theme_name=='dark'
+    assert {16, 32, 48, 256} <= {size.width() for size in window.windowIcon().availableSizes()}
     for name in window.pages:
         window.navigate(name);until(qt_application,lambda:not window.worker.pending)
     assert not window.api.get('/api/capture/status')['active']
@@ -48,6 +49,9 @@ def test_eight_workspaces_dark_default_and_sidebar(window,qt_application):
     assert window.pages['settings'].theme.currentData()=='light'
     window.toggle_theme();assert window.theme_name=='dark'
     window.resize(1000,720);model=window.pages['model'];window.navigate('model');model.tabs.setCurrentIndex(1)
+    assert [model.tabs.tabText(i) for i in range(model.tabs.count())]==[
+        'Chi tiết đầu vào','Biểu đồ đã lưu','Metadata & hash']
+    assert len(model.features)==75
     qt_application.processEvents();QTest.qWait(100)
     assert model.horizontalScrollBar().maximum()==0
     for image in model.visual_labels:
@@ -69,6 +73,9 @@ def test_drag_drop_upload_pagination_quality_and_report(window,qt_application,tm
     assert page.job['summary']['samples']==63
     assert page.job['summary']['input_information']['single_value_samples']==63
     assert page.heading.text()=='Thông tin đầu vào còn hạn chế'
+    assert page.label_check.isHidden() and not page.label_check.text()
+    assert not page.tabs.isTabVisible(1) and page.records.table.isColumnHidden(1)
+    assert page.truth.isHidden() and page.comparison.isHidden()
     assert len(page.records.model.rows)==50 and page.next.isEnabled()
     page.page(1);until(qt_application,lambda:len(page.records.model.rows)==13)
     page.records.search.setText('Bình thường');assert page.records.proxy.rowCount()==13
@@ -187,3 +194,83 @@ def test_technical_details_refresh_keeps_reading_position(qt_application):
         widget.set(content);assert widget.verticalScrollBar().value()==position
         widget.set(content+'\nAdditional contract line');assert widget.verticalScrollBar().value()==position
     finally:widget.close()
+
+
+def test_native_demo_xai_and_wireless(window,qt_application):
+    from desktop.inspection import SampleDialog
+    from desktop.wireless import WirelessDialog
+    path=Path(__file__).resolve().parents[1]/'work/demo-offline/02-Doi-chieu/06-nhan-goc.csv'
+    if not path.is_file():pytest.skip('No local AWID demo')
+    page=window.pages['analysis']
+    window.navigate('analysis')
+    page.records.search.clear()
+    page.set_file(path)
+    page.analyze()
+    until(qt_application,lambda:page.job and page.job['status']=='complete',90)
+    assert 'Weighted-F1' in page.evaluation.toPlainText()
+    page.comparison.setCurrentIndex(page.comparison.findData('flood_miss'))
+    page.filter_rows()
+    until(qt_application,lambda:page.records.model.rows and all(
+        r['class_id']==0 and r['expected_class_id']==1 for r in page.records.model.rows))
+    r=page.records.model.rows[0]
+    data=window.api.get(f"/api/detections/{r['id']}/explanation")
+    sample=SampleDialog(page,data)
+    sample.show()
+    try:
+        for i,n in enumerate((5,10,20)):
+            sample.category.setCurrentIndex(i)
+            sample.top.setCurrentIndex(i)
+            QTest.qWait(25)
+            assert len(sample.chart.model.rows)==n
+        assert sample.tabs.tabText(sample.tabs.currentIndex())=='Đọc nhanh'
+        assert 'bỏ sót' in sample.verdict.text()
+        frame=next(sample.tabs.widget(i) for i in range(sample.tabs.count()) if sample.tabs.tabText(i)=='Khung 802.11')
+        assert 'wlan.fc.type' in frame.toPlainText()
+    finally:sample.close()
+    dialog=WirelessDialog(page,page.job)
+    dialog.show()
+    try:
+        until(qt_application,lambda:dialog.tables['frames'].model.rows)
+        assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]==['Khung và thiết bị','Biểu đồ']
+        assert [dialog.section.itemData(i) for i in range(dialog.section.count())]==['frames','aps','devices']
+        assert set(dialog.tables)=={'frames','aps','devices'} and not hasattr(dialog,'inventory')
+        assert 'cảnh báo' not in dialog.state.text().lower()
+        assert dialog.charts['types'] and dialog.charts['labels']
+        dialog.section.setCurrentIndex(2)
+        until(qt_application,lambda:dialog.tables['devices'].model.rows)
+    finally:dialog.close()
+
+
+def test_first_use_local_example_and_missed_rows(window,qt_application):
+    from desktop.qt_pages import EXAMPLE
+    if not EXAMPLE.is_file():pytest.skip('No local AWID demo')
+    window.navigate('dashboard')
+    page=window.pages['analysis']
+    window.pages['dashboard'].example.click()
+    assert window.page=='analysis' and page.path==EXAMPLE
+    assert page.job_id is None and not page.uploading and not page.records.model.rows
+    assert page.layout.isHidden() and page.review_button.isHidden()
+    page.start_button.click()
+    until(qt_application,lambda:page.job and page.job['status']=='complete',90)
+    assert 'Mẫu AWID' in page.job['filename'] and page.job['mode']=='offline'
+    assert page.tabs.isTabVisible(1) and not page.records.table.isColumnHidden(1)
+    assert 'bất thường' in page.heading.text() and 'bỏ sót' in page.review_button.text()
+    assert all(group in page.message.text() for group in ('Flooding','Impersonation','Injection'))
+    assert page.label_check.isVisible() and 'bỏ sót' in page.label_check.text()
+    results=page.job['summary']['metrics']
+    assert 'Đánh giá kết quả dự đoán' in page.label_check.text()
+    assert f"Dự đoán đúng: {results['correct']}" in page.label_check.text()
+    assert f"Dự đoán sai: {results['incorrect']}" in page.label_check.text()
+    assert 'Độ chính xác trên file này' in page.label_check.text()
+    page.review_button.click()
+    until(qt_application,lambda:page.records.model.rows and all(
+        r['class_id']==0 and r['expected_class_id'] in (1,2,3) for r in page.records.model.rows))
+    assert page.criteria['comparison']=='fn' and page.tabs.currentIndex()==0
+    assert all(row['verdict']=='Bỏ sót' for row in page.records.model.rows)
+    window.navigate('alerts')
+    alerts=window.pages['alerts']
+    until(qt_application,lambda:any(row.get('job_id')==page.job_id for row in alerts.table.model.rows))
+    item=next(row for row in alerts.table.model.rows if row['job_id']==page.job_id)
+    alerts.select(item)
+    until(qt_application,lambda:page.job['filename'] in alerts.description.text())
+    assert not window.api.get('/api/capture/status')['active']

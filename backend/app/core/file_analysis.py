@@ -68,7 +68,13 @@ class LabelMetrics:
             classes.append({"class_id": key, "label": ID_TO_LABEL[key], "support": support,
                             "precision": precision, "recall": recall,
                             "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0})
+        correct = sum(self.matrix[key][key] for key in range(4))
         return {
+            "correct": correct, "incorrect": self.evaluated - correct,
+            "false_positive": sum(self.matrix[0][1:]),
+            "false_negative": sum(row[0] for row in self.matrix[1:]),
+            "weighted_f1": (sum(c["support"] * c["f1"] for c in classes) / self.evaluated
+                            if self.evaluated else None),
             "class_order": [ID_TO_LABEL[key] for key in range(4)],
             "confusion_matrix_true_rows_predicted_columns": deepcopy(self.matrix),
             "labeled_rows": self.labeled, "evaluated_rows": self.evaluated,
@@ -216,7 +222,8 @@ class AnalysisRun:
                             "processed_bytes": block.bytes_processed,
                             "byte_semantics": "CSV bytes consumed" if self.kind == "csv" else "captured frame bytes, excluding container headers",
                             "fraction": summary["samples"] / total_packets if total_packets else min(1.0, block.bytes_processed / summary["source_bytes"])}
-                yield AnalysisChunk(inference, block.source_rows, block.source_timestamps, block.expected_labels, progress)
+                yield AnalysisChunk(inference, block.source_rows, block.source_timestamps, block.expected_labels,
+                                    progress, block.frames, None if block.prepared else block.frame)
             check_cancel(self.cancel)
             if _fingerprint(self.path) != original:
                 raise AnalysisError("input_changed", "Input file changed during analysis; discard provisional results")

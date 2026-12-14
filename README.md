@@ -6,7 +6,11 @@ Repository: [luaniikvi/AnToanMangKhongDay](https://github.com/luaniikvi/AnToanMa
 
 ## Trạng thái dự án
 
-**Cập nhật 12/12/2026 · Sẵn sàng demo Offline trên Windows.** Chạy `start.bat`, mở **Phân tích file** và chọn CSV AWID 2 hoặc PCAP/PCAPNG Wi-Fi tương thích. Desktop PySide6 có tám màn hình tiếng Việt và hỗ trợ xuất báo cáo CSV tóm tắt. Xem [hướng dẫn desktop](docs/DESKTOP_GUIDE.md) và [kết quả đề tài](docs/KET_QUA_DE_TAI.md).
+**Lần đầu dùng** · Chọn **Tổng quan → Thử với file mẫu → Bắt đầu phân tích**. Bấm **Xem dòng bị bỏ sót** rồi nhấp đúp một dòng để đọc giải thích. Nút thử cần file mẫu có sẵn trên máy. Xem [4 bước bằng hình ảnh](docs/HUONG_DAN_NHANH.png) hoặc [hướng dẫn sử dụng](docs/DESKTOP_GUIDE.md).
+
+Trong **Phân tích file**, mở **Sai số AI** với CSV có nhãn hoặc **Xem gói tin và điểm phát Wi-Fi** để xem khung, biểu đồ và các địa chỉ quan sát được. Các phần này có trên desktop Qt. Xem [kịch bản demo](docs/DEMO_SCENARIO.md), [kiểm thử](docs/TEST_REPORT.md), [kiến trúc](docs/PROJECT_ARCHITECTURE.md) và [36 câu phản biện](docs/DEFENSE_GUIDE.md).
+
+**Sẵn sàng demo Offline trên Windows.** Nhấp đúp **WiFi Sentinel AI** trên Desktop, mở **Phân tích file** và chọn CSV AWID 2 hoặc PCAP/PCAPNG Wi-Fi tương thích. Nếu chưa có biểu tượng, xem [cách tạo lối tắt](docs/INSTALL_WINDOWS.md#dùng-bản-hiện-tại) hoặc chạy `start.bat`. Desktop PySide6 có tám màn hình tiếng Việt và hỗ trợ xuất báo cáo CSV tóm tắt. Xem [hướng dẫn desktop](docs/DESKTOP_GUIDE.md) và [kết quả đề tài](docs/KET_QUA_DE_TAI.md).
 
 | Phạm vi | Trạng thái kiểm thử |
 |---|---|

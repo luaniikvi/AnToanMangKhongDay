@@ -1,5 +1,13 @@
 # Cài đặt và khởi động Windows
 
+## Mở bản ZIP trên Windows 64-bit
+
+1. Lấy `dist\Windows-x64\WiFi-Sentinel-AI-Windows-x64.zip` và giải nén toàn bộ vào thư mục có quyền ghi.
+2. Mở thư mục **WiFi Sentinel AI** và nhấp đúp **WiFi Sentinel AI.exe**. Giữ nguyên thư mục `_internal` bên cạnh file này. Không cần cài Python.
+3. Chờ **AI sẵn sàng**, chọn **Thử với file mẫu** rồi **Bắt đầu phân tích**. Xem [hướng dẫn bản ZIP](WINDOWS_PORTABLE.txt) để tạo lối tắt hoặc đọc PCAP.
+
+Khi chia sẻ, gửi ZIP gốc để tránh kèm lịch sử và báo cáo của bạn. Bản này chưa ký số. Các bước dùng `.venv` dưới đây chỉ dành cho bản mã nguồn.
+
 Cập nhật Final Audit: Npcap1.90 chạy và raw802.11 bật; AX201 vẫn báo managed-only. Hướng dẫn USB mới ở [LIVE_MONITORING_GUIDE](LIVE_MONITORING_GUIDE.md), trạng thái ở [FINAL_AUDIT](../FINAL_AUDIT.md). Audit không cài/sửa driver.
 
 Bản project trên máy này đã có `.venv` ở D:, model gốc và TShark/Dumpcap 5.0.0 tại `D:\Wireshark`. Không cần cài lại môi trường, chuyển base Python khỏi C:, GPU, Node.js, Docker, Kali hoặc VMware.
@@ -7,9 +15,15 @@ Bản project trên máy này đã có `.venv` ở D:, model gốc và TShark/Du
 ## Dùng bản hiện tại
 
 1. Giữ cấu trúc thư mục project, `.venv`, `saved_models` và `backend`. Làm việc tại root, không mở bản trùng `AnToanMangKhongDay-main/` bên trong.
-2. Double-click `start.bat`. Cửa sổ SOC **WiFi Sentinel AI** mở và nạp model. Desktop mặc định dùng PySide6 Essentials/QSS; launcher không mở trình duyệt hoặc tự thu gói.
+2. Nhấp đúp biểu tượng chiếc khiên **WiFi Sentinel AI** trên Desktop. Ứng dụng dùng PySide6, nạp mô hình trên máy và không tự mở trình duyệt hay thu gói. Bạn vẫn có thể chạy `start.bat` trong thư mục dự án.
 3. Chọn **Phân tích file** để chọn/kéo thả CSV/PCAP/PCAPNG. Vào **Cài đặt → Giao diện** để chỉnh chữ hoặc dùng Ctrl+±; xem [hướng dẫn desktop](DESKTOP_GUIDE.md). Dịch vụ nằm trên loopback với cổng riêng cho cửa sổ.
 4. Đóng cửa sổ để dừng dịch vụ. Nếu còn tác vụ, ứng dụng hỏi có dừng và đóng hay không; chờ dọn tài nguyên hoàn tất. Không tắt bằng Task Manager khi còn ghi dữ liệu.
+
+Nếu chưa có biểu tượng, mở PowerShell tại thư mục gốc dự án và chạy lệnh sau một lần. Lối tắt trỏ đến `.venv` và mã nguồn trên D:, nên cần giữ nguyên thư mục dự án.
+
+```powershell
+.\scripts\create_desktop_shortcut.ps1
+```
 
 Từ PowerShell, có thể chạy ở thư mục khác:
 

@@ -226,6 +226,9 @@ class Store:
         return removed
 
     def _operation(self, conn, op, data):
+        if op == 'approved_aps':
+            conn.execute('INSERT OR REPLACE INTO approved_aps VALUES (1,?)', (encode(data),))
+            return data
         if op == "model":
             conn.execute("INSERT OR REPLACE INTO model_metadata VALUES (?,?,?)", (data["checksum"], encode(data["info"]), now()))
             return True

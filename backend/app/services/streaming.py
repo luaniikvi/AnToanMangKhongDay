@@ -26,6 +26,7 @@ from ..core.file_analysis import _input_hash
 from ..core.live_capture import DumpcapPump
 from ..core.latency import PipelineLatency
 from ..core.pcap_analysis import iter_pcap_chunks
+from ..core.frame_view import project
 from ..core.tshark import TShark
 from ..database.store import now
 from .capture_diagnostics import CaptureDiagnostics
@@ -195,7 +196,7 @@ class Streaming:
             self._publish(mode)
             self.events.offer('job.updated', {'job_id': key, 'status': status}, key=key, mode=mode)
 
-    def _infer(self, mode, key, frame, rows, timestamps, summary, *, observed_at=None, scheduled_due=None):
+    def _infer(self, mode, key, frame, rows, timestamps, summary, *, observed_at=None, scheduled_due=None, frames=()):
         if self._cancel.is_set(): raise AnalysisError('cancelled', 'Session cancelled')
         result = self.engine.predict_features(frame, mode=mode)
         predicted_at = time.monotonic()
@@ -212,6 +213,7 @@ class Streaming:
         appended = self.db.write('append_batch', {'id': key, 'records': records, 'progress': progress, 'summary': summary,
             'model_checksum': result.model_checksum, 'feature_schema_checksum': result.feature_schema_checksum})
         self._retained += appended['retained_rows']
+        self.jobs.evidence.put(key, records, result, appended['retained_rows'], frames)
         if observed_at is not None:
             self._latency.observe(observed_at, predicted_at, time.monotonic(), scheduled_due)
             summary['latency'] = self._latency.describe(mode)
@@ -342,7 +344,7 @@ class Streaming:
                         self._update('live', channel_verification='confirmed' if observed else 'unknown_no_radio_frequency')
                     selected = packets[offset:offset+len(chunk.frame)]
                     self._infer('live', key, chunk.frame, [p.index for p in selected], [p.timestamp for p in selected], summary,
-                                observed_at=[p.arrived for p in selected])
+                                observed_at=[p.arrived for p in selected], frames=chunk.frames)
                     self._update('live', capture_verified=True, status='running' if not self._stop.is_set() else 'stopping')
                     offset += len(chunk.frame)
         finally: self.storage.discard(lease)
@@ -355,11 +357,13 @@ class Streaming:
         rows = []; timestamps = []; indices = []; arrivals = []; deadlines = []; first = previous = None
         started = time.monotonic(); batch_at = rate_at = started; count = emitted = last_rate_count = 0
         fields_iterator = self.tool.iter_fields(path, mapping, self._cancel)
+        frames = []
         def flush():
             nonlocal rows, timestamps, indices, arrivals, deadlines, batch_at
             if rows:
                 self._infer('replay', key, pd.DataFrame(rows, columns=self.engine.schema.names), indices, timestamps, summary,
-                            observed_at=arrivals, scheduled_due=deadlines)
+                            observed_at=arrivals, scheduled_due=deadlines, frames=frames)
+                frames.clear()
                 rows, timestamps, indices, arrivals, deadlines = [], [], [], [], []
                 batch_at = time.monotonic()
         def publish_rate():
@@ -392,6 +396,7 @@ class Streaming:
                     if self._cancel.wait(min(.1, max(0, due-time.monotonic()))): raise AnalysisError('cancelled', 'Replay stopped')
                 released_at = time.monotonic()
                 rows.append(extract_values(fields, mapping)); timestamps.append(fields['frame.time_epoch']); indices.append(count)
+                frames.append(project(fields))
                 arrivals.append(released_at); deadlines.append(due)
                 emitted = count
                 if len(rows) >= min(settings['batch_size'], self.config.stream_batch_rows) or time.monotonic()-batch_at >= self.config.stream_flush_seconds: flush()

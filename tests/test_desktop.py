@@ -238,6 +238,9 @@ def test_native_widget_workflows_on_isolated_real_services(tmp_path, monkeypatch
         assert not callback_errors
         assert not app.api.get('/api/capture/status')['active']
     finally:
+        # Refresh the isolated runtime after replay, before its periodic health poll.
+        if app.ready:
+            app.health = app.api.get('/api/health')
         app.close()
         deadline = time.monotonic() + 30
         while not app.closed.is_set() and time.monotonic() < deadline:

@@ -68,7 +68,7 @@ class AnalysisResult(ttk.Frame):
         self.view = view
         self.phase.configure(text=view.phase, foreground=colors[view.tone])
         self.title.configure(text=view.heading, foreground=colors[view.tone])
-        self.message.configure(text=view.message)
+        self.message.configure(text='\n\n'.join(filter(None, (view.message, view.label_check))))
         self.cards.set(view.metrics)
         self.guidance.configure(text='Bước tiếp theo: ' + view.guidance)
         self.notices.configure(text='\n'.join(view.notices))

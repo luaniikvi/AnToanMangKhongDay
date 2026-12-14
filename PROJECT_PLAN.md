@@ -1,5 +1,9 @@
 # WiFi Sentinel AI — project plan
 
+## WIDS verification · 2026-12-13
+
+Phase 7 now includes per-row LightGBM explanations, file-level error analysis and a passive frame and wireless overview in the existing Qt UI. Keep the four-class artifacts and input conversion unchanged. [Audit](docs/PROJECT_AUDIT.md) · [Test evidence](docs/TEST_REPORT.md) · [Defense](docs/DEFENSE_GUIDE.md). Independent traffic, paired capture/CSV parity and physical Live acceptance remain pending. No release or installer was produced.
+
 ## Verification status · 2026-12-12
 
 The Windows desktop is ready for an Offline demo with compatible files. Replay has separate test evidence. The next Live milestone is an authorized 2.4 GHz trial with the AR9271 on Linux. Verify Linux startup, capture permissions, interface selection, channel and BSSID, decoded 802.11 frames and adapter state after Stop. Independent evaluation still requires labeled traffic with verified provenance. See [current results](docs/KET_QUA_DE_TAI.md).

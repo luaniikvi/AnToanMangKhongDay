@@ -19,6 +19,7 @@ from starlette.staticfiles import StaticFiles
 
 from .api.guard import LocalGuard
 from .api.presentation import router as presentation_router
+from .core import wireless as wireless_views
 from .api.schemas import AlertCreate, AlertStatus, AlertUpdate, AlertOrigin, EvidenceStatus, CaptureStart, JobStatus, Mode, PredictionStatus, ReplayStart, ReportCreate, ReportFormat, ReportScope, Settings, Severity, StreamStop
 from .core.analysis_errors import AnalysisError
 from .core.inference import get_inference_engine
@@ -59,6 +60,7 @@ class Runtime:
         self.recordings = None
         self.streaming = None
         self.io_slots = asyncio.Semaphore(4)
+        self.wireless_slot = asyncio.Semaphore(1)
         self.started = time.monotonic()
         self._dashboard = None
         self._dashboard_time = 0.0
@@ -323,6 +325,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
     async def delete_job(request: Request, key: UUID):
         rt = runtime(request)
         await rt.work(rt.db.write, "delete_job", {"id": key.hex})
+        await rt.work(rt.jobs.evidence.discard, key.hex)
         await rt.work(rt.db.write, "maintenance")
         rt.invalidate()
         rt.events.offer("history.changed", {"job_id": key.hex, "operation": "deleted"})
@@ -338,9 +341,66 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         rt = runtime(request)
         return await rt.work(rt.db.read, "session", {"id": key.hex})
 
+    sections = Literal['frames','aps','devices']
+    if wireless_views.ENABLE_AP_REVIEW:
+        from .api.schemas import ApprovedList
+        sections = Literal['frames','aps','devices','rules']
+
+        @app.get('/api/wireless/approved')
+        async def approved(request: Request):
+            rt = runtime(request)
+            return await rt.work(rt.db.read, 'approved_aps')
+
+        @app.put('/api/wireless/approved')
+        async def save_approved(request: Request, body: ApprovedList):
+            rt = runtime(request)
+            return await rt.work(rt.db.write, 'approved_aps', body.model_dump())
+
+    @app.get('/api/analysis/jobs/{key}/wireless')
+    async def wireless(request: Request, key: UUID, offset: Offset = 0,
+                       section: sections='frames',
+                       kind: Literal['Management','Control','Data'] | None = None,
+                       q: Annotated[str, Query(max_length=96)]=''):
+        rt = runtime(request)
+        async with rt.wireless_slot:
+            job = await rt.work(rt.db.read, 'job', {'id':key.hex})
+            if job['status']!='complete':
+                raise ServiceError('not_final','Chờ phiên phân tích hoàn tất.',409)
+            records, times = await rt.work(rt.db.read, 'observations', {'job_id':key.hex})
+            profiles = []
+            if wireless_views.ENABLE_AP_REVIEW:
+                profiles = (await rt.work(rt.db.read, 'approved_aps'))['items']
+            return await rt.work(wireless_views.overview, rt.jobs.evidence, key.hex, records, times,
+                                 profiles, q, kind, offset, section)
+
+    @app.get("/api/detections/{key}/explanation")
+    async def explanation(request: Request, key: int):
+        rt = runtime(request)
+        if not 0 < key < 2**63:
+            raise ServiceError('invalid_id', 'ID không hợp lệ', 422)
+        row = await rt.work(rt.db.read, 'detection', {'id': key})
+        if row['results_provisional']:
+            raise ServiceError('not_final', 'Chờ phiên phân tích hoàn tất.', 409)
+        vector, frame = rt.jobs.evidence.get(row['job_id'], row['source_row'])
+        result = {'detection': row, 'frame': frame, 'explanation': None}
+        if vector is None:
+            result['notice'] = 'Không còn đầu vào trong bộ nhớ. Hãy phân tích lại file để xem XAI.'
+        elif row['class_id'] is None:
+            result['notice'] = 'Không đủ dữ liệu để phân loại.'
+        else:
+            from .core.errors import PredictionError
+            try:
+                result['explanation'] = await rt.work(rt.engine.explain, vector, row['class_probabilities'])
+            except PredictionError as exc:
+                raise ServiceError('explanation_invalid', str(exc), 409) from exc
+        return result
+
     @app.get("/api/detections")
     @app.get("/api/history")
     async def detections(request: Request, limit: Limit = 50, offset: Offset = 0, job_id: UUID | None = None,
+                         expected_class_id: Annotated[int | None, Query(ge=0, le=3)] = None,
+                         comparison: Literal['correct','wrong','fp','fn','flood_miss'] | None = None,
+                         ascending: bool = False,
                          class_id: Annotated[int | None, Query(ge=0, le=3)] = None, mode: Mode | None = None,
                          severity: Severity | None = None,
                          status: PredictionStatus | None = None, from_time: datetime | None = None, to_time: datetime | None = None,
@@ -349,6 +409,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         start, end = timestamp(from_time), timestamp(to_time)
         if start and end and start > end: raise ServiceError("time_filter", "from_time must be before to_time", 422)
         return await rt.work(rt.db.read, "detections", {"limit": limit, "offset": offset,
+            "expected_class_id": expected_class_id, "comparison": comparison, "ascending": ascending,
             "job_id": job_id.hex if job_id else None, "class_id": class_id, "mode": mode, "status": status,
             "severity": severity,
             "from_time": start, "to_time": end, "include_provisional": include_provisional, 'q':q})

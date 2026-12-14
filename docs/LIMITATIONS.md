@@ -4,6 +4,13 @@ Xem [trạng thái hiện tại](FINAL_STATUS.md) và [bản kiểm tra ngày 05
 
 ## AI và dữ liệu
 
+### Bổ sung ngày 13/12/2026
+
+- XAI giải thích dự đoán theo lớp của từng dòng còn trong bộ nhớ. Top N chỉ là phần hiển thị. Đóng góp và nền tính trên thang điểm thô. Dữ liệu bị thiếu, tương quan giữa các trường và lệch miền có thể ảnh hưởng giải thích. Không suy diễn nguyên nhân hoặc danh tính.
+- Lịch sử có thể tồn tại lâu hơn cache. Tối đa 20.000 dòng hoặc 24 MiB dữ liệu cache cho các phiên cộng lại. Chi tiết khung và biểu đồ chỉ phản ánh phần còn quan sát được. Chạy lại file nếu cache hết hạn. Bộ lọc mẫu sai chỉ đọc các dòng còn lưu của SQLite, còn ma trận toàn file tính trong khi đọc.
+- Địa chỉ và SSID có thể nhạy cảm. Chỉ mở bản ghi được phép. CSV có trường quan sát nhưng không có payload hay số frame gốc đáng tin cậy. Địa chỉ đơn hướng có thể là bên liên lạc ngoài WLAN. Một AP có thể hiện nhiều dòng nếu cấu hình công bố thay đổi.
+- Chẩn đoán lại Wi-Fi 2 ngày 13/12 cho thấy AX201 ở managed, kênh 52, WlanHelper không báo monitor và Dumpcap không liệt kê kiểu WLAN ở chế độ hiện tại. Không thu vật lý trong đợt này. Các thử nghiệm USB trước đây là lịch sử riêng.
+
 - Theo yêu cầu tìm/lưu file Test ngày12/12/2026, đã có mirror Kaggle AWID-CLS-R Test:575.643 dòng/155 cột/cả bốn nhãn, lưu cùng nguồn/hash ở work/awid-test-search (cục bộ, `work/awid-test-search/README.md`). Byte identity với nhà phát hành và overlap Train chưa xác minh; không coi đây là independent traffic. Ba PCAP công khai Wireshark vẫn chỉ kiểm tra tương thích Offline: WPA2 hoàn tất16 frame, Nokia hoàn tất1.180 frame, WPA-Induction bị từ chối tại frame21; không có ground truth efficacy cho các PCAP đó. Nguồn/hash ở work/offline-samples (cục bộ, `work/offline-samples/README.md`). Accuracy98.3233%/macroF1 90.0812% trong training_meta vẫn là metadata cũ, không phải độ chính xác mạng hiện tại; kết quả chạy mirror phải đọc riêng trong báo cáo đánh giá.
 - Đánh giá lại toàn bộ mirror trên model cố định đã hoàn tất: accuracy98,3233%, macro-F1 90,0812%, row-level false alarm0,7947%, miss12,1138%. Recall Flooding chỉ66,37% (2.723/8.097 mẫu bị dự đoán Normal), Injection84,75%; không dùng accuracy toàn cục thay cho hiệu quả từng lớp. Metric gồm1.140 dự đoán điểm thấp; đây không phải metric alert aggregation/physical Live hoặc kiểm chứng độc lập, không giải quyết tự động giới hạn phương pháp training cũ.
 - Chưa có independent input có nhãn và provenance/overlap đã xác minh; không dùng train tự tuyên bố holdout hoặc xem PCAP công khai không nhãn là bằng chứng efficacy. Fixture/mock chỉ kiểm tra hợp đồng phần mềm, không phải traffic, attack evidence hoặc efficacy benchmark.

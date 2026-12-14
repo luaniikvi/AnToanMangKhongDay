@@ -11,18 +11,20 @@ from .awid_mapping import extract_values, feature_mapping
 from .capture_file import CaptureInfo
 from .feature_schema import FeatureSchema
 from .tshark import TShark
+from .frame_view import project
 
 
 def iter_pcap_chunks(path: Path, schema: FeatureSchema, config: AnalysisConfig,
                      tool: TShark, info: CaptureInfo, cancel: threading.Event | None = None):
     mapping = feature_mapping(schema)
     rows, indices, timestamps = [], [], []
+    frames = []
     pending_bytes = count = cap_bytes = 0
     records = tool.iter_fields(path, mapping, cancel)
 
     def chunk():
         return InputChunk(pd.DataFrame(rows, columns=schema.names), tuple(indices), tuple(timestamps),
-                          (None,) * len(rows), cap_bytes, True)
+                          (None,) * len(rows), cap_bytes, True, tuple(frames))
 
     try:
         for fields in records:
@@ -46,10 +48,12 @@ def iter_pcap_chunks(path: Path, schema: FeatureSchema, config: AnalysisConfig,
             if rows and (len(rows) >= config.chunk_rows or pending_bytes + record_bytes > config.chunk_bytes):
                 yield chunk()
                 rows, indices, timestamps = [], [], []
+                frames = []
                 pending_bytes = 0
             if record_bytes > config.chunk_bytes:
                 raise AnalysisError("chunk_limit", f"Frame {count} exceeds the chunk byte limit")
             rows.append(extract_values(fields, mapping))
+            frames.append(project(fields))
             indices.append(number)
             timestamps.append(fields.get("frame.time_epoch") or None)
             cap_bytes += int(fields["frame.cap_len"])

@@ -3,7 +3,7 @@
 No training, capture, alert simulation, API or dataset download occurs here.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
@@ -58,9 +58,13 @@ class InferenceResult:
     inference_time_ms: float
     processing_time_ms: float
     predictions: tuple[Prediction, ...]
+    # Only the exact float32 input, never serialized in the public response.
+    vectors: bytes = field(default=b"", repr=False, compare=False)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        result = asdict(self)
+        result.pop("vectors")
+        return result
 
 
 class InferenceEngine:
@@ -166,6 +170,13 @@ class InferenceEngine:
         for frame in frames:
             yield self.predict_raw(frame, mode=mode)
 
+    def explain(self, vector: bytes, scores: dict) -> dict:
+        from .explanations import explain_row
+        self.load()
+        with self._predict_lock:
+            return explain_row(self._model.booster_, self.schema, self._class_ids,
+                               self.config.cpu_threads, vector, scores)
+
     def _predict(self, frame: pd.DataFrame, *, prepared: bool, mode: str) -> InferenceResult:
         if not isinstance(mode, str) or mode not in {"offline", "replay", "live"}:
             raise InputValidationError("mode must be offline, replay or live")
@@ -177,11 +188,13 @@ class InferenceEngine:
         started = time.perf_counter()
         timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         predictions = []
+        vectors = bytearray()
         inference_ms = 0.0
         predicted_count = 0
         prepare = prepare_named_features if prepared else prepare_raw_awid
         for offset in range(0, len(frame), self.config.batch_size):
             features = prepare(frame.iloc[offset:offset + self.config.batch_size], schema)
+            vectors.extend(features.to_numpy(dtype="<f4").tobytes())
             observed = features.notna().sum(axis=1).to_numpy()
             valid = observed >= self.config.minimum_present_features
             valid_positions = np.flatnonzero(valid)
@@ -225,7 +238,7 @@ class InferenceEngine:
         return InferenceResult(
             mode, timestamp, self._checksums[Path(MODEL_PATH).name], schema.checksum,
             len(frame), predicted_count, inference_ms, (time.perf_counter() - started) * 1000,
-            tuple(predictions),
+            tuple(predictions), bytes(vectors),
         )
 
 

@@ -12,6 +12,8 @@ from ..core.analysis_types import AnalysisConfig, check_cancel
 from ..core.file_analysis import FileAnalyzer
 from ..database.store import encode
 from .errors import ServiceError
+from .evidence import EvidenceCache
+from ..core.frame_view import csv_frames
 
 
 DEFAULT_SETTINGS = {"confidence_threshold": .6, "batch_size": 512, "theme": "dark", "page_size": 50}
@@ -33,6 +35,7 @@ class JobManager:
         self._slots = set()
         self._jobs = {}
         self._failures = {}
+        self.evidence = EvidenceCache()
         self._metadata_bytes = 0
         self._queue = queue.Queue(maxsize=config.max_jobs)
         self._closing = False
@@ -138,6 +141,8 @@ class JobManager:
                 result = self.db.write("finish", {"id": key, "status": status, "summary": summary, "error": error})
                 self.events.offer('alerts.changed', {'job_id': key, 'reason': 'evidence_finalized', 'analysis_status': result},
                                   key='alerts.'+key, mode=summary.get('mode', 'offline'))
+                if result != 'complete':
+                    self.evidence.discard(key)
                 return result
             except ServiceError as exc:
                 if exc.code != "database_busy" or attempt == 4: raise
@@ -180,6 +185,9 @@ class JobManager:
                             "model_checksum": chunk.inference.model_checksum,
                             "feature_schema_checksum": chunk.inference.feature_schema_checksum})
                         retained += appended['retained_rows']
+                        n = appended['retained_rows']
+                        frames = csv_frames(chunk.raw_csv, n) if n and getattr(chunk,'raw_csv',None) is not None else getattr(chunk,'frames',())
+                        self.evidence.put(key, records, chunk.inference, n, frames)
                         self.publish_alert_changes(key, 'offline', appended['alert_changes'])
                         last_update = time.monotonic()
                         self.events.offer("job.progress", {"job_id": key, **chunk.progress}, key=key, mode="offline")
