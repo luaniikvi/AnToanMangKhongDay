@@ -1,10 +1,12 @@
 """File analysis, evaluation and per-sample inspection for the native workspace."""
 
+from datetime import datetime
 from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QHeaderView,
     QPlainTextEdit,
@@ -16,14 +18,17 @@ from PySide6.QtWidgets import (
 )
 
 from backend.app.config import DEMO_CSV, MIB
+from file_manager import LABEL_MAPPING
 
 from .design import (
     Bar,
     Card,
+    ContentTab,
     DataTable,
     Details,
     DropZone,
     Metrics,
+    ResultsTable,
     button,
     combo,
     text,
@@ -36,9 +41,30 @@ from .presentation import (
     present_analysis,
     sample_summary,
 )
-from .qt_base import PaginatedPage, choose_file, confirm, row
+from .qt_base import PaginatedPage, TableEditor, choose_file, dialog_footer, page_buttons, row, size_dialog, update_pager
 
 LABELS = tuple(CLASSES)
+SESSION_COLUMNS = [
+    ("filename", "Tên file", 206, 11),
+    ("ssid", "Tên Wi-Fi", 132, 6),
+    ("session_date", "Ngày", 105, 1),
+    ("session_time", "Giờ", 85, 1),
+    ("mode", "Nguồn", 106, 1),
+    ("status", "Trạng thái", 147, 2),
+    ("samples", "Số mẫu", 86, 1),
+]
+
+
+def display_session(item):
+    summary = item.get("summary") or {}
+    raw = (item.get("session_at") or summary.get("capture_started_at")
+           or item.get("started_at") or item.get("created_at"))
+    stamp = datetime.fromisoformat(raw).astimezone() if raw else None
+    return dict(item, ssid=item.get("ssid") or "Không xác định",
+                session_at=stamp.isoformat() if stamp else None,
+                session_date=stamp.strftime("%d/%m/%Y") if stamp else "—",
+                session_time=stamp.strftime("%H:%M:%S") if stamp else "—",
+                samples=item.get("samples", summary.get("samples")))
 
 
 def evaluation_html(job, colors):
@@ -57,7 +83,7 @@ def evaluation_html(job, colors):
         f"Toàn file · đánh giá {n}/{m['labeled_rows']} dòng có nhãn · gồm dự đoán điểm thấp",
         f"Accuracy {m['accuracy']:.2%}     Macro-F1 {m['macro_f1']:.2%}     Weighted-F1 {weighted:.2%}",
         f"Đúng {correct}    Sai {n - correct}    FP (Normal → tấn công) {sum(a[0][1:])}    FN (tấn công → Normal) {sum(r[0] for r in a[1:])}",
-        f"Flooding → Normal   {a[1][0]} / {sum(a[1])} dòng Flooding. Xem bộ lọc trong Chi tiết kết quả.",
+        f"Flooding → Normal   {a[1][0]} / {sum(a[1])} dòng Flooding",
         f"Bộ lọc áp dụng cho {job['retained_rows']} dòng lưu. Nhãn từ file, chưa xác minh độc lập.",
     ]
 
@@ -86,9 +112,9 @@ def evaluation_html(job, colors):
     )
     return (
         "<br>".join(escape(line) for line in lines)
-        + "<p><b>Ma trận nhầm lẫn</b> · Hàng là nhãn thật, cột là dự đoán AI.</p>"
+        + "<p><b>Ma trận nhầm lẫn</b></p>"
         + confusion
-        + "<p><b>Chỉ số từng lớp</b> · Quy ước điểm 0 khi mẫu số bằng 0. Macro-F1 trung bình bốn lớp.</p>"
+        + "<p><b>Chỉ số từng lớp</b></p>"
         + scores
     )
 
@@ -117,7 +143,7 @@ class SampleDialog(QDialog):
         self.colors = parent.app.colors
         r = data["detection"]
         self.setWindowTitle(f"Dòng / khung {r['source_row']} · {cell('mode', r['mode'])} · {r['job_id'][:8]}")
-        self.resize(940, 650)
+        size_dialog(self, 940, 650)
         layout = QVBoxLayout(self)
         self.verdict = text(sample_summary(r), "section", True)
         layout.addWidget(self.verdict)
@@ -140,7 +166,7 @@ class SampleDialog(QDialog):
         if self.xai:
             key = r["predicted_label"]
             values = self.xai["classes"][key]["contributions"]
-            intro.addWidget(text("Điều gì ảnh hưởng nhiều nhất đến lựa chọn của AI?", "section", True))
+            intro.addWidget(text("Yếu tố ảnh hưởng chính", "section", True))
             for i in sorted(range(len(values)), key=lambda i: -abs(values[i]))[:3]:
                 if not values[i]:
                     continue
@@ -163,16 +189,8 @@ class SampleDialog(QDialog):
             )
         else:
             intro.addWidget(text(data["notice"], "muted", True))
-        intro.addWidget(text("Bạn nên kiểm tra gì tiếp theo?", "section", True))
-        intro.addWidget(
-            text(
-                "Kiểm tra lại file nguồn vì dòng này thiếu thông tin để AI phân loại."
-                if r["class_id"] is None
-                else "Đối chiếu với các gói tin cùng thời điểm và nhật ký mạng. Mở Khung 802.11 để xem những trường còn lưu.",
-                None,
-                True,
-            )
-        )
+        if r["class_id"] is None:
+            intro.addWidget(text("Thiếu dữ liệu để phân loại. Kiểm tra lại file nguồn.", None, True))
         intro.addStretch()
         scores = "     ".join(f"{k.title()}  {v:.6f}" for k, v in (r["class_probabilities"] or {}).items())
         if self.xai:
@@ -203,14 +221,9 @@ class SampleDialog(QDialog):
             for i, width in enumerate((75, 155, 238, 90, 100, 190)):
                 self.chart.table.setColumnWidth(i, width)
             box.addWidget(self.chart)
-            box.addWidget(
-                text(
-                    "Xếp theo độ lớn tuyệt đối. Trái làm giảm, phải làm tăng điểm thô. "
-                    "Giá trị thiếu vẫn có thể ảnh hưởng qua nhánh mặc định của cây. "
-                    "Đóng góp không phải phần trăm hay bằng chứng nguyên nhân tấn công.",
-                    "muted",
-                    True,
-                )
+            self.chart.table.horizontalHeader().setToolTip(
+                "Xếp theo độ lớn tuyệt đối. Trái giảm điểm thô, phải tăng điểm thô. "
+                "Giá trị thiếu vẫn có thể ảnh hưởng qua nhánh mặc định của cây."
             )
             self.tabs.addTab(panel, "Giải thích AI")
             self.category.currentIndexChanged.connect(self.render_class)
@@ -241,7 +254,7 @@ class SampleDialog(QDialog):
                 "Không còn thông tin gói tin để hiển thị. Hãy mở lại file nguồn và phân tích lại nếu có dữ liệu khung."
             )
         self.tabs.addTab(frame, "Khung 802.11")
-        layout.addWidget(button("Đóng", self.accept))
+        layout.addWidget(dialog_footer(self))
 
     def list_fields(self, items, title):
         table = DataTable(
@@ -280,7 +293,9 @@ class Analysis(PaginatedPage):
         )
         self.job_id = None
         self.job = None
-        self.job_offset = 0
+        self.keep_history = False
+        self.job_offset = self.job_total = 0
+        self.job_query = ""
         self.path = None
         self.uploading = False
         self.add_split(self.source_card(), self.create_result_card()).setSizes([440, 560])
@@ -298,7 +313,9 @@ class Analysis(PaginatedPage):
         self.example = button("Dùng file mẫu", self.try_example, "analysis")
         self.example.setVisible(DEMO_CSV.is_file())
         source.box.addLayout(row(self.pick, self.example))
-        self.path_label = text("Chưa chọn file", "muted", True)
+        self.path_label = text("", "muted", True)
+        self.path_label.hide()
+        self.example.setToolTip("File AWID có nhãn gốc. Phiên mẫu được lưu trong lịch sử.")
         source.box.addWidget(self.path_label)
         self.layout = combo(
             [("CSV AWID 2 · 154 hoặc 155 cột", "awid"), ("CSV đã chuẩn bị · 75 cột đầu vào", "features")]
@@ -313,17 +330,17 @@ class Analysis(PaginatedPage):
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 100)
+        self.progress.hide()
         source.box.addWidget(self.progress)
         return source
 
     def create_result_card(self):
         result = Card("2. Đọc kết quả")
         self.result_card = result
-        self.phase = text("CHƯA CHỌN FILE", "eyebrow")
-        self.heading = text("Bạn cần loại file nào?", "section", True)
-        self.message = text(
-            "Chọn bảng dữ liệu Wi-Fi AWID (.csv) hoặc bản ghi gói tin Wi-Fi (.pcap, .pcapng).", None, True
-        )
+        result.hide()
+        self.phase = text("", "eyebrow")
+        self.heading = text("", "section", True)
+        self.message = text("", None, True)
         result.box.addWidget(self.phase)
         result.box.addWidget(self.heading)
         result.box.addWidget(self.message)
@@ -331,15 +348,7 @@ class Analysis(PaginatedPage):
         self.label_check.setObjectName("inset")
         self.label_check.setMargin(9)
         result.box.addWidget(self.label_check)
-        self.summary = text("", "muted", True)
-        result.box.addWidget(self.summary)
-        self.notices = text(
-            "Không có file? Bấm Dùng file mẫu để thử."
-            if DEMO_CSV.is_file()
-            else "Bảng tính thông thường không chứa đủ dữ liệu Wi-Fi.",
-            "muted",
-            True,
-        )
+        self.notices = text("", "muted", True)
         result.box.addWidget(self.notices)
         self.review_button = button("Xem từng dòng", self.review, "analysis", "primary")
         result.box.addWidget(self.review_button)
@@ -363,8 +372,8 @@ class Analysis(PaginatedPage):
         self.box.addWidget(self.metrics)
         self.tabs = QTabWidget()
         self.box.addWidget(self.tabs)
-        details = QWidget()
-        detail_box = QVBoxLayout(details)
+        details = ContentTab()
+        detail_box = details.box
         detail_box.setContentsMargins(0, 16, 0, 0)
         self.comparison = combo(
             [
@@ -376,9 +385,12 @@ class Analysis(PaginatedPage):
                 ("Flooding → Normal", "flood_miss"),
             ]
         )
-        choices = [(key.title(), i) for i, key in enumerate(CLASSES)]
-        self.truth = combo([("Nhãn gốc", None)] + choices)
+        choices = [(key.title(), LABEL_MAPPING[key]) for key in CLASSES]
+        self.truth = combo([("Nhãn gốc", None)] + [("Gốc · " + name, value) for name, value in choices])
         self.predicted = combo([("Nhãn AI", None)] + choices)
+        self.predicted.setToolTip("Lọc theo dự đoán AI, độc lập với nhãn gốc trong file.")
+        for control in (self.comparison, self.truth, self.predicted):
+            control.activated.connect(self.filter_rows)
         self.criteria = {}
         self.rendered_criteria = None
         self.rendered_colors = None
@@ -386,20 +398,19 @@ class Analysis(PaginatedPage):
         detail_box.addLayout(
             row(self.comparison, self.truth, self.predicted, button("Lọc mẫu", self.filter_rows, "filter"))
         )
-        self.row_hint = text("", "muted", True)
-        detail_box.addWidget(self.row_hint)
-        self.records = DataTable(
+        self.records = ResultsTable(
             [
-                ("source_row", "Dòng / gói"),
-                ("truth", "Nhãn gốc"),
-                ("predicted_label", "AI dự đoán"),
-                ("verdict", "Đối chiếu"),
-                ("prediction_score", "Điểm AI"),
-                ("status", "Chất lượng"),
-                ("mode", "Nguồn"),
+                ("source_row", "Dòng / gói", 100, 1),
+                ("truth", "Nhãn gốc", 115, 2),
+                ("predicted_label", "AI dự đoán", 135, 3),
+                ("verdict", "Đối chiếu", 124, 2),
+                ("prediction_score", "Điểm AI", 88, 1),
+                ("status", "Chất lượng", 162, 3),
+                ("mode", "Nguồn", 120, 2),
             ],
-            empty="Không có dòng phù hợp trong phần đã lưu. Thử bỏ bớt điều kiện lọc.",
-            height=260,
+            empty="Không có dòng phù hợp trong phần đã lưu.",
+            page_viewport=self.viewport(),
+            visible_rows=20,
         )
         detail_box.addWidget(self.records)
         self.records.table.doubleClicked.connect(lambda: inspect(self, self.records.current()))
@@ -411,29 +422,45 @@ class Analysis(PaginatedPage):
         self.evaluation = QTextBrowser()
         self.evaluation.setOpenLinks(False)
         self.evaluation.setMinimumHeight(330)
+        self.evaluation.setToolTip(
+            "Ma trận có hàng là nhãn gốc, cột là dự đoán. Điểm bằng 0 nếu mẫu số bằng 0. "
+            "Macro-F1 là trung bình F1 của bốn lớp."
+        )
         self.evaluation_content = None
         self.evaluation.setReadOnly(True)
         self.evaluation.setPlaceholderText("Chọn phiên CSV có nhãn để xem sai số.")
-        self.tabs.addTab(self.evaluation, "Sai số AI")
-        history = QWidget()
-        history_box = QVBoxLayout(history)
-        self.jobs = DataTable(
-            [("filename", "File"), ("mode", "Nguồn"), ("status", "Trạng thái"), ("summary.samples", "Số mẫu")]
+        evaluation_tab = ContentTab()
+        evaluation_tab.box.addWidget(self.evaluation)
+        self.tabs.addTab(evaluation_tab, "Sai số AI")
+        history = ContentTab()
+        self.jobs = ResultsTable(
+            SESSION_COLUMNS,
+            "Không có phiên phù hợp.",
+            self.viewport(),
+            color_by="status",
+            visible_rows=20,
+            local_search=False,
         )
-        history_box.addWidget(self.jobs)
-        self.jobs.selected.connect(lambda r: self.choose_job(r["id"]) if r["id"] != self.job_id else None)
-        self.job_paging = text("", "muted")
-        history_box.addWidget(self.job_paging)
-        history_box.addLayout(
-            row(
-                button("Trước", lambda: self.job_page(-1)),
-                button("Sau", lambda: self.job_page(1)),
-                button("Xóa phiên", self.delete, "trash", "danger"),
-            )
-        )
+        self.jobs.search.setMaxLength(128)
+        self.jobs.search.setPlaceholderText("Tìm tên file, tên Wi-Fi hoặc ngày giờ…")
+        self.jobs.search.setToolTip("Tìm trong tất cả các phiên theo tên hoặc dd/MM/yyyy HH:mm:ss.")
+        self.job_timer = self.debounce(self.jobs.search, self.search_jobs)
+        self.jobs.search.returnPressed.connect(self.search_jobs)
+        history.box.addWidget(self.jobs)
+        self.jobs.selected.connect(self.select_session)
+        self.jobs.table.doubleClicked.connect(self.open_session)
+        self.jobs.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.editor = TableEditor(self.jobs, self.delete)
+        actions = row(self.editor)
+        actions.addStretch()
+        self.job_previous, self.job_next = page_buttons(actions, self.job_page)
+        history.box.addLayout(actions)
+        history.box.addStretch()
         self.tabs.addTab(history, "Các lần phân tích")
         self.info = Details(250)
-        self.tabs.addTab(self.info, "Thông tin kỹ thuật")
+        info_tab = ContentTab()
+        info_tab.box.addWidget(self.info)
+        self.tabs.addTab(info_tab, "Thông tin kỹ thuật")
 
     def set_result_controls(self, complete, labeled=False):
         if not complete:
@@ -446,6 +473,7 @@ class Analysis(PaginatedPage):
         self.records.table.setColumnHidden(1, not labeled)
         self.records.table.setColumnHidden(3, not labeled)
         self.records.table.setColumnHidden(6, labeled)
+        self.records.fit_columns(self.records.table.viewport().width())
         self.tabs.setTabVisible(0, complete)
         self.tabs.setTabVisible(1, labeled)
         self.tabs.setTabVisible(3, bool(self.job))
@@ -456,7 +484,7 @@ class Analysis(PaginatedPage):
                 if self.criteria.get("comparison") in ("fn", "flood_miss")
                 else "Nhãn gốc là đáp án trong file. So với cột AI dự đoán để tìm dòng sai."
             )
-        self.row_hint.setText(hint + " Nhấp đúp một dòng để xem giải thích.")
+        self.tabs.setTabToolTip(0, hint + " Nhấp đúp một dòng để xem giải thích.")
 
     def try_example(self):
         if not DEMO_CSV.is_file():
@@ -501,27 +529,16 @@ class Analysis(PaginatedPage):
         self.progress.setValue(0)
         self.verticalScrollBar().setValue(0)
         demo = p == DEMO_CSV
-        self.phase.setText("FILE MẪU · AWID 2" if demo else "ĐÃ CHỌN FILE")
-        self.heading.setStyleSheet("")
-        self.heading.setText("Thử xem AI có đoán đúng không" if demo else "Sẵn sàng phân tích")
-        self.message.setText(
-            "File mẫu chứa dữ liệu Wi-Fi đã ghi và có đáp án. AI chỉ đọc thông tin gói tin. Ứng dụng dùng đáp án để kiểm tra kết quả sau đó."
-            if demo
-            else "Kết quả sẽ cho biết có bao nhiêu dòng hoặc gói tin được AI đánh dấu để bạn kiểm tra."
-        )
-        self.summary.setText("Bấm Bắt đầu phân tích để chạy trên file đã chọn.")
-        self.notices.setText(
-            "Lần thử sẽ được lưu vào lịch sử với tên có chữ “Mẫu”. Ứng dụng không thu Wi-Fi hiện tại."
-            if demo
-            else ""
-        )
+        self.result_card.hide()
+        self.progress.hide()
         self.layout.setCurrentIndex(0)
         self.path = p
-        self.path_label.setText(f"{p.name}\n{p.stat().st_size / MIB:.2f} MiB · lưu trên máy")
+        self.path_label.setText(f"{p.name} · {p.stat().st_size / MIB:.2f} MiB")
+        self.path_label.show()
         self.path_label.setToolTip(str(p))
         self.layout.setVisible(p.suffix.lower() == ".csv" and not demo)
         self.drop.caption.setText("Đã chọn file mẫu" if demo else "Đã chọn dữ liệu")
-        self.drop.subtitle.setText("Có nhãn gốc để đối chiếu" if demo else "Kéo thả file khác vào đây để đổi")
+        self.drop.setToolTip("Kéo thả file khác để thay thế.")
         self.start_button.setEnabled(True)
 
     def analyze(self):
@@ -554,8 +571,12 @@ class Analysis(PaginatedPage):
         self.set_records([])
         self.metrics.set([None] * 4)
         self.set_result_controls(False)
-        self.summary.clear()
-        self.notices.clear()
+        self.result_card.show()
+        self.progress.show()
+        self.message.show()
+        self.heading.setStyleSheet("")
+        self.heading.setToolTip("")
+        self.notices.hide()
         self.report_button.setEnabled(False)
         self.heading.setText("Đang chuẩn bị phân tích…")
         self.message.setText(path.name)
@@ -569,7 +590,7 @@ class Analysis(PaginatedPage):
 
         def failed(exc):
             self.heading.setText("Chưa phân tích được file")
-            self.summary.setText("Kiểm tra thông báo lỗi rồi chọn lại file hoặc thử file mẫu.")
+            self.progress.hide()
             self.uploading = False
             self.start_button.setEnabled(True)
             self.progress.setRange(0, 100)
@@ -607,9 +628,23 @@ class Analysis(PaginatedPage):
         self.offset = 0
         self.refresh()
 
-    def choose_job(self, key):
+    def select_session(self, item):
+        if item["id"] != self.job_id and len(self.jobs.selected_rows()) == 1:
+            self.choose_job(item["id"], keep_history=True)
+
+    def open_session(self, index):
+        if self.editor.editing:
+            return
+        job = self.jobs.model.rows[self.jobs.proxy.mapToSource(index).row()]
+        if self.job and self.job_id == job["id"]:
+            self.tabs.setCurrentIndex(0 if self.tabs.isTabVisible(0) else 3)
+        else:
+            self.choose_job(job["id"])
+
+    def choose_job(self, key, *, keep_history=False):
         if self.uploading:
             return
+        self.keep_history = keep_history
         self.job_id = key
         self.job = None
         self.set_result_controls(False)
@@ -624,12 +659,13 @@ class Analysis(PaginatedPage):
             super().page_parameters(),
             job_id=self.job_id,
             job_offset=self.job_offset,
+            job_query=self.job_query,
             criteria=self.criteria.copy(),
         )
 
-    def load_page(self, limit, offset, job_id, job_offset, criteria):
+    def load_page(self, limit, offset, job_id, job_offset, criteria, job_query=""):
         api = self.app.api
-        jobs = api.get("/api/analysis/jobs", limit=limit, offset=job_offset)
+        jobs = api.get("/api/analysis/jobs", limit=limit, offset=job_offset, session_list="true", q=job_query)
         if not job_id:
             return jobs, None, None
         job = api.get("/api/analysis/jobs/" + job_id)
@@ -640,12 +676,16 @@ class Analysis(PaginatedPage):
 
     def received(self, value):
         jobs, job, records = value
-        self.jobs.set(jobs["items"])
         self.job_total = jobs["total"]
-        self.job_paging.setText(
-            f"{self.job_offset + 1 if self.job_total else 0}–{min(self.job_offset + self.app.page_size, self.job_total)} / {self.job_total} phiên"
-        )
-        self.tabs.setVisible(bool(job or self.job_total))
+        if self.job_offset and self.job_offset >= self.job_total:
+            self.job_offset = max(0, (self.job_total - 1) // self.app.page_size * self.app.page_size)
+            self.refresh()
+            return
+        rows = [display_session(item) for item in jobs["items"]]
+        self.jobs.set(rows)
+        update_pager(self.job_previous, self.job_next, self.job_offset, self.app.page_size, self.job_total)
+        self.editor.edit.setEnabled(bool(self.job_total))
+        self.tabs.setVisible(bool(job or self.job_total or self.job_query or self.jobs.search.text()))
         if not job:
             return
         if (
@@ -681,24 +721,27 @@ class Analysis(PaginatedPage):
         previous = self.job
         self.job = job
         view = present_analysis(job)
+        self.result_card.show()
         self.phase.setText(view.phase.upper() + " · " + view.source[:60])
         self.phase.setToolTip(view.source)
         self.heading.setText(view.heading)
         self.heading.setStyleSheet(f"color:{self.app.colors.get(view.tone, self.app.colors['accent'])}")
         self.set_result_controls(view.can_report, view.can_report and bool(job["summary"].get("metrics")))
         self.review_button.setText(view.action)
-        if view.can_report and (not previous or previous["status"] != "complete"):
+        if not self.keep_history and view.can_report and (not previous or previous["status"] != "complete"):
             self.tabs.setCurrentIndex(0)
             if self.app.page == "analysis" and self.viewport().width() < 920:
                 QTimer.singleShot(0, lambda: self.ensureWidgetVisible(self.result_card))
         self.message.setText(view.message)
+        self.message.setVisible(bool(view.message) and job["status"] not in ("queued", "running"))
         if view.label_check:
             title, *lines = view.label_check.splitlines()
             self.label_check.setText("<br>".join([f"<b>{escape(title)}</b>", *map(escape, lines)]))
         else:
             self.label_check.clear()
         self.label_check.setVisible(bool(view.label_check))
-        self.summary.setText(view.guidance)
+        self.heading.setToolTip(view.guidance)
+        self.notices.setVisible(bool(view.notices))
         self.notices.setText("\n".join(view.notices))
         self.metrics.set(view.metrics)
         self.report_button.setEnabled(view.can_report)
@@ -709,13 +752,22 @@ class Analysis(PaginatedPage):
         self.info.set(job)
         busy = job["status"] in ("running", "queued")
         self.cancel_button.setEnabled(busy)
+        self.progress.setVisible(busy)
         self.start_button.setEnabled(bool(self.path) and not busy)
         self.progress.setRange(0, 0 if busy and view.progress is None else 100)
         if view.progress is not None:
             self.progress.setValue(round(view.progress))
 
+    def search_jobs(self):
+        self.job_timer.stop()
+        self.job_query = self.jobs.search.text().strip()
+        self.job_offset = 0
+        self.jobs.table.scrollToTop()
+        self.refresh()
+
     def job_page(self, step):
         self.job_offset = max(0, self.job_offset + step * self.app.page_size)
+        self.jobs.table.scrollToTop()
         self.refresh()
 
     def cancel(self):
@@ -726,14 +778,16 @@ class Analysis(PaginatedPage):
                 lambda _: self.refresh(),
             )
 
-    def delete(self):
-        key = self.job_id
-        if key and confirm(self, "Xóa phiên", "Xóa phiên được chọn và dữ liệu liên quan còn lưu?", True):
-            self.request(
-                "delete",
-                lambda: self.app.api.request("DELETE", "/api/analysis/jobs/" + key),
-                lambda _: self.clear_job(),
-            )
+    def delete(self, keys):
+        self.delete_items(keys, endpoint="/api/analysis/jobs", noun="phiên", finished=self.deleted)
+
+    def deleted(self, removed):
+        if removed:
+            self.app.sessions_deleted(removed)
+        if self.job_id in removed:
+            self.clear_job()
+        else:
+            self.refresh()
 
     def clear_job(self):
         self.evaluation.clear()
@@ -743,11 +797,8 @@ class Analysis(PaginatedPage):
         self.metrics.set([None] * 4)
         self.report_button.setEnabled(False)
         self.set_result_controls(False)
-        self.heading.setText("Bắt đầu với một file của bạn")
-        self.phase.setText("SẴN SÀNG")
-        self.message.setText("Chọn một file hoặc mở phiên đã lưu.")
-        self.summary.clear()
-        self.notices.clear()
+        self.result_card.hide()
+        self.progress.hide()
         self.info.clear()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)

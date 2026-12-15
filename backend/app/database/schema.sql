@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS reports (
     path TEXT NOT NULL, bytes INTEGER NOT NULL, created_at TEXT NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('building','ready')),
     scope TEXT NOT NULL CHECK(scope IN ('retained_detections','threat_events')), metadata_json TEXT NOT NULL,
-    format TEXT NOT NULL DEFAULT 'csv' CHECK(format IN ('csv','pdf'))
+    format TEXT NOT NULL DEFAULT 'csv' CHECK(format IN ('csv','pdf','xlsx'))
 );
 CREATE INDEX IF NOT EXISTS reports_job ON reports(job_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS replay_sources (
@@ -79,4 +79,22 @@ CREATE TABLE IF NOT EXISTS replay_sources (
     path TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
     created_at TEXT NOT NULL, provenance TEXT NOT NULL CHECK(provenance IN ('user_provided_capture','application_live_capture')),
     metadata_json TEXT NOT NULL
+);
+
+-- Capture identity is scoped to one analysis, never shared across recordings.
+CREATE TABLE IF NOT EXISTS frame_networks (
+    detection_id INTEGER PRIMARY KEY REFERENCES detections(id) ON DELETE CASCADE,
+    bssid TEXT, ssid TEXT
+);
+CREATE INDEX IF NOT EXISTS named_frames ON frame_networks(ssid,bssid) WHERE ssid IS NOT NULL;
+CREATE TABLE IF NOT EXISTS capture_networks (
+    job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+    bssid TEXT NOT NULL, ssid TEXT, PRIMARY KEY(job_id,bssid)
+) WITHOUT ROWID;
+
+-- Single durable filesystem transaction. The writer flips committed in the same
+-- transaction that removes sessions. Recovery can then restore or purge staged files.
+CREATE TABLE IF NOT EXISTS session_deletion (
+    slot INTEGER PRIMARY KEY CHECK(slot=1), token TEXT NOT NULL,
+    plan_json TEXT NOT NULL, committed INTEGER NOT NULL DEFAULT 0
 );

@@ -63,3 +63,15 @@ def csv_frames(frame, count):
             positions[field] = columns.index(source)
     return tuple(project(dict(zip(positions, row)),capture=False)
                  for row in frame.iloc[:count,list(positions.values())].itertuples(index=False,name=None))
+
+
+def network_fields(frame):
+    """Only projected names and unicast BSSIDs. Probe requests carry a desired SSID."""
+    bssid = frame.get('wlan.bssid')
+    if not bssid or not MAC.fullmatch(bssid) or int(bssid[:2], 16) & 1 or bssid == '00:00:00:00:00:00':
+        bssid = None
+    subtype = frame.get('wlan.fc.subtype') if frame.get('wlan.fc.type') == '0' else None
+    name = frame.get('wlan.ssid')
+    if not name or not name.strip() or len(name.encode('utf-8')) > 32 or subtype == '4':
+        name = None
+    return bssid, name, bool(bssid and name and subtype in ('5', '8'))

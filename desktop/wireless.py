@@ -1,12 +1,13 @@
 """Native Wi-Fi monitoring, replay and passive evidence inspection."""
 
+import json
 import sys
 import time
 from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -30,7 +31,9 @@ from .api import ApiError
 from .design import (
     Bar,
     Card,
+    ContentTab,
     DataTable,
+    Details,
     PacketRateChart,
     button,
     combo,
@@ -43,7 +46,7 @@ from .presentation import (
     cell,
     number,
 )
-from .qt_base import Page, choose_file, confirm, row, select_value, technical
+from .qt_base import Page, TableEditor, choose_file, dialog_footer, confirm, disclosure, page_buttons, row, select_value, size_dialog, update_pager
 
 COLUMNS = {
     "frames": [
@@ -120,7 +123,7 @@ class WirelessDialog(QDialog):
         self.offset = 0
         self.profiles = []
         self.setWindowTitle("Wi-Fi · " + job["filename"] + " · " + job["mode"].upper())
-        self.resize(970, 705)
+        size_dialog(self, 970, 705)
         layout = QVBoxLayout(self)
         self.state = text("Đang đọc bằng chứng…", "section", True)
         layout.addWidget(self.state)
@@ -141,7 +144,10 @@ class WirelessDialog(QDialog):
         box.addLayout(row(self.section, self.kind, self.query, button("Xem", self.refresh, "filter")))
         self.tables = {}
         for _, key in sections:
-            table = DataTable(COLUMNS[key], empty="Không có dữ liệu phù hợp trong phần đã lưu.", height=220)
+            table = DataTable(
+                COLUMNS[key], empty="Không có dữ liệu phù hợp trong phần đã lưu.",
+                height=220, color_by="predicted_label" if key == "frames" else None,
+            )
             readable(table)
             box.addWidget(table)
             self.tables[key] = table
@@ -154,18 +160,14 @@ class WirelessDialog(QDialog):
             self.detail.setMaximumHeight(116)
             self.detail.hide()
             box.addWidget(self.detail)
-        self.prev = button("Trước", lambda: self.load(self.offset - 100))
-        self.next = button("Sau", lambda: self.load(self.offset + 100))
         self.open_button = button("Mở khung và XAI", self.open_frame, "model")
-        self.paging = text()
-        box.addLayout(row(self.prev, self.paging, self.next, self.open_button))
-        box.addWidget(
-            text(
-                "AP được nhóm theo cấu hình Beacon/Probe Response có ESS. Dòng cùng BSSID dùng chung tổng BSSID. MAC quan sát không cho biết số máy kết nối. "
-                "Dấu — biểu thị thiếu trường. Kênh ưu tiên DS, sau đó kênh vô tuyến.",
-                "muted",
-                True,
-            )
+        actions = row(self.open_button)
+        actions.addStretch()
+        self.prev, self.next = page_buttons(actions, lambda step: self.load(self.offset + step * 100))
+        box.addLayout(actions)
+        self.section.setToolTip(
+            "AP được nhóm theo Beacon/Probe Response có ESS. Các dòng cùng BSSID dùng chung tổng. "
+            "Số địa chỉ MAC không phản ánh số máy kết nối. Kênh ưu tiên DS, sau đó kênh vô tuyến."
         )
         graphs = QWidget()
         chart_box = QVBoxLayout(graphs)
@@ -178,13 +180,9 @@ class WirelessDialog(QDialog):
         )
         self.plot.table.setItemDelegateForColumn(2, Bar(self.plot.table))
         chart_box.addWidget(self.plot)
-        chart_box.addWidget(
-            text(
-                "Tối đa 120 giây có quan sát, không điền khoảng trống. Cảnh báo AI tính theo giờ tạo của phiên. "
-                "Các biểu đồ khác dùng khung có metadata trong bộ nhớ, không theo bộ lọc bảng.",
-                "muted",
-                True,
-            )
+        self.chart_kind.setToolTip(
+            "Tối đa 120 giây có quan sát. Cảnh báo AI tính theo giờ tạo phiên. "
+            "Các biểu đồ khác dùng khung đã lưu, không áp dụng bộ lọc bảng."
         )
         self.charts = {}
         self.chart_kind.currentIndexChanged.connect(self.render_chart)
@@ -194,7 +192,7 @@ class WirelessDialog(QDialog):
             self.page.request(
                 "inventory", lambda: page.app.api.get("/api/wireless/approved"), self.loaded_profiles
             )
-        layout.addWidget(button("Đóng", self.accept))
+        layout.addWidget(dialog_footer(self))
         self.section.currentIndexChanged.connect(self.refresh)
         self.refresh()
 
@@ -238,10 +236,7 @@ class WirelessDialog(QDialog):
                 else "Không có thông tin khung trong bộ nhớ. Hãy thử phân tích lại bản ghi gốc."
             )
             self.tables[key].set(data["items"])
-            end = self.offset + len(data["items"])
-            self.paging.setText(f"{self.offset + 1 if data['items'] else 0}–{end} / {data['total']}")
-            self.prev.setEnabled(self.offset > 0)
-            self.next.setEnabled(end < data["total"])
+            update_pager(self.prev, self.next, self.offset, 100, data["total"])
             self.charts = data["charts"]
             self.render_chart()
 
@@ -298,20 +293,23 @@ class WirelessDialog(QDialog):
             self.fields[key] = entry
             form.addRow(name, entry)
         box.addLayout(form)
-        box.addWidget(
-            text(
-                "Đối chiếu các trường được công bố. AKM 2 là PSK, 8 là SAE trong RSN chuẩn. "
-                "MFPC và MFPR là khả năng và yêu cầu PMF. Nhiều giá trị dùng dấu phẩy. "
-                "Thiếu trường không kích hoạt quy tắc. Danh sách dùng chung cho các phiên trên máy.",
-                "muted",
-                True,
-            )
+        self.fields["security"].setToolTip(
+            "AKM 2 là PSK, 8 là SAE. MFPC và MFPR là khả năng và yêu cầu PMF. "
+            "Phân tách nhiều giá trị bằng dấu phẩy. Thiếu trường không kích hoạt quy tắc."
         )
         self.save = button("Lưu theo SSID và BSSID", self.store_profile, "check", "primary")
-        self.remove = button("Xóa mục đã chọn", self.remove_profile, "trash", "danger")
+        self.save.setToolTip("Danh sách dùng chung cho các phiên trên máy.")
+        add = button("Nhập mới", lambda: self.edit({}))
+        self.editor = TableEditor(self.inventory, self.remove_profile, key=self.profile_key,
+                                  normal_controls=(add, self.save))
         self.save.setEnabled(False)
-        self.remove.setEnabled(False)
-        box.addLayout(row(button("Nhập mới", lambda: self.edit({})), self.save, self.remove))
+        actions = row(add, self.save, self.editor)
+        actions.addStretch()
+        box.addLayout(actions)
+
+    @staticmethod
+    def profile_key(item):
+        return item["ssid"], item["bssid"]
 
     def edit(self, item):
         for k, entry in self.fields.items():
@@ -324,7 +322,7 @@ class WirelessDialog(QDialog):
         self.profiles = data["items"]
         self.inventory.set(self.profiles)
         self.save.setEnabled(True)
-        self.remove.setEnabled(True)
+        self.editor.edit.setEnabled(bool(self.profiles))
 
     def store_profile(self):
         data = {k: v.text() for k, v in self.fields.items()}
@@ -337,24 +335,36 @@ class WirelessDialog(QDialog):
         others = [p for p in self.profiles if (p["ssid"], p["bssid"]) != (data["ssid"], data["bssid"])]
         self.persist(others + [data])
 
-    def remove_profile(self):
-        current = self.inventory.current()
-        if current and confirm(self, "Xóa mục AP", "Xóa hồ sơ AP đã chọn khỏi danh sách duyệt?", True):
-            self.persist([p for p in self.profiles if p != current])
+    def remove_profile(self, keys):
+        remaining = [p for p in self.profiles if keys is not None and self.profile_key(p) not in keys]
+        count = len(self.profiles) - len(remaining)
+        scope = "tất cả" if keys is None else "các mục đã chọn"
+        if count and confirm(self, "Xóa hồ sơ AP", f"Xóa {scope} ({count} hồ sơ AP)?", True):
+            self.persist(remaining)
 
     def persist(self, items):
+        self.editor.set_busy(True)
+
+        def failed(exc):
+            if isValid(self):
+                self.editor.set_busy(False)
+                self.state.setText(str(exc))
+
         def saved(data):
             if not isValid(self):
                 return
+            self.editor.set_busy(False)
+            self.editor.set_editing(False)
             self.loaded_profiles(data)
             self.refresh()
 
-        self.page.app.work(
+        if not self.page.app.work(
             "save-aps",
             lambda: self.page.app.api.request("PUT", "/api/wireless/approved", {"items": items}),
             saved,
-            lambda exc: self.state.setText(str(exc)) if isValid(self) else None,
-        )
+            failed,
+        ):
+            failed("Không thể lưu danh sách điểm truy cập.")
 
 
 class NetworkPicker(QComboBox):
@@ -384,27 +394,28 @@ class NetworkPicker(QComboBox):
         return super().eventFilter(watched, event)
 
 
-class MonitoringTab(QWidget):
-    """Only the visible page should contribute to the enclosing scroll area's size."""
+class MonitorDetailsCard(Card):
+    """Keep the summary and its disclosure beside the scrollable evidence."""
 
-    def __init__(self):
+    def __init__(self, title, initial, action, placeholder):
         super().__init__()
-        self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(0, 12, 0, 0)
-        self.box.setSpacing(12)
-
-    def sizeHint(self):
-        return QSize(0, 0) if self.isHidden() else super().sizeHint()
-
-    def minimumSizeHint(self):
-        return QSize(0, 0) if self.isHidden() else super().minimumSizeHint()
-
-    def heightForWidth(self, width):
-        return 0 if self.isHidden() else super().heightForWidth(width)
-
-
-class SessionCard(Card):
-    """Let the splitter reserve enough height for status lines at its current width."""
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        left = QVBoxLayout()
+        left.setSpacing(8)
+        left.addWidget(text(title, "section"))
+        self.summary = text(initial, "muted", True)
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        left.addWidget(self.summary)
+        self.body = Details(100)
+        self.body.setMinimumWidth(0)
+        self.body.setPlaceholderText(placeholder)
+        self.body.setAccessibleName(action)
+        left.addWidget(disclosure(action, self.body), 0, Qt.AlignmentFlag.AlignLeft)
+        left.addStretch()
+        columns.addLayout(left, 2)
+        columns.addWidget(self.body, 3)
+        self.box.addLayout(columns)
 
     def minimumSizeHint(self):
         size = super().minimumSizeHint()
@@ -430,8 +441,9 @@ class LiveFrameTable(DataTable):
                 ("signal", "dBm"),
                 ("predicted_label", "AI"),
             ],
-            "Chưa có khung LIVE được phân tích.",
-            250,
+            "Chưa có khung LIVE.",
+            0,
+            color_by="predicted_label",
         )
         self.search.setPlaceholderText("Tìm địa chỉ MAC, loại khung hoặc nhãn AI…")
         self.table.setObjectName("liveFrames")
@@ -447,20 +459,60 @@ class LiveFrameTable(DataTable):
         header.setStretchLastSection(True)
         header.setToolTip("Bấm để sắp xếp, kéo để đổi độ rộng cột.")
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
         self.table.viewport().installEventFilter(self)
+        self.table.horizontalScrollBar().rangeChanged.connect(self.fit_rows)
+        self.proxy.rowsInserted.connect(self.fit_rows)
+        self.proxy.rowsRemoved.connect(self.fit_rows)
+        self.table.clicked.connect(self.open_frame)
+        self.fit_rows()
+
+    def fit_rows(self, *_):
+        count = self.proxy.rowCount()
+        self.stack.setCurrentIndex(0 if count else 1)
+        if not count:
+            self.empty_label.setText("Không có khung phù hợp." if self.model.rows else "Chưa có khung LIVE.")
+            self.stack.setFixedHeight(100)
+            return
+        row_height = max(30, self.table.fontMetrics().height() + 12)
+        self.table.verticalHeader().setDefaultSectionSize(row_height)
+        height = self.table.horizontalHeader().sizeHint().height() + 2 * self.table.frameWidth()
+        bar = self.table.horizontalScrollBar()
+        if bar.maximum() > 0:
+            height += bar.sizeHint().height()
+        self.stack.setFixedHeight(height + min(count, 20) * row_height)
+
+    def set(self, rows):
+        changed = super().set(rows)
+        if changed:
+            self.fit_rows()
+        return changed
 
     def eventFilter(self, watched, event):
-        if event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange):
-            metrics = self.table.fontMetrics()
-            # Fit complete, equally tall rows even when a scrollbar appears.
-            height = watched.height()
-            minimum = max(32, metrics.height() + 14)
-            rows = max(1, height // minimum)
-            self.table.verticalHeader().setDefaultSectionSize(max(minimum, height // rows))
-            # A height-only change can be caused by a user widening a column.
-            if event.type() == QEvent.Type.FontChange or event.oldSize().width() != watched.width():
-                self.fit_columns(watched.width(), metrics)
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange, QEvent.Type.Show):
+            self.fit_rows()
+            if event.type() != QEvent.Type.Resize or event.oldSize().width() != watched.width():
+                self.fit_columns(watched.width(), self.table.fontMetrics())
         return super().eventFilter(watched, event)
+
+    def open_frame(self, index):
+        source = self.proxy.mapToSource(index)
+        if not source.isValid():
+            return
+        frame = self.model.rows[source.row()]
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle(f"Khung LIVE #{frame['source_row']}")
+        size_dialog(dialog, 620, 460)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.addWidget(text(dialog.windowTitle(), "section"))
+        content = QPlainTextEdit()
+        content.setReadOnly(True)
+        content.setPlainText(json.dumps(frame, ensure_ascii=False, indent=2, default=str))
+        layout.addWidget(content, 1)
+        layout.addWidget(dialog_footer(dialog))
+        dialog.open()
 
     def fit_columns(self, viewport_width, metrics):
         # Keep the column proportions stable as new batches of frames arrive.
@@ -511,7 +563,7 @@ class Monitoring(Page):
         self.finish()
 
     def live_tab(self):
-        live = MonitoringTab()
+        live = ContentTab()
         capture = Card(
             "Thiết bị và mạng",
             "Chọn mạng được phép giám sát, sau đó chọn card thu. Monitor Mode có thể làm card mất kết nối.",
@@ -578,40 +630,38 @@ class Monitoring(Page):
         self.live_error.hide()
         config.box.addWidget(self.live_error)
         live.box.addWidget(config)
-        diagnostics = Card("Thiết bị và chẩn đoán")
-        self.diagnostic = text(
-            "Chưa đọc thiết bị. Chọn Đọc mạng & thiết bị để kiểm tra khả năng thu.", "muted", True
+        diagnostics = MonitorDetailsCard(
+            "Thiết bị và chẩn đoán", "Chưa đọc thiết bị.", "Bằng chứng chẩn đoán", "Chưa có dữ liệu thiết bị."
         )
-        diagnostics.box.addWidget(self.diagnostic)
-        self.hardware = technical(diagnostics.box, "Bằng chứng chẩn đoán")
+        self.diagnostic = diagnostics.summary
+        self.hardware = diagnostics.body
         live.box.addWidget(diagnostics)
         self.frame_session = None
         self.last_frames = []
         self.freeze_frames = QCheckBox("Tạm dừng hiển thị (vẫn thu gói tin)")
-        frames = Card("Khung LIVE", "Tối đa 200 khung 802.11 gần nhất · cập nhật theo lô")
-        frames.box.addLayout(row(self.freeze_frames))
+        frames = Card()
+        heading = row(text("Khung LIVE", "section"))
+        heading.addStretch()
+        heading.addWidget(self.freeze_frames)
+        frames.box.addLayout(heading)
         self.frame_table = LiveFrameTable()
         frames.box.addWidget(self.frame_table)
-        self.frame_detail = technical(frames.box, "Chi tiết khung đã chọn")
-        self.frame_table.selected.connect(lambda item: self.frame_detail.set(item["fields"]))
         live.box.addWidget(frames)
         return live
 
     def add_session_status(self):
-
-        status = SessionCard("Phiên LIVE / REPLAY")
-        self.status = text("Chưa có phiên hoạt động", "muted", True)
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        status.box.addWidget(self.status)
-        self.details = technical(status.box, "Chi tiết kỹ thuật")
-        status.box.addStretch(1)
-        rate = Card("Lưu lượng quan sát", "Số đo thật · tối đa 120 điểm")
+        status = MonitorDetailsCard(
+            "Phiên LIVE / REPLAY", "Chưa có phiên hoạt động", "Chi tiết kỹ thuật", "Chưa có dữ liệu phiên."
+        )
+        self.status = status.summary
+        self.details = status.body
+        rate = Card("Lưu lượng quan sát")
         self.chart = PacketRateChart("Chưa có số đo gói/giây")
         rate.box.addWidget(self.chart, 1)
-        self.add_split(status, rate)
+        self.add_split(status, rate).setSizes([600, 400])
 
     def replay_tab(self):
-        replay = MonitoringTab()
+        replay = ContentTab()
         source_card = Card(
             "Nguồn phát lại", "Phát capture đã lưu. Quá trình này không thu dữ liệu Wi-Fi đang phát."
         )
@@ -636,14 +686,6 @@ class Monitoring(Page):
         replay_actions.setSpacing(8)
         replay_actions.addStretch()
         source_card.box.addLayout(replay_actions)
-        source_card.box.addWidget(
-            text(
-                "Chọn một capture đã nạp để bắt đầu. Kết quả và trạng thái phát lại "
-                "hiển thị trong phần Phiên bên dưới.",
-                "muted",
-                True,
-            )
-        )
         replay.box.addWidget(source_card)
         return replay
 
@@ -842,6 +884,7 @@ class Monitoring(Page):
             self.network_changed()
         self.update_network_note()
         self.update_mode_button()
+        self.diagnostic.setToolTip("")
         self.diagnostic.setText(interfaces.get("message") or "Chọn thiết bị để xem khả năng thu.")
         self.hardware.set(value)
         if self.interface.currentData():
@@ -859,10 +902,6 @@ class Monitoring(Page):
             prior = item.get("channel")
             if channel and prior and channel != prior:
                 note += f" {adapter} đang ở kênh {channel}, khác kênh {prior} đã ghi nhận. Ô tần số chỉ dùng để đối chiếu."
-            elif channel:
-                note += f" {adapter} đang ở chế độ monitor trên kênh {channel}."
-            else:
-                note += f" {adapter} đang ở chế độ monitor."
         self.network_note.setText(note.strip())
         self.network_note.setVisible(bool(note.strip()))
 
@@ -894,6 +933,7 @@ class Monitoring(Page):
         self.update_network_note()
         self.update_mode_button()
         self.hardware.clear()
+        self.diagnostic.setToolTip("")
         self.diagnostic.setText("Đang kiểm tra thiết bị…" if item else "Chọn thiết bị để kiểm tra.")
         if item:
             key = item["id"]
@@ -911,23 +951,23 @@ class Monitoring(Page):
         description = [
             f"Chế độ {value.get('current_mode') or 'chưa rõ'} · Kênh {value.get('current_channel') or '—'} · {links}"
         ]
+        hints = []
         if value.get("monitor_mode") == "supported":
-            description.append(
-                "Driver báo hỗ trợ Monitor Mode. Khả năng thu của Dumpcap cần được xác minh riêng."
-            )
+            if value.get("current_mode") == "managed":
+                description[0] += " · Driver hỗ trợ Monitor Mode"
+            hints.append("Driver hỗ trợ Monitor Mode. Phiên LIVE xác minh đường thu khi nhận được khung 802.11.")
         probe = value.get("evidence", {}).get("link_types", {})
         if probe.get("ok") is False:
             description.append("Dumpcap không đọc được định dạng liên kết. Xem Bằng chứng chẩn đoán.")
         elif value.get("current_mode") == "managed" and "EN10MB" in links:
-            description.append("EN10MB là định dạng Ethernet thường gặp ở chế độ managed.")
+            hints.append("EN10MB là định dạng Ethernet thường gặp ở chế độ managed.")
         description.extend(
             "Card và driver hiện không báo hỗ trợ monitor mode. Kiểm tra adapter Wi-Fi tương thích."
             if item["code"] == "monitor_unsupported"
             else item["message"]
             for item in blockers
         )
-        if not blockers:
-            description.append("Chỉ khung 802.11 thực sự thu được mới xác nhận đường thu.")
+        self.diagnostic.setToolTip("\n".join(hints))
         self.diagnostic.setText("\n".join(description))
         self.hardware.set(value)
 
@@ -937,12 +977,7 @@ class Monitoring(Page):
             self.last_frames = []
             self.freeze_frames.setChecked(False)
             self.frame_table.set([])
-            self.frame_detail.set(None)
-        if self.freeze_frames.isChecked():
-            return
-        if frames == self.last_frames:
-            if not self.frame_table.current():
-                self.frame_detail.set(None)
+        if self.freeze_frames.isChecked() or frames == self.last_frames:
             return
         rows = []
         for packet in frames:
@@ -965,8 +1000,6 @@ class Monitoring(Page):
             )
         self.frame_table.set(rows)
         self.last_frames = frames.copy()
-        if not self.frame_table.current():
-            self.frame_detail.set(None)
 
     def start_live(self):
         try:
@@ -1114,13 +1147,15 @@ class Monitoring(Page):
         lines = []
         for name, state in self.states.items():
             rate = state.get("packet_rate")
-            lines.append(
-                f"{name.upper()} · {cell('status', state['status'])}\n{number(state.get('processed_samples', 0))} mẫu · {'chưa có số đo' if rate is None else f'{rate:.2f} gói/giây'}"
-            )
-            if name == "live":
-                lines.append(
-                    "Đường thu 802.11: " + ("đã xác minh" if state.get("capture_verified") else "chưa xác minh")
-                )
+            parts = [name.upper(), cell("status", state["status"])]
+            if state["status"] != "idle":
+                parts.append(f"{number(state.get('processed_samples', 0))} mẫu")
+                if rate is not None:
+                    parts.append(f"{rate:.2f} gói/giây")
+            lines.append(" · ".join(parts))
+            if name == "live" and state["status"] != "idle":
+                verified = "đã xác minh" if state.get("capture_verified") else "chưa xác minh"
+                lines.append(f"Đường thu 802.11: {verified}")
             if state.get("last_prediction"):
                 p = state["last_prediction"]
                 score = cell("prediction_score", p.get("prediction_score"))
@@ -1139,4 +1174,7 @@ class Monitoring(Page):
         self.live_start.setEnabled(not live["active"] and not replay["active"])
         self.update_mode_button()
         current = live if live["active"] else replay if replay["active"] else None
+        if self.chart.last_sample and self.chart.last_sample[0] not in (live.get("session_id"), replay.get("session_id")):
+            self.chart.last_sample = None
+            self.chart.set([], [])
         self.chart.sample(current)

@@ -1,23 +1,38 @@
-"""Bounded local CSV details/events and Unicode PDF triage summaries."""
+"""Bounded local CSV, XLSX and PDF reports of completed sessions."""
 
 import csv
 import json
 import os
 from pathlib import Path
 import threading
+from collections import Counter, defaultdict
+from tempfile import TemporaryDirectory
 import uuid
 
-from ..core.analysis_export import BoundedOutput, detection_writer, write_detection
+from ..core.analysis_export import BoundedOutput
+from ..core.wireless import number, timestamp
 from ..database.store import now
 from .errors import ServiceError
 from .storage import file_bytes
 from . import pdf_report
-from .report_summary import summary_rows
+from .report_summary import (AUTO_NOTE, LABELS, MODES, PRIORITY, STATES, UNKNOWN, analyze, date_text,
+                             percent, summary_rows)
 
-EVENT_FIELDS = ('id','job_id','mode','origin','evidence_status','status','severity','policy_severity',
-                'class_id','predicted_label','sample_count','first_source_row','last_source_row',
-                'created_at','last_observed_at','prediction_score','basis','policy_version','title','note',
-                'new_activity_after_review','evidence','recommendations')
+SUMMARY = ("Nhóm", "Chỉ tiêu", "Giá trị", "Tỷ lệ theo lớp", "Điểm AI trung bình", "Mẫu có điểm")
+DETAIL = ("Thời gian phát hiện", "Thời gian nguồn", "Mốc thời gian nguồn (gốc)", "Tên Wi-Fi", "BSSID", "Kênh",
+          "Tín hiệu (dBm)", "Nguồn", "Dòng / khung", "Loại khung", "Địa chỉ nguồn", "Địa chỉ đích",
+          "Dự đoán AI", "Điểm AI", "Trạng thái", "Số đặc trưng", "Độ phủ đặc trưng", "Mã lớp gốc",
+          "Mã lớp AI", "Điểm từng lớp (JSON)", "SHA-256 mô hình", "SHA-256 cấu trúc đặc trưng")
+EVENTS = ("Phát hiện", "Quan sát cuối", "Tạo cảnh báo", "Tên Wi-Fi", "BSSID", "Nguồn", "Từ dòng / khung",
+          "Đến dòng / khung", "Số mẫu", "Dự đoán AI", "Điểm AI trung bình", "Ưu tiên", "Trạng thái",
+          "Xác minh", "Tiêu đề", "Ghi chú", "Nguồn cảnh báo", "Trạng thái bằng chứng", "Ưu tiên chính sách",
+          "Hoạt động mới sau rà soát", "Cơ sở đánh giá", "Phiên bản chính sách", "Mã lớp AI",
+          "Bằng chứng (JSON)", "Khuyến nghị (JSON)", "Mã cảnh báo", "Mã phiên")
+PERCENT = {"Tỷ lệ theo lớp", "Điểm AI trung bình", "Điểm AI", "Độ phủ đặc trưng"}
+
+
+def compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False) if value is not None else None
 
 
 def spreadsheet_text(value):
@@ -28,13 +43,17 @@ def spreadsheet_text(value):
 
 
 class LimitedOutput(BoundedOutput):
+    def flush(self):
+        self.output.flush()
+
     def __init__(self, output, budget):
         super().__init__(output, budget, ServiceError(
             'report_quota', 'Report byte quota reached; partial export discarded', 507))
 
 
 class Reports:
-    def __init__(self, config, db, storage, events):
+    def __init__(self, config, db, storage, events, evidence=None):
+        self.evidence = evidence
         self.config, self.db, self.storage, self.events = config, db, storage, events
         self._lock = threading.Lock()
 
@@ -56,14 +75,16 @@ class Reports:
         part = target.with_suffix('.part')
         registered = part_created = published = False
         try:
-            if scope not in ('retained_detections','threat_events') or format not in ('csv','pdf'):
+            if scope not in ('retained_detections','threat_events') or format not in ('csv','pdf','xlsx'):
                 raise ServiceError('report_format', 'Unsupported report scope or format', 422)
-            if layout not in ('technical','summary') or (layout=='summary' and (format!='csv' or scope!='retained_detections')):
-                raise ServiceError('report_layout', 'Readable summary requires a detection CSV report', 422)
+            if layout not in ('technical','summary') or (layout=='summary' and (format=='pdf' or scope!='retained_detections')):
+                raise ServiceError('report_layout', 'Readable summary requires a CSV or XLSX detection report', 422)
             if format == 'pdf' and scope != 'threat_events':
                 raise ServiceError('report_scope', 'PDF is an event summary; use CSV for retained detection details', 422)
             if format == 'pdf' and not pdf_report.capabilities()['pdf']:
                 raise ServiceError('pdf_unavailable', 'PDF requires ReportLab and local Unicode fonts; CSV is available', 503)
+            if format == "xlsx" and not pdf_report.capabilities()["xlsx"]:
+                raise ServiceError("xlsx_unavailable", "Thiếu XlsxWriter để tạo bảng Excel.", 503)
             job = self.db.read('job', {'id':job_id})
             if job['status'] != 'complete':
                 raise ServiceError('job_state', 'Reports require a successfully completed analysis', 409)
@@ -73,7 +94,10 @@ class Reports:
             boundary = self.db.read('alert_boundary', {'job_id':job_id})
             total_alerts = boundary['total']
             included_alerts = min(total_alerts, pdf_report.PDF_EVENT_LIMIT) if format == 'pdf' else total_alerts
+            stats = self.db.read("report_stats", {"job_id": job_id, "max_rowid": boundary["max_rowid"]})
             metadata = {
+                "analysis_version": 2,
+                "ssid": stats["ssid"] or (job["summary"].get("network_observation") or {}).get("ssid"),
                 'layout':layout,
                 'mode':job['mode'], 'scope':scope, 'format':format, 'retained_rows':job['retained_rows'],
                 'input_provenance':job['summary'].get('provenance','offline_user_file'),
@@ -100,17 +124,23 @@ class Reports:
             with part.open('xb') as output:
                 part_created = True
                 bounded = LimitedOutput(output, budget)
-                if layout=='summary':
-                    bounded.write(b'\xef\xbb\xbf')  # Excel recognizes Vietnamese UTF-8 headers.
-                    writer = csv.writer(bounded, lineterminator='\n')
-                    writer.writerow(('Nội dung', 'Kết quả'))
-                    for row in summary_rows(job, metadata):
-                        writer.writerow([spreadsheet_text(value) for value in row])
-                elif format == 'pdf':
-                    metadata['pages'] = pdf_report.render(bounded, job, metadata,
-                        self._alerts(job_id, boundary['max_rowid'], included_alerts))
+                if layout == "summary" or format == "pdf":
+                    self._observations(job, stats)
+                    analysis = analyze(job, metadata, stats)
+                if format == "pdf":
+                    metadata["pages"] = pdf_report.render(bounded, job, metadata, analysis,
+                        self._alerts(job_id, boundary["max_rowid"], included_alerts))
                 else:
-                    self._csv(bounded, job_id, scope, boundary['max_rowid'])
+                    if layout == "summary":
+                        headers, rows = SUMMARY, summary_rows(analysis)
+                    elif scope == "threat_events":
+                        headers, rows = EVENTS, self._events(job_id, boundary["max_rowid"])
+                    else:
+                        headers, rows = DETAIL, self._details(job)
+                    if format == "xlsx":
+                        self._excel(bounded, headers, rows)
+                    else:
+                        self._csv(bounded, headers, rows)
                 written = bounded.written
             metadata['export_finished_at'] = now()
             os.link(part, target)
@@ -139,23 +169,8 @@ class Reports:
                 break
 
     def _alerts(self, job_id, boundary, count=None):
-        filters = {'job_id': job_id, 'evidence_status': 'valid', 'max_rowid': boundary, 'with_evidence': True}
+        filters = {'job_id': job_id, 'evidence_status': 'valid', 'max_rowid': boundary, 'with_evidence': True, 'report_detail': True}
         return self._rows('alerts', filters, count)
-
-    def _csv(self, output, job_id, scope, boundary):
-        if scope == 'retained_detections':
-            writer = detection_writer(output)
-            for row in self._rows('detections', {'job_id': job_id}):
-                write_detection(writer, row)
-            return
-
-        writer = csv.DictWriter(output, fieldnames=EVENT_FIELDS, extrasaction='ignore', lineterminator='\n')
-        writer.writeheader()
-        for event in self._alerts(job_id, boundary):
-            row = {key: spreadsheet_text(value) for key, value in event.items()}
-            for key in ('evidence', 'recommendations'):
-                row[key] = json.dumps(row[key], ensure_ascii=False, allow_nan=False, separators=(',', ':'))
-            writer.writerow(row)
 
     def delete(self, key):
         if not self._lock.acquire(blocking=False):
@@ -167,3 +182,114 @@ class Reports:
         finally:
             self._lock.release()
         self.events.offer('report.deleted', {'report_id':key})
+
+    def _observations(self, job, stats):
+        if job["kind"] == "csv" or not job["retained_rows"]:
+            return
+        channels = Counter()
+        times = Counter()
+        frequency = defaultdict(Counter)
+        records, _ = self.db.read("observations", {"job_id": job["id"]})
+        for row in records:
+            frame = self.evidence.get(job["id"], row["source_row"])[1] if self.evidence else {}
+            channel = frame.get("wlan.ds.current_channel") or frame.get("wlan_radio.channel")
+            if channel:
+                channels[channel] += 1
+            epoch = number(row["source_timestamp"])
+            if epoch is not None and timestamp(epoch):
+                times[int(epoch)] += 1
+                key = row["predicted_label"]
+                if key in LABELS and key != "normal":
+                    frequency[key][int(epoch)] += 1
+        stats["channels"] = [k for k, _ in channels.most_common(12)]
+        stats["peaks"] = {k: (date_text(timestamp(second)), count, len(bins))
+                          for k, bins in frequency.items() for second, count in bins.most_common(1)}
+        if times:
+            start, end = min(times), max(times)
+            stats.update(source_start=date_text(timestamp(start)), source_end=date_text(timestamp(end)))
+            if end > start and frequency:
+                step = (end - start) // 60 + 1
+                bins = [Counter() for _ in range((end-start)//step + 1)]
+                for second, count in times.items():
+                    bins[(second-start)//step]["observed"] += count
+                for key, counts in frequency.items():
+                    for second, count in counts.items():
+                        bins[(second-start)//step][key] += count
+                stats["timeline"] = (step, bins)
+
+    def _details(self, job):
+        after = 0
+        while True:
+            rows = self.db.read("detections", dict(job_id=job["id"], after_id=after, report_detail=True))
+            if not rows:
+                break
+            for row in rows:
+                frame = self.evidence.get(job["id"], row["source_row"])[1] if self.evidence and job["kind"] != "csv" else {}
+                key = row["predicted_label"]
+                source = row["source_timestamp"]
+                epoch = timestamp(number(source)) if job["kind"] != "csv" else None
+                yield (date_text(row["timestamp"]), date_text(epoch) if epoch else None, source,
+                       row["ssid"] or UNKNOWN, row["bssid"] or UNKNOWN,
+                       frame.get("wlan.ds.current_channel") or frame.get("wlan_radio.channel"),
+                       number(frame.get("radiotap.dbm_antsignal")), MODES[row["mode"]], row["source_row"],
+                       frame.get("type"), frame.get("wlan.sa"), frame.get("wlan.da"),
+                       LABELS.get(key, "Chưa phân loại"), row["prediction_score"], STATES[row["status"]],
+                       row["available_features"], row["feature_coverage"], row["expected_class_id"],
+                       row["class_id"], compact(row["class_probabilities"]), row["model_checksum"],
+                       row["feature_schema_checksum"]), key
+            after = rows[-1]["id"]
+
+    def _events(self, job_id, boundary):
+        for row in self._alerts(job_id, boundary):
+            key = row["predicted_label"]
+            title = row["title"]
+            if row["origin"] == "automatic_policy" and title == key.title() + " prediction cluster":
+                title = "Cụm dự đoán " + LABELS[key]
+            note = "Cảnh báo tự động, chưa xác minh tấn công." if row["note"] == AUTO_NOTE else row["note"]
+            yield (date_text(row["detected_at"]), date_text(row["last_observed_at"]), date_text(row["created_at"]),
+                   row["ssid"] or UNKNOWN, row["bssid"] or UNKNOWN, MODES[row["mode"]], row["first_source_row"],
+                   row["last_source_row"], row["sample_count"], LABELS[key], row["prediction_score"],
+                   PRIORITY[row["severity"]], STATES[row["status"]], "Chưa xác minh", title, note,
+                   "Tự động" if row["origin"] == "automatic_policy" else "Thủ công", "Hợp lệ",
+                   PRIORITY[row["policy_severity"]], "Có" if row["new_activity_after_review"] else "Không",
+                   row["basis"], row["policy_version"], row["class_id"], compact(row["evidence"]),
+                   compact(row["recommendations"]), row["id"], row["job_id"]), key
+
+    @staticmethod
+    def _csv(output, headers, rows):
+        output.write(b"\xef\xbb\xbf")
+        writer = csv.writer(output, lineterminator="\r\n")
+        writer.writerow(headers)
+        for values, _ in rows:
+            writer.writerow(percent(v) if h in PERCENT and v is not None else spreadsheet_text(v)
+                            for h, v in zip(headers, values, strict=True))
+
+    def _excel(self, output, headers, rows):
+        import xlsxwriter
+
+        with TemporaryDirectory(dir=self.storage.reports) as tmp:
+            options = dict(constant_memory=True, tmpdir=tmp, strings_to_formulas=False, strings_to_urls=False)
+            with xlsxwriter.Workbook(output, options) as book:
+                sheet = book.add_worksheet("Báo cáo WiFi")
+                sheet.freeze_panes(1, 0)
+                sheet.set_row(0, 28)
+                header = book.add_format(dict(bold=True, font_color="white", bg_color="#183548", valign="vcenter"))
+                sheet.write_row(0, 0, headers, header)
+                widths = [len(h) + 5 for h in headers]
+                colors = {"normal": "#E9F5ED", "flooding": "#FBF6DC", "impersonation": "#FCEBED",
+                          "injection": "#FFF0E3", None: "#F0F4F7"}
+                styles = {}
+                last = 0
+                for last, (values, key) in enumerate(rows, 1):
+                    for col, (h, value) in enumerate(zip(headers, values, strict=True)):
+                        style = (key, h in PERCENT, headers == SUMMARY and col == 2)
+                        if style not in styles:
+                            styles[style] = book.add_format(dict(bg_color=colors.get(key, colors[None]),
+                                num_format="0.00%" if style[1] else "General", text_wrap=style[2], valign="vcenter"))
+                        write = sheet.write_string if isinstance(value, str) else sheet.write
+                        if write(last, col, value, styles[style]) < 0:
+                            raise ServiceError("xlsx_limit", "Dữ liệu vượt giới hạn ô Excel. Hãy xuất CSV.", 413)
+                        widths[col] = max(widths[col], min(72 if style[2] else 44, len(str(value)) + 3))
+                sheet.autofilter(0, 0, last, len(headers)-1)
+                for col, width in enumerate(widths):
+                    sheet.set_column(col, col, width)

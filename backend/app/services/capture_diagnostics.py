@@ -77,9 +77,21 @@ class CaptureDiagnostics:
         try:
             if include_available and sys.platform == 'linux':
                 return self._linux_networks(refresh)
-            return connected_networks()
+            result = connected_networks()
+            self._wifi_snapshot = (result["observed_at"], result["items"])
+            return result
         finally:
             self._wifi_lock.release()
+
+    def network_observation(self, bssid):
+        snapshot = self._wifi_snapshot
+        if not snapshot:
+            return None
+        observed, items = snapshot
+        names = {item["ssid"] for item in items if item.get("bssid") == bssid and item.get("ssid")
+                 and item.get("ssid_encoding") != "hex" and item["ssid"].isprintable() and item["ssid"].strip()}
+        if len(names) == 1:
+            return {"bssid": bssid, "ssid": names.pop(), "observed_at": observed}
 
     def _linux_networks(self, refresh):
         from ..core.wifi_connection import linux_radios, networkmanager_networks

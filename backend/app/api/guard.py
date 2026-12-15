@@ -63,6 +63,8 @@ class LocalGuard:
             return await reject('http_capacity','HTTP capacity reached',503)
         upload = scope['path'] in {'/api/analyze/csv','/api/analyze/pcap','/api/replay/sources'}
         limit = (self.config.csv_upload_bytes if scope['path'].endswith('/csv') else self.config.capture_upload_bytes) if upload else 16*1024
+        if scope["path"] == "/api/analysis/jobs/delete":
+            limit = 48 * 1024  # Up to 1,000 UUIDs in a single confirmed transaction.
         lengths = [value for key, value in pairs if key == 'content-length']
         if len(lengths)>1:
             return await reject('ambiguous_headers','Duplicate Content-Length is not accepted',400)

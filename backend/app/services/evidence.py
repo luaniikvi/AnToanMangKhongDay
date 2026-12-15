@@ -42,6 +42,9 @@ class EvidenceCache:
         return (data[:VECTOR_BYTES], json.loads(data[VECTOR_BYTES:])) if data else (None, {})
 
     def discard(self, job):
+        self.discard_many({job})
+
+    def discard_many(self, jobs):
         with self.lock:
-            for key in [k for k in self.rows if k[0] == job]:
+            for key in [k for k in self.rows if k[0] in jobs]:
                 self.size -= len(self.rows.pop(key))

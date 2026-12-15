@@ -25,7 +25,7 @@ def font_files():
 def capabilities():
     library = importlib.util.find_spec('reportlab') is not None
     fonts = font_files() is not None
-    return {'csv': True, 'pdf': library and fonts, 'pdf_scope': 'threat_events',
+    return {'csv': True, 'xlsx': importlib.util.find_spec('xlsxwriter') is not None, 'pdf': library and fonts, 'pdf_scope': 'threat_events',
             'pdf_event_limit': PDF_EVENT_LIMIT, 'pdf_page_limit': PDF_PAGE_LIMIT,
             'pdf_unavailable_reason': None if library and fonts else 'missing_reportlab' if not library else 'missing_unicode_font'}
 
@@ -45,99 +45,204 @@ def register_fonts():
         return _fonts
 
 
-def render(output, job, metadata, alerts):
+def render(output, job, metadata, analysis, alerts):
     from reportlab.pdfgen.canvas import Canvas
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.colors import HexColor
+    from reportlab.lib.utils import simpleSplit
     from reportlab.pdfbase.pdfmetrics import stringWidth
+    from .report_summary import AUTO_NOTE, COLORS, LABELS, PRIORITY, STATES, date_text, percent
 
     regular, bold = register_fonts()
     width, height = A4
+    left, right = 40, width - 40
+    span = right - left
+    ink, muted, accent, line = "#112F40", "#496273", "#007B73", "#DAE5EB"
     canvas = Canvas(output, pagesize=A4, pageCompression=1)
-    canvas.setTitle('WiFi Sentinel AI - Threat review summary')
-    canvas.setAuthor('WiFi Sentinel AI - local report')
-    page = 0
-    y = 0
+    canvas.setTitle("WiFi Sentinel • Phân tích an toàn mạng Wi-Fi")
+    canvas.setAuthor("WiFi Sentinel AI")
+    page = y = 0
+
+    def label(x, pos, value, size=9, color=ink, strong=False, align_right=False):
+        canvas.setFont(bold if strong else regular, size)
+        canvas.setFillColor(HexColor(color))
+        draw = canvas.drawRightString if align_right else canvas.drawString
+        draw(x, pos, str(value))
+
+    def box(x, top, w, h, color, radius=0):
+        canvas.setFillColor(HexColor(color))
+        canvas.roundRect(x, top-h, w, h, radius, stroke=0, fill=1)
+
+    def lines(value, available, size):
+        # Wrap long SSIDs, file names and unbroken review notes as plain text.
+        clean = " ".join("".join(c if c.isprintable() else " " for c in str(value)).split())
+        for row in simpleSplit(clean, regular, size, available):
+            while stringWidth(row, regular, size) > available:
+                n = max(1, int(len(row) * available / stringWidth(row, regular, size)))
+                while n > 1 and stringWidth(row[:n], regular, size) > available:
+                    n -= 1
+                yield row[:n]
+                row = row[n:]
+            yield row
 
     def new_page():
         nonlocal page, y
-        if page: canvas.showPage()
+        if page:
+            canvas.showPage()
         page += 1
         if page > PDF_PAGE_LIMIT:
-            raise ServiceError('pdf_page_limit', 'PDF summary exceeded the page budget; use CSV for full evidence', 413)
-        canvas.setFillColor(HexColor('#101e31')); canvas.rect(0, height-79, width, 79, stroke=0, fill=1)
-        canvas.setFillColor(HexColor('#54d7e5')); canvas.setFont(bold, 17)
-        canvas.drawString(42, height-36, 'WiFi Sentinel AI')
-        canvas.setFont(regular, 9); canvas.setFillColor(HexColor('#ffffff'))
-        canvas.drawString(42, height-57, 'THREAT REVIEW SUMMARY  |  '+job['mode'].upper())
-        canvas.setFillColor(HexColor('#506078')); canvas.setFont(regular, 8)
-        canvas.drawString(42, 29, 'Trang '+str(page)+' | '+metadata['export_started_at']+' | Local report')
-        canvas.setFillColor(HexColor('#17283c')); y = height-104
+            raise ServiceError("pdf_page_limit", "Báo cáo vượt giới hạn trang PDF.", 413)
+        box(0, height, width, 62, ink)
+        canvas.setStrokeColor(HexColor("#54DFCA"))
+        canvas.setLineWidth(1.7)
+        p = canvas.beginPath()
+        p.moveTo(51, height-18)
+        for x, dy in [(62, 23), (62, 32), (59, 38), (51, 44), (43, 38), (40, 32), (40, 23)]:
+            p.lineTo(x, height-dy)
+        p.close()
+        p.moveTo(46, height-30)
+        p.lineTo(50, height-34)
+        p.lineTo(57, height-26)
+        canvas.drawPath(p)
+        label(72, height-36, "WiFi Sentinel", 15, "#FFFFFF", True)
+        label(right, height-34, "AN TOÀN MẠNG WI-FI    /    " + job["mode"].upper(), 9, "#BCECE7", True, True)
+        box(left, 46, span, 1, line)
+        label(left, 28, "WiFi Sentinel AI   /   Xuất ngày " + date_text(metadata["export_started_at"]), 8, muted)
+        label(right, 28, f"Trang {page:02}", 8, accent, True, True)
+        y = height - 94
 
-    def text(value, size=9, strong=False, gap=5):
+    def reserve(points):
+        if y - points < 52:
+            new_page()
+
+    def section(index, title, minimum=66):
         nonlocal y
-        face = bold if strong else regular
-        # Raw text, never HTML/URLs evaluated by a document renderer.
-        value = ''.join(char if ord(char) >= 32 else ' ' for char in str(value))
-        words = value.split()
-        lines = []
-        line = ''
-        for word in words:
-            # Long hashes/IDs/notes wrap rather than overflow the content box.
-            pieces = []
-            while stringWidth(word, face, size) > width-84:
-                cut = max(1, len(word)//2)
-                while stringWidth(word[:cut], face, size) > width-84: cut -= 1
-                pieces.append(word[:cut]); word = word[cut:]
-            pieces.append(word)
-            for piece in pieces:
-                candidate = (line+' '+piece).strip()
-                if line and stringWidth(candidate, face, size) > width-84:
-                    lines.append(line); line = piece
-                else: line = candidate
-        lines.append(line)
-        for line in lines:
-            if y < 58: new_page()
-            canvas.setFont(face, size); canvas.drawString(42, y, line)
-            y -= size+4
+        reserve(minimum)
+        label(left, y, index, 10, accent, True)
+        label(left+26, y, title, 13, ink, True)
+        y -= 10
+        box(left, y, span, 1, line)
+        y -= 17
+
+    def paragraph(value, color=ink, size=9.4, gap=7, indent=0):
+        nonlocal y
+        body = list(lines(value, span-indent, size))
+        step = size + 4.2
+        reserve(len(body)*step + gap)
+        for row in body:
+            label(left+indent, y, row, size, color)
+            y -= step
         y -= gap
 
     new_page()
-    text('BÁO CÁO TỔNG HỢP CẢNH BÁO', 15, True, 12)
-    text('Mức ưu tiên hỗ trợ xem xét, không xác nhận tấn công hoặc thiệt hại. Score classifier chưa hiệu chỉnh.', 10)
-    text('Phiên: '+job['id'])
-    text('Nguồn: '+job['filename'])
-    text('Mode / provenance: '+job['mode'].upper()+' / '+metadata['input_provenance'])
-    text('SHA-256 nguồn: '+str(metadata['source_sha256']))
-    text('Model SHA-256: '+str(job['summary'].get('model_checksum', metadata.get('model_checksum'))))
-    text('Feature schema SHA-256: '+str(job['summary'].get('feature_schema_checksum', metadata.get('feature_schema_checksum'))))
-    text('Mẫu đầu vào / chi tiết còn lưu: '+str(metadata['input_samples'])+' / '+str(metadata['retained_rows']))
-    text('Sự kiện trong PDF / tổng sự kiện: '+str(metadata['included_alerts'])+' / '+str(metadata['total_alerts']))
-    text('PDF là bản tóm tắt tối đa '+str(PDF_EVENT_LIMIT)+' sự kiện; CSV xuất toàn bộ sự kiện trong phạm vi đã chọn. Không bao gồm toàn bộ packet payload.')
-    text('Nhãn Offline/Replay không chứng minh đang thu mạng trực tiếp. CSV thiếu timestamp được tổng hợp theo dòng, không suy ra packet rate. Kiểm chứng hiệu quả độc lập vẫn chờ dữ liệu.')
-    text('Trạng thái review được đọc theo từng trang dữ liệu trong lúc xuất, không phải snapshot giao dịch đồng thời. Chỉ sự kiện đã tồn tại tại mốc xuất được bao gồm.')
-    for event in alerts:
-        # A separate event page makes evidence and advice easy to review and
-        # bounds layout independently of long user-supplied review notes.
-        new_page()
-        text(event['predicted_label'].title()+' - '+event['mode'].upper(), 14, True)
-        text('Alert ID: '+event['id'])
-        text('Trạng thái / bằng chứng: '+event['status']+' / '+event['evidence_status'])
-        text('Ưu tiên / policy: '+event['severity']+' / '+event['policy_severity']+(' (đã chỉnh thủ công)' if event['severity_overridden'] else ''))
-        text('Số mẫu đủ điều kiện: '+str(event['sample_count'])+' | Dòng/frame: '+str(event['first_source_row'])+' - '+str(event['last_source_row']))
-        text('Cơ sở cửa sổ: '+event['basis']+' | Score trung bình: '+str(round(event['prediction_score'] or 0, 4)))
-        evidence = event['evidence']
-        text('Peak window count: '+str(evidence.get('peak_window_count', 'không áp dụng'))+' | Policy: '+str(event['policy_version']))
-        text('Quan sát cuối: '+event['last_observed_at'])
-        text('Ghi chú review'+(' (rút gọn)' if len(event['note']) > 240 else '')+': '+event['note'][:240])
-        if event['new_activity_after_review']:
-            text('Có hoạt động đủ điều kiện mới sau lần review; cần xem xét lại.', 10, True)
-        text('Bằng chứng mẫu (tối đa 3 mục trong PDF)', 10, True)
-        for sample in evidence.get('samples', [])[:3]:
-            text('Frame/dòng '+str(sample['source_row'])+' | score '+str(sample.get('prediction_score'))+' | coverage '+str(sample.get('feature_coverage'))+' | source time '+str(sample.get('source_timestamp')), 8)
-        text('Khuyến nghị kiểm tra và phòng thủ', 11, True)
-        for action in event['recommendations']['actions']: text(action)
-        text('Ánh xạ hướng dẫn WLAN chung theo nhãn model là diễn giải của ứng dụng; chỉ thay đổi mạng sau khi xác minh và được phép.', 8)
-        for source in event['recommendations']['sources']: text(source['title']+' - '+source['url'], 7)
+    label(left, y, "Báo cáo phân tích an toàn Wi-Fi", 21, ink, True)
+    y -= 34
+    section("01", "Thông tin giám sát")
+    for name, value in analysis["facts"]:
+        value = str(value)
+        if len(value) > 260:
+            value = value[:260] + " … (rút gọn)"
+        body = list(lines(value, span-145, 9)) or ["—"]
+        reserve(14*len(body)+5)
+        label(left, y, name, 8.7, muted, True)
+        for row in body:
+            label(left+145, y, row)
+            y -= 14
+        y -= 5
+    y -= 9
+    section("02", "Tổng quan kết quả", 330)
+    metrics = analysis["metrics"]
+    card_width = (span-16)/3
+    for i, index in enumerate((0, 1, 5)):
+        x = left + i*(card_width+8)
+        name, value = metrics[index]
+        box(x, y+6, card_width, 53, "#ECF5F5", 5)
+        label(x+10, y-10, name, 8, muted, True)
+        label(x+10, y-36, "—" if value is None else value, 17, accent, True)
+    y -= 69
+    headers = [("Phân loại AI", left), ("Số mẫu", left+254), ("Tỷ lệ", left+330),
+               ("Điểm TB", left+422), ("Có điểm", right)]
+    for i, (name, x) in enumerate(headers):
+        label(x, y, name, 8.5, muted, True, i > 0)
+    y -= 18
+    for key, count, share, score, n in analysis["distribution"]:
+        box(left, y+8, 4, 11, COLORS[key], 1)
+        label(left+10, y, LABELS[key], 9, ink, True)
+        box(left+101, y+6, 102, 6, "#E8EEF2", 2)
+        if share:
+            box(left+101, y+6, 102*share, 6, COLORS[key])
+        for (_, x), value in zip(headers[1:], (count, percent(share), percent(score), n)):
+            label(x, y, "—" if value is None else value, 9, ink, False, True)
+        y -= 23
+    for i, index in enumerate((2, 3, 4, 6, 7)):
+        name, value = metrics[index]
+        x = left + (i % 2) * 268
+        label(x, y - (i//2)*17, name, 8.8, muted)
+        label(x+226, y - (i//2)*17, "—" if value is None else value, 9, ink, True, True)
+    y -= 57
+    paragraph(analysis["note"], muted, 8.6)
+    paragraph("Điểm TB là trung bình trên các mẫu còn điểm của từng lớp. Cảnh báo là sự kiện cần rà soát, không phải số cuộc tấn công đã xác minh.", muted, 8.6)
+    if analysis["timeline"] and y >= 166:
+        step, bins = analysis["timeline"]
+        keys = ("flooding", "impersonation", "injection")
+        maximum = max(sum(row[k] for k in keys) for row in bins)
+        label(left, y-4, f"Dự đoán bất thường theo thời gian nguồn  ·  {step} giây/cột", 9, ink, True)
+        label(right, y-4, f"Đỉnh {maximum} mẫu/cột", 8, muted, align_right=True)
+        stride = span / len(bins)
+        baseline = y-73
+        for i, row in enumerate(bins):
+            x = left + i*stride
+            bottom = baseline
+            box(x, y-16, stride*.83, 57, "#EFF4F6" if row["observed"] else "#FFFFFF")
+            for key in keys:
+                if row[key]:
+                    bar = 57 * row[key] / maximum
+                    box(x, bottom+bar, stride*.83, bar, COLORS[key])
+                    bottom += bar
+        label(left, baseline-14, "Đầu khoảng lưu", 8, muted)
+        label(left+119, baseline-14, "Cột trắng biểu thị khoảng không có mẫu lưu.", 8, muted)
+        label(right, baseline-14, "Cuối khoảng lưu", 8, muted, align_right=True)
+    new_page()
+    for i, (title, observations) in enumerate(analysis["sections"], 3):
+        section(f"{i:02}", title, 40 + len(list(lines(observations[0], span-14, 9.4)))*14)
+        for value in observations:
+            paragraph(value, indent=0)
+        y -= 10
+
+    if metadata["included_alerts"]:
+        if metadata["included_alerts"] > 1 or y < 310:
+            new_page()
+        section("A", "Phụ lục · Cảnh báo và bằng chứng")
+        paragraph(f'{metadata["included_alerts"]}/{metadata["total_alerts"]} cảnh báo hợp lệ, theo thứ tự tạo. '
+                  'Trạng thái phản ánh thời điểm đọc dữ liệu. Các sự kiện chưa được xác minh độc lập.', muted)
+    for i, event in enumerate(alerts, 1):
+        key = event["predicted_label"]
+        evidence = event["evidence"]
+        body = [
+            f'{date_text(event["detected_at"])}  –  {date_text(event["last_observed_at"])}',
+            f'{event["sample_count"]} mẫu · Dòng/khung {event["first_source_row"]} – {event["last_source_row"]} · '
+            f'Điểm trung bình {percent(event["prediction_score"])} · {STATES[event["status"]]}',
+            f'{event.get("ssid") or "SSID không xác định"}  /  {event.get("bssid") or "BSSID không xác định"}',
+        ]
+        samples = evidence.get("samples", [])[:3]
+        if samples:
+            body.append("Mẫu đối chiếu (dòng/khung · điểm AI): " + "   /   ".join(
+                f'{sample.get("source_row", "—")} · {percent(sample.get("prediction_score"))}' for sample in samples))
+        if evidence.get("peak_window_count") is not None:
+            body.append(f'Đỉnh số mẫu trong cửa sổ chính sách: {evidence["peak_window_count"]}')
+        if event["new_activity_after_review"]:
+            body.append("Có hoạt động mới sau lần rà soát.")
+        if event.get("note") and event["note"] != AUTO_NOTE:
+            note = event["note"]
+            body.append("Ghi chú: " + note[:240] + ("…" if len(note) > 240 else ""))
+        reserve(40 + sum(13*len(list(lines(v, span, 8.6)))+3 for v in body))
+        box(left, y+10, 4, 12, COLORS[key])
+        label(left+10, y, f'{i:02}   {LABELS[key]}', 10, ink, True)
+        label(right, y, "Ưu tiên: " + PRIORITY[event["severity"]], 9, muted, True, True)
+        y -= 17
+        for value in body:
+            paragraph(value, size=8.6, gap=2)
+        box(left, y+4, span, 1, line)
+        y -= 15
     canvas.save()
     return page

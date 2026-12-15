@@ -13,5 +13,7 @@ websockets>=15,<17
 anyio>=4.1,<5
 # Lazily imported for bounded Unicode PDF summaries only.
 reportlab>=4.5,<5
+# Streaming Excel export with formatted cells and filters.
+XlsxWriter>=3.2,<4
 # Native SOC desktop; Essentials excludes Qt WebEngine and the large Addons bundle.
 PySide6-Essentials>=6.12,<6.13

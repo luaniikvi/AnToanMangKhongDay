@@ -8,6 +8,7 @@ from collections import deque
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import asdict
+from datetime import datetime
 import math
 from pathlib import Path
 import queue
@@ -26,7 +27,7 @@ from ..core.file_analysis import _input_hash
 from ..core.live_capture import DumpcapPump
 from ..core.latency import PipelineLatency
 from ..core.pcap_analysis import iter_pcap_chunks
-from ..core.frame_view import project
+from ..core.frame_view import network_fields, project
 from ..database.store import now
 from .capture_diagnostics import CaptureDiagnostics
 from .errors import ServiceError
@@ -92,9 +93,9 @@ class Streaming:
             source = None
             try:
                 if mode == 'replay': source = self.recordings.pin(options['source_id'])
-                filename = source['filename'] if source else f'Live-{options["network_bssid"]}.pcap'
+                filename = source['filename'] if source else f'LIVE · {options["network_bssid"]}'
                 self.db.write('create_job', {'id': key, 'filename': filename, 'kind': source['kind'] if source else 'pcap',
-                    'source_bytes': source['bytes'] if source else 0, 'input_path': None, 'csv_layout': 'awid', 'settings': settings, 'mode': mode})
+                    'source_bytes': source['bytes'] if source else 0, 'source_id': source['id'] if source else None, 'input_path': None, 'csv_layout': 'awid', 'settings': settings, 'mode': mode})
                 self._active = key
                 if mode == "live": self._live_frames.clear()
                 self._stop, self._cancel = threading.Event(), threading.Event()
@@ -124,6 +125,17 @@ class Streaming:
         if pump: pump.request_stop()
         self._publish(mode)
         return {'session_id': key, 'mode': mode, 'status': 'stopping'}
+
+    def discard_sessions(self, keys):
+        with self._lock:
+            for mode, state in self._states.items():
+                if state.get("session_id") in keys and not state["active"]:
+                    self._states[mode] = initial(mode)
+                    if mode == "live":
+                        self._live_frames.clear()
+                    if not self._active:
+                        self._latency = PipelineLatency()
+                        self._retained = 0
 
     def cancel_job(self, key):
         with self._lock:
@@ -160,11 +172,15 @@ class Streaming:
             if mode == 'live':
                 capability = self.diagnostics.capabilities(options['interface_id'], refresh=True, cancel=self._stop)
                 summary['capture_start_diagnostics'] = capability
+                if hasattr(self.diagnostics, 'network_observation'):
+                    summary['network_observation'] = self.diagnostics.network_observation(options['network_bssid'])
                 self._update('live', diagnostics=capability)
                 if self._stop.is_set(): raise AnalysisError('cancelled', 'Stopped during read-only capability checks')
                 if capability['blockers']:
                     blocker = capability['blockers'][0]
                     raise ServiceError(blocker['code'], blocker['message'], 409)
+            elif source and source.get('provenance') == 'application_live_capture':
+                summary['network_observation'] = source.get('metadata', {}).get('network_observation')
             self.tool.probe(feature_mapping(self.engine.schema), self._cancel)
             if self._stop.is_set(): raise AnalysisError('cancelled', 'Session stopped before capture/replay activation')
             self._update(mode, status='verifying_80211' if mode == 'live' else 'replaying')
@@ -216,6 +232,7 @@ class Streaming:
         records = list(AnalysisChunk(result, tuple(rows), tuple(timestamps), (None,)*len(rows), progress).rows())
         for row in records: row['mode'] = mode
         appended = self.db.write('append_batch', {'id': key, 'records': records, 'progress': progress, 'summary': summary,
+            'networks': [network_fields(frame) for frame in frames],
             'model_checksum': result.model_checksum, 'feature_schema_checksum': result.feature_schema_checksum})
         self._retained += appended['retained_rows']
         self.jobs.evidence.put(key, records, result, appended['retained_rows'], frames)
@@ -245,13 +262,15 @@ class Streaming:
         request_monitor = options['monitor_mode'] and capability.get('current_mode') != 'monitor'
         try:
             if options['record_capture']:
-                archive = self.storage.acquire(f'Live-{key[:8]}.pcap', 'pcap', None)
+                archive = self.storage.acquire('pending.pcap', 'pcap', None)
             args = [capability['tools']['dumpcap'], '-i', capability['name'], '-F', 'pcap', '-q', '-s', '262144', '-B', '4',
                     '-f', 'wlan host '+options['network_bssid'], '-a', 'duration:'+str(options['duration_seconds']), '-w', '-']
             if request_monitor: args.insert(3, '-I')
             pump = self.pump_factory(args, self.config, on_record=(lambda block: self.storage.append(archive, block)) if archive else None)
             if self._stop.is_set(): raise AnalysisError('cancelled', 'Stopped before activating the capture adapter')
             pump.start()
+            summary['capture_started_at'] = datetime.now().astimezone().isoformat(timespec='milliseconds')
+            self._update('live', capture_started_at=summary['capture_started_at'])
             with self._lock: self._pump = pump
             summary['live_capture_performed'] = True
             while True:
@@ -298,9 +317,13 @@ class Streaming:
             if archive and summary['samples'] and not self._cancel.is_set():
                 self.storage.finish(archive)
                 recording = self.recordings.register(archive, 'application_live_capture', {'capture_job_id': key,
+                    'capture_started_at': summary['capture_started_at'],
+                    'network_scope_bssid': options['network_bssid'],
+                    'network_observation': summary.get('network_observation'),
                     'capture_path_verified': True, 'decoded_samples': summary['samples'], 'capture_packets': pump.captured,
                     'decoded_80211_verified': summary['samples'] == pump.captured and pump.queue.stats()['dropped_packets'] == 0,
                     'queue_dropped_packets': pump.queue.stats()['dropped_packets']})
+                summary['source'] = recording['filename']
                 summary['recording_id'] = recording['id']
                 summary['recording_sha256'] = recording['sha256']
                 self._update('live', recording=recording)

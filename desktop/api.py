@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import tempfile
 import threading
 import uuid
 from pathlib import Path
@@ -48,7 +49,7 @@ class LocalClient:
 
     def request(self, method, path, body=None, *, params=None, upload=None, max_upload=None):
         path = self._path(path, params)
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30 if upload is None else 240)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=240 if upload is not None or (method == "POST" and path in ("/api/reports", "/api/analysis/jobs/delete")) else 30)
         handle = None
         try:
             headers = {"Accept": "application/json"}
@@ -82,10 +83,14 @@ class LocalClient:
 
     def download(self, report_id, target):
         key = uuid.UUID(str(report_id)).hex
-        target = Path(target)
-        if target.suffix.lower() not in {".csv", ".pdf"}:
-            raise ValueError("Báo cáo phải có đuôi .csv hoặc .pdf")
-        part = target.with_name(".sentinel-download-" + uuid.uuid4().hex + ".part")
+        target = Path(target).expanduser()
+        if not target.is_absolute() or not target.parent.is_dir():
+            raise ValueError("Chọn một thư mục lưu báo cáo đang tồn tại.")
+        if target.is_dir():
+            raise ValueError("Hãy nhập tên file báo cáo.")
+        if target.suffix.lower() not in {".csv", ".pdf", ".xlsx"}:
+            raise ValueError("Báo cáo phải có đuôi .csv, .xlsx hoặc .pdf")
+        part = None
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         try:
             conn.request("GET", self._path("/api/reports/" + key + "/download"))
@@ -94,17 +99,29 @@ class LocalClient:
                 self._decode(response.read(self.MAX_JSON), response.status)
                 raise ApiError("Không tải được báo cáo", status=response.status)
             size = 0
-            with part.open("xb") as output:
+            expected = response.getheader("Content-Length")
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent, prefix=".sentinel-download-", suffix=".part", delete=False
+            ) as output:
+                part = Path(output.name)
                 while block := response.read(65536):
                     size += len(block)
                     if size > self.MAX_DOWNLOAD:
                         raise ApiError("Báo cáo vượt giới hạn tải xuống")
                     output.write(block)
+            if not size or (expected is not None and size != int(expected)):
+                raise ApiError("Báo cáo tải chưa đầy đủ. Hãy thử lưu lại.")
             os.replace(part, target)
+            part = None
             return {"path": str(target), "bytes": size}
+        except PermissionError as exc:
+            raise ApiError(f"Không có quyền lưu vào {target.parent}. Chọn thư mục khác hoặc đóng file đang mở.") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise ApiError(f"Không thể lưu báo cáo {target.name}. {exc}") from exc
         finally:
             conn.close()
-            part.unlink(missing_ok=True)
+            if part is not None:
+                part.unlink(missing_ok=True)
 
 
 class EventWatcher:

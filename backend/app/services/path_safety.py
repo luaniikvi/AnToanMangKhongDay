@@ -1,6 +1,7 @@
 """Reject both symlinks and Windows directory junctions in managed storage."""
 
 from pathlib import Path
+import re
 
 _REPARSE_POINT = 0x0400
 
@@ -19,3 +20,11 @@ def linked(path):
         return bool(getattr(candidate.lstat(), "st_file_attributes", 0) & _REPARSE_POINT)
     except OSError:
         return False
+
+
+def safe_name(name):
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', '_', name)
+    name = re.sub(r'^\.|\.{2,}', '_', name)
+    if re.match(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\.', name, re.I):
+        name = '_' + name
+    return name

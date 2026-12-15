@@ -13,7 +13,7 @@ from ..core.file_analysis import FileAnalyzer
 from ..database.store import encode
 from .errors import ServiceError
 from .evidence import EvidenceCache
-from ..core.frame_view import csv_frames
+from ..core.frame_view import csv_frames, network_fields
 
 
 DEFAULT_SETTINGS = {"confidence_threshold": .6, "batch_size": 512, "theme": "dark", "page_size": 50}
@@ -110,6 +110,12 @@ class JobManager:
             if job: job.cancel.set()
         self.events.offer("job.cancel_requested", {"job_id": key}, key=key, mode="offline")
 
+    def discard_sessions(self, keys):
+        self.evidence.discard_many(keys)
+        with self._lock:
+            for key in keys:
+                self._failures.pop(key, None)
+
     def stats(self):
         with self._lock:
             return {"admitted_uploads_and_jobs": len(self._slots), "capacity": self.config.max_jobs,
@@ -181,12 +187,14 @@ class JobManager:
                     # after detailed history retention fills. No second model.
                     records = list(chunk.rows())
                     if records or time.monotonic() - last_update >= 1:
+                        frames = (csv_frames(chunk.raw_csv, len(records)) if getattr(chunk, 'raw_csv', None) is not None
+                                  else getattr(chunk, 'frames', ()))
                         appended = self.db.write("append_batch", {"id": key, "records": records, "progress": chunk.progress,
+                            "networks": [network_fields(frame) for frame in frames],
                             "model_checksum": chunk.inference.model_checksum,
                             "feature_schema_checksum": chunk.inference.feature_schema_checksum})
                         retained += appended['retained_rows']
                         n = appended['retained_rows']
-                        frames = csv_frames(chunk.raw_csv, n) if n and getattr(chunk,'raw_csv',None) is not None else getattr(chunk,'frames',())
                         self.evidence.put(key, records, chunk.inference, n, frames)
                         self.publish_alert_changes(key, 'offline', appended['alert_changes'])
                         last_update = time.monotonic()

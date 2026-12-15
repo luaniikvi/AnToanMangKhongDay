@@ -1,5 +1,5 @@
-import {post, remove, ApiError} from '../api.js';
-import {el, icon, pageHeader, button, link, panel, notice, badge, mode, status, detail, field, select, number, bytes, date, category, score, table, shortId, dialog, confirmAction, showError, toast} from '../ui.js';
+import {post, ApiError} from '../api.js';
+import {el, icon, pageHeader, button, link, panel, notice, badge, mode, status, detail, field, select, number, bytes, date, category, score, table, shortId, dialog, tableEditor, showError, toast} from '../ui.js';
 import {records} from '../records.js';
 import {Charts} from '../charts.js';
 
@@ -189,6 +189,7 @@ export function mount(app, root, ctx) {
     chosen.textContent=selectedSource?selectedSource.name+' · '+bytes(selectedSource.size):'Chưa chọn file hợp lệ';syncButtons();
   });
   const sourceTable=el('div');
+  const sources=tableEditor(ctx,'/api/replay/sources','nguồn Replay',()=>{sourceVersion='';app.refresh();});
   const uploadBox=el('div',{class:'form-stack section-gap'},notice('Upload file capture thực đã có hoặc chủ động bật lưu PCAP khi Live. Nguồn người dùng cung cấp không được xem là đã xác minh độc lập. Không có file mẫu được tạo sẵn.'),
     el('div',{class:'actions'},button('Chọn file capture','file',()=>input.click(),'small ghost'),input,sourceUpload),chosen,sourceProgress,sourceTable);
   const chartCanvas=el('canvas',{'aria-label':'Packet rate quan sát theo thời gian',role:'img'}),chartEmpty=el('p',{class:'subtext'},'Chưa có tốc độ gói từ phiên đang hoạt động.');
@@ -239,11 +240,16 @@ export function mount(app, root, ctx) {
     if(version!==sourceVersion){
       const old=source.value;source.replaceChildren(el('option',{value:''},'Chọn nguồn PCAP/PCAPNG đã lưu…'),...data[2].items.map(x=>el('option',{value:x.id},x.filename+' · '+bytes(x.bytes))));
       source.value=data[2].items.some(x=>x.id===old)?old:'';sourceVersion=version;
-      sourceTable.replaceChildren(table(['Nguồn','Provenance','Dung lượng',''],data[2].items.map(x=>[x.filename,x.provenance==='application_live_capture'?'Ứng dụng thu Live':'File do người dùng cung cấp',bytes(x.bytes),
-        button('Xóa '+shortId(x.id),'trash',()=>confirmAction('Xóa nguồn Replay?','Bản capture đang lưu trong ứng dụng sẽ bị xóa; file gốc đã upload vẫn giữ nguyên.','Xóa nguồn',async()=>{await remove('/api/replay/sources/'+x.id);sourceVersion='';await app.refresh();}),'small ghost')]),{title:'Chưa có nguồn Replay',description:'Lưu capture đã có hoặc bật ghi nguồn khi Live.'}));
+      sources(sourceTable,data[2],['Nguồn','Xuất xứ','Dung lượng'],
+        data[2].items.map(x=>[x.filename,x.provenance==='application_live_capture'?'Ứng dụng thu Live':'File do người dùng cung cấp',bytes(x.bytes)]),
+        {title:'Chưa có nguồn Replay',description:'Lưu capture đã có hoặc bật ghi nguồn khi Live.'});
     }
     syncButtons();
     const active=live.active?live:replay.active?replay:null;
+    if(chartSession && ![live.session_id,replay.session_id].includes(chartSession)){
+      points.length=0;charts.clear();chartSession=chartMode=rateKey='';chartEmpty.hidden=false;
+      chartEmpty.textContent='Chưa có dữ liệu lưu lượng.';
+    }
     if(active && chartSession!==active.session_id){points.length=0;charts.clear();chartSession=active.session_id;chartMode=active.mode;rateKey='';chartEmpty.hidden=false;chartEmpty.textContent='Đang chờ packet rate của phiên '+active.mode.toUpperCase()+'.';}
     chartScope.textContent=active?active.mode.toUpperCase()+' · '+shortId(active.session_id)+' · Đang hoạt động':chartSession?chartMode.toUpperCase()+' · '+shortId(chartSession)+' · Phiên đã kết thúc':'Chưa có phiên';
     if(active&&Number.isFinite(active.packet_rate)&&active.rate_sampled_at&&rateKey!==active.session_id+active.rate_sampled_at){

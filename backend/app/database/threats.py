@@ -21,7 +21,8 @@ def migrate_schema(conn, schema):
         if 'automatic_alert_id' not in {row[1] for row in conn.execute('PRAGMA table_info(detections)')}:
             statements.pop()
         statements += ['ALTER TABLE alerts RENAME TO alerts_legacy;', 'DROP INDEX IF EXISTS alerts_state_time;']
-    if legacy_reports:
+    upgrade_reports = 'reports' in tables and conn.execute('PRAGMA user_version').fetchone()[0] < 4
+    if upgrade_reports:
         statements += ['ALTER TABLE reports RENAME TO reports_legacy;', 'DROP INDEX IF EXISTS reports_job;']
     # Existing detections need their new FK before schema creates its index.
     if legacy_alerts:
@@ -35,11 +36,12 @@ def migrate_schema(conn, schema):
             d.class_id,d.predicted_label,1,d.source_row,d.source_row,d.timestamp,'valid','single_prediction',a.severity,'{}',1
             FROM alerts_legacy a JOIN detections d ON d.id=a.detection_id;
             DROP TABLE alerts_legacy;""")
-    if legacy_reports:
-        statements.append("""INSERT INTO reports(id,job_id,path,bytes,created_at,status,scope,metadata_json,format)
-            SELECT id,job_id,path,bytes,created_at,status,scope,metadata_json,'csv' FROM reports_legacy;
+    if upgrade_reports:
+        old_format = "'csv'" if legacy_reports else "format"
+        statements.append(f"""INSERT INTO reports(id,job_id,path,bytes,created_at,status,scope,metadata_json,format)
+            SELECT id,job_id,path,bytes,created_at,status,scope,metadata_json,{old_format} FROM reports_legacy;
             DROP TABLE reports_legacy;""")
-    statements += ['PRAGMA user_version=3;', 'COMMIT;']
+    statements += ['PRAGMA user_version=4;', 'COMMIT;']
     try:
         conn.executescript('\n'.join(statements))
     except Exception:

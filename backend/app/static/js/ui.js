@@ -1,4 +1,4 @@
-import {errorTitle, post} from './api.js';
+import {errorTitle, post, remove, request} from './api.js';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -118,12 +118,104 @@ export function table(headings, rows, {title = 'Chưa có dữ liệu', descript
   else for (const cells of rows) body.append(el('tr', {}, cells.map(cell => el('td', {}, cell))));
   return el('div', {class: 'table-scroll', tabIndex: 0, role: 'region', 'aria-label': 'Bảng dữ liệu có thể cuộn'}, el('table', {}, el('thead', {}, el('tr', {}, headings.map(heading => el('th', {scope: 'col'}, heading)))), body));
 }
-export function pager(data, onPage) {
-  const previous = button('Trang trước', null, () => onPage(Math.max(0, data.offset - data.limit)), 'small ghost');
-  const next = button('Trang sau', null, () => onPage(data.offset + data.limit), 'small ghost');
+export function tableEditor(ctx, endpoint, noun, finished) {
+  const checked = new Set();
+  let editing = false, busy = false;
+  return function render(container, data, columns, rows, empty, onPage) {
+    const redraw = () => render(container, data, columns, rows, empty, onPage);
+    const ids = data.items.map(item => item.id);
+    const controls = el('div', {class:'actions'});
+    const count = el('span', {role:'status'});
+    const boxes = (editing ? ids : []).map((id, index) => el('input', {type:'checkbox', checked:checked.has(id),
+      'aria-label':'Chọn hàng ' + (index+1), onchange:event => {
+        if (event.target.checked) checked.add(id); else checked.delete(id);
+        sync();
+      }}));
+    const master = el('input', {type:'checkbox', 'aria-label':'Chọn tất cả trên trang', disabled:!ids.length,
+      onchange:() => {
+        for (const id of ids) if (master.checked) checked.add(id); else checked.delete(id);
+        sync();
+      }});
+    const selected = button('Xóa các mục đã chọn', 'trash', () => ask(false), 'small danger');
+    function sync() {
+      const n = ids.filter(id => checked.has(id)).length;
+      master.checked = n > 0 && n === ids.length;
+      master.indeterminate = n > 0 && n < ids.length;
+      boxes.forEach((box, i) => { box.checked = checked.has(ids[i]); });
+      selected.disabled = !checked.size;
+      count.textContent = 'Đã chọn ' + checked.size;
+    }
+    async function ask(all) {
+      if (busy) return;
+      const targets = new Set(all ? [] : checked);
+      if (all) {
+        busy = true;
+        try {
+          let offset = 0;
+          do {
+            const page = await ctx.get(endpoint, {limit:200, offset, session_list: endpoint === '/api/analysis/jobs'});
+            page.items.forEach(item => targets.add(item.id));
+            offset += page.items.length;
+            if (!page.items.length || offset >= page.total) break;
+          } while (true);
+        } catch (error) { toast(error.message, 'error'); return; }
+        finally { busy = false; }
+      }
+      if (!targets.size || !editing || ctx.signal.aborted) return;
+      const scope = all ? 'tất cả ' + targets.size + ' ' + noun + ' trên mọi trang, kể cả ngoài bộ lọc'
+                        : targets.size + ' ' + noun + ' đã chọn';
+      const sessions = endpoint === '/api/analysis/jobs';
+      const warning = sessions ? 'Kết quả AI, lịch sử, cảnh báo, bằng chứng, báo cáo PDF/CSV/XLSX và bản capture LIVE/REPLAY nội bộ không còn dùng chung sẽ bị xóa vĩnh viễn. Giữ lại file gốc bên ngoài và phiên đang chạy.' : 'Thao tác này không thể hoàn tác.';
+      confirmAction(all ? 'Xóa tất cả' : 'Xóa các mục đã chọn',
+        'Xóa ' + scope + '? ' + warning, 'Xóa', async () => {
+          if (busy || ctx.signal.aborted) return;
+          busy = true;
+          const deleted = new Set();
+          try {
+            if (sessions) {
+              const result = await request(endpoint + '/delete', {method:'POST', body:{ids:[...targets]}, timeout:240000});
+              result.deleted.forEach(id => deleted.add(id));
+              if (result.cleanup_pending) toast('Một số file đang chờ dọn dẹp. Ứng dụng sẽ tự thử lại.', 'warn');
+            } else for (const id of targets) {
+              try { await remove(endpoint + '/' + id); deleted.add(id); }
+              catch (error) {
+                if (![404,409,429].includes(error.status)) { toast(error.message, 'error'); break; }
+              }
+            }
+          } catch (error) {
+            busy = false;
+            throw error;
+          }
+          busy = editing = false;
+          checked.clear();
+          const skipped = targets.size - deleted.size;
+          toast('Đã xóa ' + deleted.size + ' ' + noun + '.' + (skipped ? ' Bỏ qua ' + skipped + ' mục chưa thể xóa.' : ''));
+          if (!ctx.signal.aborted) finished(deleted);
+        });
+    }
+    if (editing) {
+      controls.append(selected, button('Xóa tất cả', null, () => ask(true), 'small danger'),
+        button('Hủy', null, () => { if (!busy) { checked.clear(); editing = false; redraw(); } }, 'small ghost'), count);
+      sync();
+    } else if (ids.length) controls.append(button('Sửa', null, () => { editing = true; redraw(); }, 'small ghost'));
+    const grid = editing ? table([master, ...columns], rows.map((row, i) => [boxes[i], ...row]), empty)
+                         : table(columns, rows, empty);
+    const footer = el('div', {class:'pager'}, controls);
+    if (onPage && data.total > data.limit) footer.append(pageButtons(data, onPage));
+    container.replaceChildren(grid);
+    if (editing || ids.length || data.offset) container.append(footer);
+  };
+}
+
+function pageButtons(data, onPage) {
+  const previous = button('Trước', null, () => onPage(Math.max(0, data.offset - data.limit)), 'small ghost');
+  const next = button('Sau', null, () => onPage(data.offset + data.limit), 'small ghost');
   previous.disabled = data.offset === 0; next.disabled = data.offset + data.items.length >= data.total;
-  const text = data.total ? `${number(data.offset + 1)}–${number(data.offset + data.items.length)} trên ${number(data.total)}` : '0 kết quả';
-  return el('div', {class: 'pager'}, el('span', {}, text), el('div', {class: 'pager-actions'}, previous, next));
+  return el('div', {class:'pager-actions'}, previous, next);
+}
+export function pager(data, onPage) {
+  if (data.total <= data.limit && !data.offset) return document.createDocumentFragment();
+  return el('div', {class:'pager'}, el('span'), pageButtons(data, onPage));
 }
 export function score(value) { return el('span', {class: 'nowrap'}, percent(value, 1)); }
 export function toast(text, tone = '', action = null) {
@@ -153,7 +245,7 @@ export function confirmAction(title, description, label, action) {
     submit.disabled = true; errors.replaceChildren();
     try { await action(); closeDialog(); } catch (error) { showError(errors, error); submit.disabled = false; }
   }, 'danger');
-  dialog(title, null, el('div', {}, el('p', {class: 'subtext'}, description), errors), [button('Giữ lại', null, closeDialog, 'ghost'), submit]);
+  dialog(title, null, el('div', {}, el('p', {class: 'subtext'}, description), errors), [button('Hủy', null, closeDialog, 'ghost'), submit]);
 }
 export function reviewDialog(row, done) {
   const form = el('form', {class: 'form-stack'});

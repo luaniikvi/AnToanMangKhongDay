@@ -19,7 +19,7 @@ from starlette.staticfiles import StaticFiles
 from .api.guard import LocalGuard
 from .api.presentation import router as presentation_router
 from .core import wireless as wireless_views
-from .api.schemas import AlertCreate, AlertStatus, AlertUpdate, AlertOrigin, EvidenceStatus, CaptureStart, JobStatus, Mode, PredictionStatus, ReplayStart, ReportCreate, ReportFormat, ReportScope, Settings, Severity, StreamStop
+from .api.schemas import DeleteSessions, AlertCreate, AlertStatus, AlertUpdate, AlertOrigin, EvidenceStatus, CaptureStart, JobStatus, Mode, PredictionStatus, ReplayStart, ReportCreate, ReportFormat, ReportScope, Settings, Severity, StreamStop
 from .core.analysis_errors import AnalysisError
 from .core.evaluation import cached_evaluation
 from .core.inference import get_inference_engine
@@ -30,10 +30,11 @@ from .services.events import EventHub, wire
 from .services.jobs import JobManager
 from .services.process_lock import ProcessLock
 from .services.reports import Reports
+from .services.report_summary import report_identity
 from .services.pdf_report import capabilities as report_capabilities
 from .services.defense import catalogue as playbook_catalogue, playbook, recommendations
 from .core.threat_policy import policy_info
-from .services.storage import Storage
+from .services.storage import SessionDeletion, Storage
 from .services.recordings import Recordings
 from .services.streaming import Streaming
 
@@ -69,8 +70,8 @@ class Runtime:
         self.io_slots = asyncio.Semaphore(4)
         self.wireless_slot = asyncio.Semaphore(1)
         self.started = time.monotonic()
+        self._dashboard_revision = 0
         self._dashboard = None
-        self._dashboard_time = 0.0
         self.maintenance_task = None
 
     async def work(self, function, *args, **kwargs):
@@ -78,30 +79,55 @@ class Runtime:
             return await asyncio.to_thread(function, *args, **kwargs)
 
     async def dashboard(self):
-        if self._dashboard is None or time.monotonic() - self._dashboard_time >= 1:
-            self._dashboard = await self.work(self.db.read, "dashboard")
-            self._dashboard_time = time.monotonic()
+        while True:
+            revision = self._dashboard_revision
+            cached = self._dashboard
+            if cached and cached[0] == revision and time.monotonic() - cached[1] < 1:
+                snapshot = cached[2]
+                break
+            snapshot = await self.work(self.db.read, "dashboard")
+            if revision == self._dashboard_revision:
+                self._dashboard = (revision, time.monotonic(), snapshot)
+                break
         live = self.streaming.status('live') if self.streaming else None
         replay = self.streaming.status('replay') if self.streaming else None
         current = live if live and live['active'] else replay if replay and replay['active'] else None
-        return {**self._dashboard, "resource_state": self.jobs.stats(),
+        return {**snapshot, "resource_state": self.jobs.stats(),
                 'current_stream': current, 'packet_rate': live['packet_rate'] if live and live['active'] else None,
-                'live_monitoring': live['status'] if live else 'initializing'}
+                'live_monitoring': live['status'] if live else 'initializing',
+                'stream_sessions': [s['session_id'] for s in (live, replay) if s and s.get('session_id')]}
 
     def invalidate(self):
-        self._dashboard_time = 0
+        self._dashboard_revision += 1
+        self._dashboard = None
+
+    def delete_sessions(self, keys):
+        # A stream can be terminal in SQL just before its worker has released
+        # the capture and published the final state. Leave it alone until idle.
+        active = {s["session_id"] for s in (self.streaming.status("live"), self.streaming.status("replay"))
+                  if s["active"]} & keys
+        result = self.deletion.delete(keys - active)
+        result["skipped"].extend(sorted(active))
+        deleted = set(result["deleted"])
+        if deleted:
+            self.jobs.discard_sessions(deleted)
+            self.streaming.discard_sessions(deleted)
+            self.invalidate()
+            self.events.offer("history.changed", {"operation": "deleted", "count": len(deleted)})
+        return result
 
     async def maintenance(self):
         try:
             while True:
                 await asyncio.sleep(30)
                 try:
+                    await self.work(self.deletion.retry_cleanup)
                     result = await self.work(self.db.write, "maintenance")
                     if result["pruned_jobs"]:
                         self.invalidate()
                         self.events.offer("history.changed", result)
-                except ServiceError as exc:
-                    log.warning("Database maintenance deferred: %s", exc.code)
+                except (ServiceError, OSError) as exc:
+                    log.warning("Database maintenance deferred: %s", exc)
         except asyncio.CancelledError:
             return
 
@@ -135,18 +161,21 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
             await runtime.work(runtime.db.start)
             db_started = True
             runtime.storage = await runtime.work(Storage, config)
+            runtime.recordings = Recordings(config, runtime.db, runtime.storage)
+            runtime.reports = Reports(config, runtime.db, runtime.storage, runtime.events)
+            runtime.deletion = SessionDeletion(runtime.db, runtime.storage, runtime.recordings, runtime.reports)
+            await runtime.work(runtime.deletion.recover)
             recovery = await runtime.work(runtime.db.write, "recover")
             await runtime.work(runtime.db.write, "maintenance")
             await runtime.work(runtime.storage.recover, recovery["inputs"])
-            runtime.recordings = Recordings(config, runtime.db, runtime.storage)
             await runtime.work(runtime.recordings.recover)
-            runtime.reports = Reports(config, runtime.db, runtime.storage, runtime.events)
             await runtime.work(runtime.reports.recover, recovery["building_reports"])
             await runtime.work(runtime.engine.load)
             saved = await runtime.work(runtime.db.read, "settings")
             settings = Settings.model_validate(saved or {}).model_dump()
             await runtime.work(runtime.db.write, "settings", settings)
             runtime.jobs = JobManager(config, runtime.engine, runtime.db, runtime.storage, runtime.events)
+            runtime.reports.evidence = runtime.jobs.evidence
             await runtime.work(runtime.jobs.start, settings)
             runtime.streaming = Streaming(config, runtime.engine, runtime.db, runtime.storage, runtime.jobs, runtime.recordings, runtime.events)
             info = await runtime.work(runtime.engine.model_info)
@@ -310,9 +339,12 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         return {'id': key.hex, 'deleted': True}
 
     @app.get("/api/analysis/jobs")
-    async def jobs(request: Request, limit: Limit = 50, offset: Offset = 0, status: JobStatus | None = None, mode: Mode | None = None):
+    async def jobs(request: Request, limit: Limit = 50, offset: Offset = 0, status: JobStatus | None = None,
+                   mode: Mode | None = None, session_list: bool = False,
+                   q: Annotated[str | None, Query(max_length=128)] = None):
         rt = runtime(request)
-        result = await rt.work(rt.db.read, "jobs", {"limit": limit, "offset": offset, "status": status, "mode": mode})
+        result = await rt.work(rt.db.read, "jobs", {"limit": limit, "offset": offset, "status": status,
+                                                   "mode": mode, "session_list": session_list, "q": q})
         result["items"] = [rt.jobs.overlay(row) for row in result["items"]]
         return result
 
@@ -329,15 +361,20 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         await rt.work(rt.jobs.cancel, key.hex)
         return {"id": key.hex, "cancel_requested": True, "mode": record['mode']}
 
+    @app.post("/api/analysis/jobs/delete")
+    async def delete_sessions(request: Request, body: DeleteSessions):
+        rt = runtime(request)
+        return await rt.work(rt.delete_sessions, {key.hex for key in body.ids})
+
     @app.delete("/api/analysis/jobs/{key}")
     async def delete_job(request: Request, key: UUID):
         rt = runtime(request)
-        await rt.work(rt.db.write, "delete_job", {"id": key.hex})
-        await rt.work(rt.jobs.evidence.discard, key.hex)
-        await rt.work(rt.db.write, "maintenance")
-        rt.invalidate()
-        rt.events.offer("history.changed", {"job_id": key.hex, "operation": "deleted"})
-        return {"deleted": key.hex}
+        result = await rt.work(rt.delete_sessions, {key.hex})
+        if result["missing"]:
+            raise ServiceError("not_found", "Phiên không còn tồn tại.", 404)
+        if result["skipped"]:
+            raise ServiceError("job_state", "Cần dừng phiên đang chạy trước khi xóa.", 409)
+        return {"deleted": key.hex, "cleanup_pending": result["cleanup_pending"]}
 
     @app.get("/api/analysis/sessions")
     async def sessions(request: Request, limit: Limit = 50, offset: Offset = 0, mode: Mode | None = None):
@@ -471,11 +508,13 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
                      class_id: Annotated[int | None, Query(ge=1, le=3)] = None,
                      origin: AlertOrigin | None = None, evidence_status: EvidenceStatus | None = None,
                      job_id: UUID | None = None, q: Annotated[str | None, Query(max_length=128)] = None,
+                     by_detection: bool = False, ascending: bool = False,
                      from_time: datetime | None = None, to_time: datetime | None = None):
         rt = runtime(request)
         start, end = time_range(from_time, to_time)
         return await rt.work(rt.db.read, "alerts", {"limit":limit, "offset":offset, "status":status, "severity":severity,
             "mode":mode, "class_id":class_id, 'origin':origin, 'evidence_status':evidence_status,
+            'by_detection':by_detection, 'ascending':ascending,
             'job_id':job_id.hex if job_id else None, 'q':q, 'from_time':start, 'to_time':end})
 
     @app.get("/api/alerts/{key}")
@@ -528,9 +567,10 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         rt = runtime(request)
         record = await rt.work(rt.db.read, "report_private", {"id": key.hex})
         if record["status"] != "ready": raise ServiceError("report_state", "Report is still being built", 409)
-        format = record['format']
+        mime = {"pdf": "application/pdf", "csv": "text/csv",
+                "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
         return await rt.work(PinnedReportResponse, Path(record["path"]), rt.storage,
-                             filename=f"wifi-sentinel-{key.hex}.{format}", media_type='application/pdf' if format=='pdf' else "text/csv")
+                             filename=report_identity(record)["filename"], media_type=mime[record["format"]])
 
     @app.delete("/api/reports/{key}")
     async def delete_report(request: Request, key: UUID):

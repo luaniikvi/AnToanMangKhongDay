@@ -41,7 +41,7 @@ def initial_state(kind):
 
 
 def _sample(row):
-    return {key: row.get(key) for key in ('source_row', 'source_timestamp', 'timestamp', 'class_id',
+    return {key: row.get(key) for key in ('source_row', 'source_timestamp', 'timestamp', 'class_id', 'bssid', 'ssid',
                                          'predicted_label', 'prediction_score', 'feature_coverage', 'available_features')}
 
 
@@ -134,6 +134,7 @@ def feed(state, records):
                              'score_min': 1., 'coverage_min': 1., 'peak_window_count': 0,
                              'first_source_row': first['source_row'], 'first_source_timestamp': first['source_timestamp'],
                              'first_observed_at': first['timestamp'], 'policy_severity': 'low',
+                             'first_bssid': first.get('bssid'), 'first_ssid': first.get('ssid'),
                              'samples': [], 'priority_evidence': {'minimum_samples': MIN_SAMPLES,
                                                                   'minimum_score': MIN_SCORE, 'minimum_coverage': MIN_COVERAGE}}
             slot['pending'] = []

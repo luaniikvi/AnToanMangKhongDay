@@ -11,12 +11,9 @@ from PySide6.QtCore import QObject, QSettings, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListWidget,
     QMainWindow,
     QPushButton,
     QStackedWidget,
@@ -27,7 +24,7 @@ from PySide6.QtWidgets import (
 from .api import EventWatcher, LocalClient
 from .design import DARK, LIGHT, button, icon, stylesheet, text
 from .presentation import present_analysis
-from .qt_base import confirm
+from .qt_base import StandardDialogStyle, confirm
 from .qt_pages import PAGES
 from .runtime import LocalRuntime
 
@@ -147,19 +144,23 @@ class SentinelWindow(QMainWindow):
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         self.side = QVBoxLayout(self.sidebar)
-        self.side.setContentsMargins(14, 24, 14, 18)
+        self.side.setContentsMargins(14, 16, 14, 16)
         self.side.setSpacing(7)
         layout.addWidget(self.sidebar)
         brand = QHBoxLayout()
-        logo = QLabel()
-        logo.setPixmap(icon("shield", "#42cee5", 30).pixmap(30, 30))
-        brand.addWidget(logo)
+        brand.setContentsMargins(0, 0, 0, 0)
+        brand.setSpacing(4)
+        self.logo = QLabel()
+        self.logo.setFixedSize(40, 40)
+        self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.logo.setAccessibleName("WiFi Sentinel")
         self.brand = text("WiFi Sentinel", "brand")
-        brand.addWidget(self.brand)
+        brand.addStretch()
+        brand.addWidget(self.logo)
+        brand.addWidget(self.brand, 0, Qt.AlignmentFlag.AlignVCenter)
+        brand.addStretch()
         self.side.addLayout(brand)
-        self.brand_caption = text("SECURITY OPERATIONS", "eyebrow")
-        self.side.addWidget(self.brand_caption)
-        self.side.addSpacing(28)
+        self.side.addSpacing(10)
         self.nav = {}
         for key, title, _ in PAGES:
             if key == "model":
@@ -172,10 +173,6 @@ class SentinelWindow(QMainWindow):
             self.nav[key] = nav
             self.side.addWidget(nav)
         self.side.addStretch()
-        self.local_label = text("LOCAL · DỮ LIỆU TRÊN MÁY", "eyebrow")
-        self.side.addWidget(self.local_label)
-        self.model_side = text("Đang nạp mô hình…", "muted")
-        self.side.addWidget(self.model_side)
         self.collapse = button("Thu gọn", self.toggle_sidebar, "collapse", "ghost")
         self.side.addWidget(self.collapse)
         right = QVBoxLayout()
@@ -187,16 +184,14 @@ class SentinelWindow(QMainWindow):
         header.setFixedHeight(72)
         bar = QHBoxLayout(header)
         bar.setContentsMargins(26, 0, 26, 0)
-        self.breadcrumb = text("KHÔNG GIAN GIÁM SÁT  /  TỔNG QUAN", "eyebrow")
+        bar.setSpacing(10)
+        self.breadcrumb = text("", "eyebrow")
         bar.addWidget(self.breadcrumb)
         bar.addStretch()
         self.connection = text("Đang khởi động…", "muted")
         bar.addWidget(self.connection)
         self.ai = text("AI đang nạp", "muted")
         bar.addWidget(self.ai)
-        bar.addSpacing(12)
-        self.command = button("Tìm trang   Ctrl+K", self.open_command_palette, "search", "ghost")
-        bar.addWidget(self.command)
         self.theme_button = button("", self.toggle_theme, "sun")
         self.theme_button.setToolTip("Chuyển giao diện sáng / tối")
         bar.addWidget(self.theme_button)
@@ -226,7 +221,6 @@ class SentinelWindow(QMainWindow):
         self.apply_theme(self.theme_name)
         self.update_sidebar()
         self.navigate("dashboard")
-        QShortcut(QKeySequence("Ctrl+K"), self, self.open_command_palette)
         QShortcut(QKeySequence("Ctrl+R"), self, self.refresh)
         QShortcut(QKeySequence("Ctrl+="), self, lambda: self.zoom(1))
         QShortcut(QKeySequence("Ctrl+-"), self, lambda: self.zoom(-1))
@@ -269,6 +263,7 @@ class SentinelWindow(QMainWindow):
         palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor(c["muted"]))
         QApplication.instance().setPalette(palette)
         self.setStyleSheet(stylesheet(c, self.font_size))
+        self.logo.setPixmap(icon("shield", c["accent"], 32).pixmap(32, 32))
         for control in self.findChildren(QPushButton):
             if control.property("nav"):
                 continue
@@ -320,66 +315,46 @@ class SentinelWindow(QMainWindow):
         self.update_sidebar()
         self.save_appearance()
 
+    def update_breadcrumb(self):
+        prefix = "KHÔNG GIAN GIÁM SÁT  /  " if self.width() >= 1200 else ""
+        self.breadcrumb.setText(prefix + PAGE_TITLES[self.page].upper())
+
     def resizeEvent(self, event):
         if hasattr(self, "breadcrumb"):
-            compact = self.width() < 1200
-            self.breadcrumb.setVisible(not compact)
-            self.command.setText("Tìm trang" if compact else "Tìm trang   Ctrl+K")
-            self.command.setToolTip("Tìm trang · Ctrl+K")
+            self.update_breadcrumb()
         super().resizeEvent(event)
 
     def update_sidebar(self):
         self.sidebar.setFixedWidth(74 if self.collapsed else 236)
         for key, title, _ in PAGES:
             self.nav[key].setText("" if self.collapsed else title)
-        for widget in (self.brand, self.brand_caption, self.local_label, self.model_side):
-            widget.setVisible(not self.collapsed)
-        self.collapse.setText("" if self.collapsed else "Thu gọn")
+        self.brand.setVisible(not self.collapsed)
+        title = "Mở rộng" if self.collapsed else "Thu gọn"
+        glyph = "expand" if self.collapsed else "collapse"
+        self.collapse.setProperty("glyph", glyph)
+        self.collapse.setIcon(icon(glyph, self.colors["muted"]))
+        self.collapse.setText("" if self.collapsed else title)
+        self.collapse.setAccessibleName(title)
+        self.collapse.setToolTip(title)
+
+    def sessions_deleted(self, keys):
+        self.pages["dashboard"].refresh()
+        self.pages["history"].refresh()
+        self.pages["alerts"].discard_sessions(keys)
+        self.pages["reports"].discard_sessions(keys)
+        self.pages["live"].refresh()
 
     def navigate(self, key):
         previous = self.page
         self.page = key
         self.stack.setCurrentWidget(self.pages[key])
-        self.breadcrumb.setText("KHÔNG GIAN GIÁM SÁT  /  " + PAGE_TITLES[key].upper())
+        self.update_breadcrumb()
         if key != previous:
             self.nav[previous].setChecked(False)
             self.nav[previous].setIcon(icon(previous, self.colors["muted"]))
             self.nav[key].setIcon(icon(key, self.colors["accent"]))
         self.nav[key].setChecked(True)
         self.refresh()
-
-    def open_command_palette(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Đi đến trang")
-        dialog.resize(430, 400)
-        box = QVBoxLayout(dialog)
-        search = QLineEdit()
-        search.setPlaceholderText("Tìm trang…")
-        listing = QListWidget()
-        box.addWidget(search)
-        box.addWidget(listing)
-
-        def populate():
-            listing.clear()
-            query = search.text().casefold()
-            for key, title in PAGE_TITLES.items():
-                if query in title.casefold():
-                    listing.addItem(title)
-                    listing.item(listing.count() - 1).setData(Qt.ItemDataRole.UserRole, key)
-            if listing.count():
-                listing.setCurrentRow(0)
-
-        def go():
-            item = listing.currentItem()
-            if item:
-                self.navigate(item.data(Qt.ItemDataRole.UserRole))
-                dialog.accept()
-
-        search.textChanged.connect(populate)
-        search.returnPressed.connect(go)
-        listing.itemActivated.connect(lambda _: go())
-        populate()
-        dialog.exec()
 
     def notify(self, message, error=False):
         self.toast.setProperty("error", error)
@@ -442,7 +417,6 @@ class SentinelWindow(QMainWindow):
         if self.connection.styleSheet() != style:
             self.connection.setStyleSheet(style)
         self.ai.setText("AI sẵn sàng" if value.get("model_loaded") else "AI chưa sẵn sàng")
-        self.model_side.setText("LightGBM · Xử lý trên máy")
         if self.page == "settings":
             self.pages["settings"].update_health()
 
@@ -491,6 +465,7 @@ class SentinelWindow(QMainWindow):
 def run(runtime_dir, *, port=0, tshark=None):
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setStyle("Fusion")
+    app.installEventFilter(StandardDialogStyle(app))
     app.setApplicationName("WiFi Sentinel AI")
     app.setFont(QFont("Segoe UI", 10))
     host = LocalRuntime(runtime_dir, port=port, tshark=tshark)

@@ -79,6 +79,7 @@ STATUSES = {
     "starting": "Đang khởi động",
     "stopping": "Đang dừng",
     "ready": "Sẵn sàng",
+    "building": "Đang tạo",
 }
 MODES = {"offline": "File offline", "replay": "Phát lại file", "live": "Thu trực tiếp"}
 
@@ -108,7 +109,7 @@ def cell(column, value):
         return {"retained_detections": "Chi tiết dự đoán", "threat_events": "Sự kiện cần xem xét"}.get(
             value, value
         )
-    if column in ("summary.samples", "sample_count", "source_row") and isinstance(value, int):
+    if column in ("summary.samples", "samples", "sample_count", "source_row") and isinstance(value, int):
         return number(value)
     return str(value)
 

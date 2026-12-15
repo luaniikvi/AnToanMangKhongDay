@@ -13,11 +13,15 @@ Severity = Literal["low", "medium", "high"]
 AlertOrigin = Literal['manual_review','automatic_policy']
 EvidenceStatus = Literal['provisional','valid','invalidated']
 ReportScope = Literal['retained_detections','threat_events']
-ReportFormat = Literal['csv','pdf']
+ReportFormat = Literal['csv','pdf','xlsx']
 
 
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class DeleteSessions(Body):
+    ids: list[UUID] = Field(min_length=1, max_length=1000)
 
 
 class ApprovedAP(BaseModel):
@@ -96,8 +100,8 @@ class ReportCreate(Body):
 
     @model_validator(mode='after')
     def pdf_summary(self):
-        if self.layout == 'summary' and (self.format != 'csv' or self.scope != 'retained_detections'):
-            raise ValueError('Readable summary requires CSV and retained_detections scope')
+        if self.layout == 'summary' and (self.format == 'pdf' or self.scope != 'retained_detections'):
+            raise ValueError('Readable summary requires CSV or XLSX and retained_detections scope')
         if self.format == 'pdf' and self.scope != 'threat_events':
             raise ValueError('PDF summarizes threat events; choose CSV for retained detection details')
         return self

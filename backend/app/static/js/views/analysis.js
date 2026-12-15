@@ -1,6 +1,6 @@
 import {pipeline} from '../pipeline.js';
-import {post, remove, ApiError} from '../api.js';
-import {el, icon, pageHeader, button, link, panel, notice, empty, field, select, badge, mode, status, table, pager, number, bytes, date, detail, percent, toast, showError, confirmAction, shortId, sourceTime} from '../ui.js';
+import {post, ApiError} from '../api.js';
+import {el, icon, pageHeader, button, link, panel, notice, empty, field, select, badge, mode, status, table, number, bytes, date, detail, percent, toast, showError, tableEditor, shortId, sourceTime} from '../ui.js';
 import {records} from '../records.js';
 import {contributionChart} from '../charts.js';
 
@@ -86,6 +86,12 @@ export function mount(app, root, ctx) {
     resultsArea.replaceChildren();
   }
   ctx.cleanup(clearResults);
+  const sessions = tableEditor(ctx, '/api/analysis/jobs', 'phiên', deleted => {
+    listOffset = 0;
+    revision++;
+    if (deleted.has(selectedKey)) location.hash = '#/analysis';
+    else app.refresh();
+  });
   const selectedKey = ctx.params.get('job'); let selectedFile = null; let limits = null; let listOffset = 0; let resultsOffset = 0; let revision = 0;
   const errors = el('div', {class: 'section-gap', role: 'status'});
   const input = el('input', {type: 'file', accept: '.csv,.pcap,.pcapng', hidden: true, id: 'analysis-file', 'aria-label': 'Chọn file CSV hoặc PCAP'});
@@ -155,8 +161,8 @@ export function mount(app, root, ctx) {
     if (!app.upload) submit.disabled = !selectedFile || app.health?.status === 'degraded';
     const listRows = jobs.items.map(value => [el('div', {class: 'table-title'}, icon('file'), el('div', {}, el('span', {class: 'filename', title: value.filename}, value.filename), el('div', {class: 'cell-secondary'}, value.kind.toUpperCase() + ' · ' + value.mode.toUpperCase() + ' · ' + shortId(value.id)))),
       status(value.status), number(value.summary?.samples), number(value.retained_rows), date(value.created_at, true), el('a', {class: 'text-button', href: '#/analysis?job=' + value.id}, 'Xem phiên')]);
-    listArea.replaceChildren(table(['File nguồn', 'Trạng thái', 'Mẫu đã xử lý', 'Chi tiết giữ lại', 'Thời gian tạo', ''], listRows,
-      {title: 'Chưa có phiên phân tích', description: 'File được nhận thành công sẽ tạo một phiên trong danh sách này.'}), pager(jobs, offset => { listOffset = offset; revision++; app.refresh(); }));
+    sessions(listArea, jobs, ['File nguồn', 'Trạng thái', 'Mẫu đã xử lý', 'Chi tiết giữ lại', 'Thời gian tạo', ''], listRows,
+      {title: 'Chưa có phiên phân tích', description: 'File được nhận thành công sẽ tạo một phiên trong danh sách này.'}, offset => { listOffset = offset; revision++; app.refresh(); });
     flow.update(job);
     if (!job) return;
     jobArea.replaceChildren(el('div', {class: 'job-heading'}, el('div', {}, el('strong', {class: 'filename'}, job.filename), el('div', {class: 'job-meta'}, status(job.status), mode(job.mode), badge(job.kind.toUpperCase())))));
@@ -175,9 +181,7 @@ export function mount(app, root, ctx) {
         cancel.disabled = true; try { await post('/api/analysis/jobs/' + job.id + '/cancel'); toast('Đã gửi yêu cầu hủy. Chờ backend xác nhận trạng thái.'); app.refresh(); }
         catch (error) { showError(errors, error); cancel.disabled = false; }
       }, 'danger'); cancel.disabled = job.cancel_requested; actions.append(cancel);
-    } else actions.append(button('Xóa phiên', 'trash', () => confirmAction('Xóa phiên phân tích?', `Xóa ${job.filename} và chi tiết được lưu. Report và alert chưa giải quyết vẫn được bảo vệ.`, 'Xóa phiên', async () => {
-      await remove('/api/analysis/jobs/' + job.id); toast('Đã xóa phiên.'); location.hash = '#/analysis';
-    }), 'small ghost'));
+    }
     if (job.status === 'complete') actions.prepend(link('Xem lịch sử', 'history?job=' + job.id, 'history', 'small'));
     jobArea.append(actions);
     if (job.error) jobArea.append(el('div', {class: 'section-gap'}, notice(job.error.message, 'error', `Phiên ${job.status === 'cancelled' ? 'đã hủy' : 'thất bại'} · ${job.error.code}`)));

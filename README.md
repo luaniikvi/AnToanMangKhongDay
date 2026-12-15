@@ -85,7 +85,7 @@ Polkit xác thực riêng thao tác đổi chế độ. Nút chỉ tác động 
 3. PCAP/PCAPNG cần TShark tương thích mapping và capture Wi-Fi 802.11/Radiotap. Ethernet/IP thông thường không tương thích. Backend chấp nhận TShark 4.4.x, 4.6.x hoặc 5.0.x khi đủ trường và đúng kiểu dữ liệu AWID. Có thể truyền đường dẫn bằng `start.bat --tshark "C:\duong-dan\tshark.exe"`.
 4. Replay dùng PCAP/PCAPNG có timestamp. CSV chỉ phân tích Offline. Nguồn Offline, Replay và Live được ghi riêng trên giao diện/lưu trữ/report.
 5. Live cần thêm Dumpcap, Npcap trên Windows, adapter/driver và quyền thu raw 802.11 thực sự. Chọn thiết bị và mạng được phép, đọc chẩn đoán, xác nhận quyền giám sát rồi nhấn Start. Chỉ thu thụ động; không injection/jamming/disconnect. Monitor mode có thể ngắt kết nối adapter; kiểm tra khôi phục sau Stop.
-6. Xem Alerts/History, lọc/phân trang và review sự kiện; xuất CSV hoặc PDF trong Reports. PDF cần ReportLab/font Unicode phù hợp; xem capability trong UI. Không tạo cảnh báo giả để demo.
+6. Xem Alerts/History, lọc/phân trang và review sự kiện; xuất PDF phân tích, CSV UTF-8 BOM hoặc Excel (XLSX) trong Báo cáo. PDF cần ReportLab và phông Unicode. XLSX dùng XlsxWriter. Tỷ lệ dự đoán tính trên mẫu đã phân loại toàn phiên. Điểm trung bình và biểu đồ theo thời gian chỉ dùng mẫu còn lưu có dữ liệu tương ứng. Không tạo cảnh báo giả để demo.
 
 Trong ứng dụng desktop, vào **Giám sát Wi-Fi → Đọc mạng & thiết bị → Mạng Wi-Fi**. Trên Windows, ứng dụng hiển thị Wi-Fi đang kết nối. Trên Linux, nút này đọc thiết bị thu và danh sách mạng riêng biệt.
 

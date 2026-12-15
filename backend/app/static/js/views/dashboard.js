@@ -52,6 +52,9 @@ export function mount(app, root, ctx) {
     patch('quality',[data.low_confidence_samples,data.insufficient_samples,data.inference_ms_per_predicted_sample,data.packet_rate],quality,()=>el('div',{},
       `Độ tin cậy thấp: ${number(data.low_confidence_samples)} · Thiếu dữ liệu: ${number(data.insufficient_samples)} · Inference: ${number(data.inference_ms_per_predicted_sample)} ms/mẫu · Live: ${number(data.packet_rate)} gói/s · Score chưa hiệu chỉnh`));
     const points=data.timeline.slice(-300); lineWrap.hidden=!points.length;lineEmpty.hidden=!!points.length;
+    if(!points.length) {
+      charts.clear();cache.delete('timeline');cache.delete('classes');
+    }
     if(points.length && changed('timeline', points)) {
       charts.create(canvas,'line',{labels:points.map(point=>date(point.timestamp,true)),datasets:[{label:'Số mẫu',data:points.map(point=>point.samples),fill:true,tension:.25,borderWidth:2,pointRadius:points.length<30?3:0,pointHoverRadius:5}]});
     }

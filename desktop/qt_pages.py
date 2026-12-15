@@ -1,9 +1,11 @@
 """Eight native SOC workspaces over the unchanged loopback API."""
 
 import json
+from datetime import datetime, time, timezone
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QDoubleSpinBox,
     QLineEdit,
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from backend.app.config import DEMO_CSV, MIB
 from backend.app.config import PROJECT_ROOT as ROOT
+from backend.app.services.report_summary import report_identity
 
 from .design import (
     Card,
@@ -23,7 +26,6 @@ from .design import (
     Details,
     FittedImage,
     Metrics,
-    PacketRateChart,
     ResultsTable,
     button,
     combo,
@@ -31,7 +33,7 @@ from .design import (
     text,
     wrap_long_words,
 )
-from .inspection import Analysis, inspect
+from .inspection import Analysis, SESSION_COLUMNS, display_session, inspect
 from .presentation import (
     CLASS_DESCRIPTIONS,
     CLASS_FULL,
@@ -43,7 +45,7 @@ from .presentation import (
 from .qt_base import (
     Page,
     PaginatedPage,
-    confirm,
+    TableEditor,
     row,
     save_file,
     select_value,
@@ -69,18 +71,10 @@ class Dashboard(Page):
             "Kiểm tra dữ liệu Wi-Fi",
             "AI tìm dấu hiệu bất thường trong dữ liệu Wi-Fi. Mở ứng dụng sẽ không tự thu dữ liệu từ mạng của bạn.",
         )
-        start = Card("Bạn muốn bắt đầu từ đâu?")
+        start = Card("Thao tác nhanh")
         self.example = button("Thử với file mẫu", self.try_example, "play", "primary")
         self.example.setVisible(DEMO_CSV.is_file())
-        start.box.addWidget(
-            text(
-                "Lần đầu sử dụng? Thử file mẫu có sẵn đáp án để xem AI phân loại đúng và bỏ sót những dòng nào."
-                if DEMO_CSV.is_file()
-                else "Chọn bảng dữ liệu AWID hoặc bản ghi Wi-Fi của bạn.",
-                "muted",
-                True,
-            )
-        )
+        self.example.setToolTip("Phân tích file AWID có nhãn gốc để đối chiếu dự đoán.")
         start.box.addLayout(
             row(
                 self.example,
@@ -90,29 +84,8 @@ class Dashboard(Page):
         )
         self.box.addWidget(start)
         self.saved_title = text("Kết quả đã lưu", "section")
-        self.saved_note = text(
-            "Số liệu dưới đây gộp các lần phân tích, kể cả file mẫu đã chạy. Chúng không cho biết Wi-Fi hiện tại có bị tấn công hay không.",
-            "muted",
-            True,
-        )
+        self.saved_title.setToolTip("Tổng hợp các phiên đã lưu, gồm cả file mẫu.")
         self.box.addWidget(self.saved_title)
-        self.box.addWidget(self.saved_note)
-        self.welcome = Card("Cách đọc kết quả")
-        self.welcome.box.addWidget(
-            text("1.  Mỗi dòng là một mẫu dữ liệu Wi-Fi. AI sẽ thử phân loại từng dòng.", None, True)
-        )
-        self.welcome.box.addWidget(
-            text("2.  Nếu file có đáp án, ứng dụng sẽ chỉ ra những dòng AI đoán sai hoặc bỏ sót.", None, True)
-        )
-        self.welcome.box.addWidget(
-            text(
-                "3.  Nhấp đúp một dòng để xem giải thích. Cần kiểm tra thêm trước khi kết luận có tấn công.",
-                None,
-                True,
-            )
-        )
-        self.box.addWidget(self.welcome)
-        self.welcome.hide()
         self.metrics = Metrics(
             ["Mẫu đã phân tích", "Lần hoàn tất", "AI đánh dấu", "Cảnh báo cần xem"],
             notes=[
@@ -124,47 +97,68 @@ class Dashboard(Page):
         )
         self.box.addWidget(self.metrics)
         timeline = Card("Hoạt động phân tích", "Số mẫu theo thời điểm hoàn tất phiên · tối đa 300 phiên")
-        self.timeline = Chart(
-            "bars", "Chưa có phiên phân tích hoàn tất.\nBắt đầu bằng một file PCAP hoặc CSV của bạn."
-        )
+        self.timeline = Chart("bars", "Chưa có phiên phân tích hoàn tất.")
+        self.timeline.setAccessibleName("Mẫu theo phiên")
+        self.timeline.setMinimumHeight(220)
+        timeline.box.addWidget(self.timeline, 1)
         classes = Card("Phân bố dự đoán", "Tổng hợp từ kết quả đã lưu, tách biệt với xác nhận tấn công")
         self.classes = Chart("donut", "Chưa có dữ liệu phân loại")
-        classes.box.addWidget(self.classes)
-        self.classes.setToolTip(CLASS_HELP)
-        graphs = QTabWidget()
-        graphs.addTab(self.timeline, "Mẫu theo phiên")
-        self.rate = PacketRateChart(
-            "Chưa có số đo gói/giây. Số đo chỉ xuất hiện khi Live hoặc Replay hoạt động.", timestamps=True
-        )
-        graphs.addTab(self.rate, "Lưu lượng quan sát")
-        timeline.box.addWidget(graphs)
+        classes.box.addWidget(self.classes, 1)
         self.graphs = self.add_split(timeline, classes)
-        jobs = Card("Phiên gần đây")
-        self.jobs = DataTable(
-            [
-                ("filename", "Nguồn dữ liệu"),
-                ("mode", "Nguồn"),
-                ("status", "Trạng thái"),
-                ("summary.samples", "Số mẫu"),
-            ],
-            height=240,
+        self.graphs.setSizes([460, 540])
+        recent = QWidget()
+        self.recent_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, recent)
+        self.recent_layout.setContentsMargins(0, 0, 0, 0)
+        self.recent_layout.setSpacing(14)
+        self.jobs = self.recent_table(
+            "Phiên gần đây", SESSION_COLUMNS, "Chưa có phiên phân tích.", "status",
+            button("Mở phiên đã chọn", lambda: self.open_job(self.jobs.current()), "analysis"),
         )
-        jobs.box.addWidget(self.jobs)
         self.jobs.table.doubleClicked.connect(lambda: self.open_job(self.jobs.current()))
-        jobs.box.addWidget(button("Mở phiên đã chọn", lambda: self.open_job(self.jobs.current()), "analysis"))
-        alerts = Card("Cảnh báo gần đây")
-        self.alerts = DataTable(
-            [("title", "Sự kiện"), ("filename", "Dữ liệu"), ("severity", "Mức độ"), ("status", "Xử lý")],
-            empty="Chưa có cảnh báo cần xem.",
-            height=240,
+        self.alerts = self.recent_table(
+            "Cảnh báo gần đây",
+            [
+                ("title", "Sự kiện", 115, 4),
+                ("filename", "Tên file", 212, 11),
+                ("ssid", "Tên Wi-Fi", 132, 6),
+                ("detected_date", "Ngày", 105, 1),
+                ("detected_time", "Giờ", 85, 1),
+                ("severity", "Mức độ", 100, 1),
+                ("status", "Xử lý", 120, 2),
+            ],
+            "Chưa có cảnh báo cần xem.", "predicted_label",
+            button("Xem tất cả cảnh báo", lambda: app.navigate("alerts"), "chevron"),
         )
-        alerts.box.addWidget(self.alerts)
-        alerts.box.addWidget(button("Xem tất cả cảnh báo", lambda: app.navigate("alerts"), "chevron"))
-        recent = self.add_split(jobs, alerts)
-        self.saved_widgets = (self.saved_title, self.saved_note, self.metrics, recent)
+        self.box.addWidget(recent)
+        self.saved_widgets = (self.saved_title, self.metrics, recent)
         for widget in (*self.saved_widgets, self.graphs):
             widget.hide()
         self.finish()
+
+    def recent_table(self, title, columns, empty, color_by, action):
+        card = Card()
+        table = ResultsTable(columns, empty, self.viewport(), color_by=color_by, visible_rows=6)
+        table.search.setPlaceholderText("Tìm trong bảng…")
+        table.search.setToolTip("Lọc các dòng trong bảng này.")
+        table.search.setMaximumWidth(240)
+        table.search.setMinimumWidth(70)
+        heading = row(text(title, "section"))
+        heading.addStretch()
+        heading.addWidget(table.search)
+        heading.addWidget(action)
+        card.box.addLayout(heading)
+        card.box.addWidget(table)
+        self.recent_layout.addWidget(card)
+        return table
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Only share a row when both tables have room for their readable column widths.
+        if hasattr(self, "recent_layout"):
+            minimum = max(sum(col[2] for col in grid.columns) for grid in (self.jobs, self.alerts))
+            scale = max(1, self.font().pixelSize() / 13)
+            wide = self.viewport().width() >= 2 * (minimum + 95) * scale + 160
+            self.recent_layout.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
 
     def try_example(self):
         self.app.navigate("analysis")
@@ -179,8 +173,8 @@ class Dashboard(Page):
             "refresh",
             lambda: (
                 self.app.api.get("/api/dashboard/stats"),
-                self.app.api.get("/api/analysis/jobs", limit=6),
-                self.app.api.get("/api/alerts", limit=6),
+                self.app.api.get("/api/analysis/jobs", limit=6, session_list="true"),
+                self.app.api.get("/api/alerts", limit=6, by_detection="true"),
             ),
         )
 
@@ -197,15 +191,13 @@ class Dashboard(Page):
         )
         for widget in self.saved_widgets:
             widget.setVisible(has_data)
-        self.welcome.setVisible(not has_data)
-        self.graphs.setVisible(bool(stats.get("completed_sessions") or stats.get("current_stream")))
         points = stats.get("timeline") or []
+        self.graphs.setVisible(bool(stats.get("completed_sessions") or points))
         self.timeline.set([x["samples"] for x in points], [x["timestamp"] or "" for x in points])
         counts = stats.get("class_counts") or {}
         self.classes.set([counts.get(k, 0) for k in CLASSES], list(CLASSES.values()))
-        self.jobs.set(jobs["items"])
-        self.alerts.set(alerts["items"])
-        self.rate.sample(stats.get("current_stream"))
+        self.jobs.set([display_session(item) for item in jobs["items"][:6]])
+        self.alerts.set([display_detection(item) for item in alerts["items"][:6]])
 
     def open_job(self, job):
         if job:
@@ -213,20 +205,89 @@ class Dashboard(Page):
             self.app.navigate("analysis")
 
 
+def detection_bound(value, end=False):
+    value = value.strip()
+    if not value:
+        return None
+    if "/" in value:
+        day, *clock = value.split(maxsplit=1)
+        date = datetime.strptime(day, "%d/%m/%Y").date()
+        if clock:
+            fmt = "%H:%M:%S" if clock[0].count(":") == 2 else "%H:%M"
+            local_time = datetime.strptime(clock[0], fmt).time()
+            if end:
+                local_time = local_time.replace(second=local_time.second if fmt.endswith("%S") else 59, microsecond=999999)
+        else:
+            local_time = time.max if end else time.min
+        moment = datetime.combine(date, local_time)
+    else:
+        moment = datetime.fromisoformat(value)
+        if end and len(value) == 10:
+            moment = datetime.combine(moment.date(), time.max)
+    return moment.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def display_detection(item):
+    raw = item.get("detected_at") or item.get("timestamp")
+    stamp = datetime.fromisoformat(raw).astimezone() if raw else None
+    return dict(item, ssid=item.get("ssid") or "Không xác định",
+                detected_time=stamp.strftime("%H:%M:%S") if stamp else "—",
+                detected_date=stamp.strftime("%d/%m/%Y") if stamp else "—")
+
+
 class ResultsPage(PaginatedPage):
     def init_filters(self, placeholder):
-        self.filters = {}
+        self.filters = {"by_detection": "true"} if self.name == "alerts" else {}
         self.query = QLineEdit()
         self.query.setPlaceholderText(placeholder)
         self.query.setMaxLength(128)
         self.mode = combo(MODES_OPTIONS)
         self.search_timer = self.debounce(self.query, self.apply)
 
+    def add_date_filters(self, card):
+        self.from_time = QLineEdit()
+        self.to_time = QLineEdit()
+        for edit, label in ((self.from_time, "Từ"), (self.to_time, "Đến")):
+            edit.setPlaceholderText(label + " · dd/MM/yyyy HH:mm:ss")
+            edit.setToolTip("Theo giờ máy. Có thể bỏ phần giờ hoặc giây, hoặc nhập ISO 8601 kèm múi giờ.")
+            edit.setClearButtonEnabled(True)
+            edit.returnPressed.connect(self.apply)
+        self.order = combo([("Mới nhất", False), ("Cũ nhất", True)])
+        self.order.currentIndexChanged.connect(self.apply)
+        self.order.setToolTip("Sắp xếp toàn bộ kết quả theo thời gian phát hiện.")
+        card.box.addLayout(row(self.from_time, self.to_time, self.order, button("Áp dụng bộ lọc", self.apply, "filter")))
+
     def apply(self):
         self.search_timer.stop()
+        try:
+            start = detection_bound(self.from_time.text())
+            end = detection_bound(self.to_time.text(), end=True)
+            if start and end and start > end:
+                raise ValueError
+        except (ValueError, OverflowError, OSError):
+            self.app.error(ValueError("Kiểm tra khoảng thời gian phát hiện (dd/MM/yyyy HH:mm:ss)."))
+            return
         self.offset = 0
-        self.filters = dict(q=self.query.text(), mode=self.mode.currentData(), **self.filter_values())
+        self.filters = dict(q=self.query.text(), mode=self.mode.currentData(), from_time=start, to_time=end,
+                            ascending=str(self.order.currentData()).lower(), **self.filter_values())
+        if self.name == "alerts":
+            self.filters["by_detection"] = "true"
+        header = self.table.table.horizontalHeader()
+        section = header.sortIndicatorSection()
+        if section < 0 or self.table.columns[section][0] not in ("detected_time", "detected_date"):
+            section = self.date_column
+        order = Qt.SortOrder.AscendingOrder if self.order.currentData() else Qt.SortOrder.DescendingOrder
+        header.setSortIndicator(section, order)
+        self.table.proxy.sort(-1)
         self.refresh()
+
+    def sort_detection(self, section, order):
+        if section < 0 or self.table.columns[section][0] not in ("detected_time", "detected_date"):
+            return
+        ascending = order == Qt.SortOrder.AscendingOrder
+        self.table.proxy.sort(-1)
+        if self.order.currentData() != ascending:
+            select_value(self.order, ascending)
 
     def page_parameters(self):
         return dict(super().page_parameters(), **self.filters)
@@ -237,23 +298,32 @@ class ResultsPage(PaginatedPage):
     def add_results(self, card, columns, empty):
         self.box.setSpacing(14)
         card.box.setSpacing(10)
+        columns[1:1] = [
+            ("ssid", "Tên Wi-Fi", 123, 7),
+            ("detected_time", "Giờ phát hiện", 100, 1),
+            ("detected_date", "Ngày phát hiện", 113, 1),
+        ]
+        self.date_column = next(i for i, col in enumerate(columns) if col[0] == "detected_date")
         self.table = ResultsTable(columns, empty, self.viewport())
+        header = self.table.table.horizontalHeader()
+        header.sortIndicatorChanged.connect(self.sort_detection)
+        header.setSortIndicator(self.date_column, Qt.SortOrder.DescendingOrder)
+        header.setToolTip("Giờ và ngày phát hiện sắp xếp toàn bộ kết quả. Các cột khác sắp xếp trang hiện tại.")
         card.box.addWidget(self.table)
         self.pager(card.box, self.page)
-        for control in (self.paging, self.previous, self.next):
-            control.hide()
         self.box.addWidget(card)
         self.displayed_offset = 0
 
     def received(self, value):
-        self.table.set(value["items"])
+        if value["offset"] and value["offset"] >= value["total"]:
+            self.offset = max(0, (value["total"] - 1) // value["limit"] * value["limit"])
+            self.refresh()
+            return
+        self.table.set([display_detection(item) for item in value["items"]])
         if self.displayed_offset != value["offset"]:
             self.table.table.scrollToTop()
             self.displayed_offset = value["offset"]
         self.page_info(value)
-        self.paging.setVisible(bool(value["total"]))
-        for control in (self.previous, self.next):
-            control.setVisible(value["offset"] > 0 or value["total"] > value["limit"])
 
 
 class History(ResultsPage):
@@ -262,9 +332,9 @@ class History(ResultsPage):
             app,
             "history",
             "Lịch sử kết quả",
-            "Nhập tên file để tìm lại kết quả. Nhấp đúp một dòng để đọc giải thích. Bạn có thể để trống các ô thời gian.",
+            "Tìm theo tên Wi-Fi hoặc file. Giờ phát hiện là lúc AI phân loại, theo giờ máy.",
         )
-        self.init_filters("Tìm tên file, nhãn hoặc mã phiên…")
+        self.init_filters("Tìm Wi-Fi, file, nhãn, mã phiên…")
         card = Card()
         self.category = combo(
             [("Tất cả nhóm", None)] + [(CLASSES[key], index) for index, key in enumerate(CLASSES)]
@@ -282,18 +352,11 @@ class History(ResultsPage):
         self.category.view().setMinimumWidth(180)
         self.category.setToolTip("\n".join(CLASS_FULL[key] for key in CLASS_DESCRIPTIONS))
         card.box.addLayout(row(self.query, self.mode, self.category, self.quality))
-        self.from_time = QLineEdit()
-        self.from_time.setPlaceholderText("Từ · ISO 8601 có múi giờ")
-        self.to_time = QLineEdit()
-        self.to_time.setPlaceholderText("Đến · ISO 8601 có múi giờ")
-        self.order = combo([("Mới nhất", False), ("Cũ nhất", True)])
-        card.box.addLayout(
-            row(self.from_time, self.to_time, self.order, button("Áp dụng bộ lọc", self.apply, "filter"))
-        )
+        self.add_date_filters(card)
         self.add_results(
             card,
             [
-                ("filename", "Tên file", 120, 8),
+                ("filename", "Tên file", 160, 11),
                 ("source_row", "Dòng / gói", 86, 2),
                 ("mode", "Nguồn", 110, 2),
                 ("predicted_label", "AI dự đoán", 108, 2),
@@ -327,9 +390,6 @@ class History(ResultsPage):
         return dict(
             class_id=self.category.currentData(),
             status=self.quality.currentData(),
-            from_time=self.from_time.text().strip(),
-            to_time=self.to_time.text().strip(),
-            ascending=str(self.order.currentData()).lower(),
         )
 
     def create_review(self):
@@ -356,10 +416,10 @@ class Alerts(ResultsPage):
             app,
             "alerts",
             "Cảnh báo",
-            "Một cảnh báo có thể gộp nhiều dòng AI đánh dấu. Chọn một cảnh báo để xem nguồn và cách kiểm tra. Số cảnh báo không phải số lần bị tấn công.",
+            "Tên Wi-Fi và thời gian phát hiện lấy theo mẫu đầu tiên của cảnh báo, theo giờ máy.",
         )
         self.current = None
-        self.init_filters("Tìm sự kiện…")
+        self.init_filters("Tìm Wi-Fi, sự kiện, file…")
         card = Card()
         self.severity = combo([("Tất cả mức độ", None)] + SEVERITIES)
         self.lifecycle = combo(
@@ -370,21 +430,20 @@ class Alerts(ResultsPage):
                 ("Đã xử lý", "resolved"),
             ]
         )
-        card.box.addLayout(
-            row(self.query, self.mode, self.severity, self.lifecycle, button("Lọc", self.apply, "filter"))
-        )
+        card.box.addLayout(row(self.query, self.mode, self.severity, self.lifecycle))
+        self.add_date_filters(card)
         self.add_results(
             card,
             [
                 ("title", "Sự kiện", 84, 7),
-                ("filename", "Dữ liệu", 80, 6),
+                ("filename", "Tên file", 114, 11),
                 ("severity", "Mức độ", 90, 2),
                 ("status", "Xử lý", 108, 2),
                 ("sample_count", "Số mẫu", 68, 1),
                 ("mode", "Nguồn", 103, 2),
                 ("evidence_status", "Bằng chứng", 122, 2),
             ],
-            "Chưa có cảnh báo phù hợp. Bạn có thể kiểm tra từng dự đoán trong Lịch sử kết quả.",
+            "Chưa có cảnh báo phù hợp.",
         )
         review = Card("Xử lý sự kiện")
         self.description = text("Chọn một cảnh báo để đọc bằng chứng.", "muted", True)
@@ -410,6 +469,15 @@ class Alerts(ResultsPage):
     def filter_values(self):
         return dict(severity=self.severity.currentData(), status=self.lifecycle.currentData())
 
+    def discard_sessions(self, keys):
+        if self.current and self.current.get("job_id") in keys:
+            self.current = None
+            self.note.clear()
+            self.detail.clear()
+            self.description.setText("Chọn một cảnh báo để đọc bằng chứng.")
+            self.save_button.setEnabled(False)
+        self.refresh()
+
     def select(self, selected):
         self.request("detail", lambda: self.app.api.get("/api/alerts/" + selected["id"]), self.selected)
 
@@ -425,10 +493,10 @@ class Alerts(ResultsPage):
         self.description.setText(
             wrap_long_words(
                 f"{cell('title', value['title'])} · {number(value['sample_count'])} mẫu · {MODES.get(value['mode'], value['mode'])} · {value.get('filename', '—')}\n"
-                f"{source} · {value.get('created_at', '—')} · ID {value['id']}\n"
+                f"{source} · ID {value['id']}\n"
                 f"Ưu tiên {cell('severity', value['severity'])} · điểm trung bình {score} · "
                 f"dòng/khung {value.get('first_source_row', '—')}–{value.get('last_source_row', '—')} · {cell('evidence_status', value.get('evidence_status'))}\n"
-                "Chưa xác minh tấn công. Điểm AI không đo nguy cơ bị tấn công. Đánh dấu đã xử lý chỉ cập nhật trạng thái.\n"
+                "Chưa xác minh tấn công. Điểm AI không đo mức rủi ro.\n"
                 + "\n".join(value.get("recommendations", {}).get("actions", []))
             )
         )
@@ -478,7 +546,7 @@ class Model(Page):
         )
         self.box.addWidget(self.metrics)
         context = Card(
-            "AI đọc những gì?",
+            "Thông tin mô hình",
             "AI xem các thông tin như độ dài, loại gói, tần số và tín hiệu. Mỗi loại gói có thể thiếu một số trường.",
         )
         categories = text(" · ".join(CLASS_FULL.values()), "muted", True)
@@ -488,15 +556,17 @@ class Model(Page):
         context.box.addWidget(self.status)
         self.box.addWidget(context)
         benchmark = Card(
-            "AI làm đúng bao nhiêu trên dữ liệu thử nghiệm?",
+            "Kết quả kiểm thử",
             "Precision cho biết trong các dòng AI chọn vào một nhóm, bao nhiêu phần trăm là đúng. Recall cho biết AI tìm được bao nhiêu phần trăm số dòng thực sự thuộc nhóm đó. F1 cân bằng hai chỉ số này.",
         )
-        self.benchmark_status = text("Máy chưa có báo cáo kiểm thử phù hợp để đối chiếu.", "muted", True)
+        self.benchmark_status = text("", "muted", True)
+        self.benchmark_status.hide()
         benchmark.box.addWidget(self.benchmark_status)
         self.benchmark = DataTable(
             [("label", "Nhóm"), ("precision", "Precision"), ("recall", "Recall"), ("f1", "F1")],
-            empty="Chưa có báo cáo dataset phù hợp với model hiện tại.",
+            empty="Chưa có báo cáo phù hợp với mô hình.",
             height=270,
+            compact_empty=True,
         )
         benchmark.box.addWidget(self.benchmark)
         self.box.addWidget(benchmark)
@@ -522,9 +592,6 @@ class Model(Page):
         self.tabs.addTab(features, "Chi tiết đầu vào")
         visuals = QWidget()
         visuals_box = QVBoxLayout(visuals)
-        visuals_box.addWidget(
-            text("Ảnh kết quả huấn luyện đã lưu · không phải độ chính xác mạng hiện tại", "muted", True)
-        )
         figures = QTabWidget()
         visuals_box.addWidget(figures)
         for name, title in (
@@ -533,7 +600,7 @@ class Model(Page):
         ):
             label = FittedImage(ROOT / "saved_models" / name)
             figures.addTab(label, title)
-        self.tabs.addTab(visuals, "Biểu đồ đã lưu")
+        self.tabs.addTab(visuals, "Biểu đồ huấn luyện")
         self.detail = Details(260)
         self.tabs.addTab(self.detail, "Metadata & hash")
         self.finish()
@@ -557,7 +624,7 @@ class Model(Page):
         accuracy = recorded.get("last_accuracy")
         f1 = recorded.get("last_macro_f1")
         self.status.setText(
-            f"Trong kết quả đã lưu, AI phân loại đúng {accuracy:.2%} số dòng. Điểm F1 trung bình của bốn nhóm là {f1:.2%}.\nChưa kiểm chứng hiệu quả trên mạng độc lập."
+            f"Accuracy {accuracy:.2%} · Macro-F1 {f1:.2%}\nChưa kiểm chứng hiệu quả trên mạng độc lập."
             if accuracy is not None and f1 is not None
             else "AI xử lý trên máy. Chưa có đánh giá mạng độc lập."
         )
@@ -588,8 +655,9 @@ class Model(Page):
                 if len(rows) != 4:
                     continue
                 self.benchmark.set(rows)
+                self.benchmark_status.show()
                 self.benchmark_status.setText(
-                    f"Bản sao AWID Test · {number(metrics['evaluated_rows'])} dòng · Tỷ lệ đoán đúng {metrics['accuracy']:.2%} · Macro-F1 {metrics['macro_f1']:.2%}\nChưa xác minh độc lập nguồn dữ liệu và mức trùng với tập huấn luyện. Xem cột Recall để biết nhóm nào dễ bị bỏ sót."
+                    f"Bản sao AWID Test · {number(metrics['evaluated_rows'])} dòng · Tỷ lệ đoán đúng {metrics['accuracy']:.2%} · Macro-F1 {metrics['macro_f1']:.2%}\nChưa xác minh độc lập nguồn dữ liệu và mức trùng với tập huấn luyện."
                 )
                 self.benchmark_status.setToolTip(str(path))
                 return
@@ -607,10 +675,12 @@ class Reports(PaginatedPage):
             app,
             "reports",
             "Báo cáo",
-            "Xuất kết quả đã hoàn tất thành CSV hoặc PDF. Nguồn dữ liệu và phạm vi giữ lại luôn được ghi rõ.",
+            "Xuất kết quả đã hoàn tất thành CSV, XLSX hoặc PDF. Nguồn dữ liệu và phạm vi giữ lại luôn được ghi rõ.",
         )
         self.pending_job = None
         self.job_choices = []
+        self.export_attempt = None
+        self.report_rows = []
         form = Card("Tạo báo cáo")
         self.job = combo([])
         self.scope = combo(
@@ -620,85 +690,114 @@ class Reports(PaginatedPage):
                 ("Cảnh báo chi tiết", "threat_events"),
             ]
         )
-        self.format = combo([("CSV", "csv"), ("PDF tóm tắt", "pdf")])
+        self.format = combo([("CSV", "csv"), ("PDF phân tích", "pdf"), ("Excel (XLSX)", "xlsx")])
         form.box.addLayout(row(self.job, self.scope, self.format))
         self.format.currentIndexChanged.connect(self.format_changed)
-        form.box.addWidget(
-            text(
-                "Tóm tắt: số mẫu, phân loại và nhận định bằng tiếng Việt. Chi tiết kỹ thuật: dữ liệu từng dòng để đối chiếu.",
-                "muted",
-                True,
-            )
-        )
+        self.scope.setToolTip("Bản tóm tắt gồm số mẫu và phân loại. Bản chi tiết gồm dữ liệu từng dòng.")
         self.capability = text("Đang kiểm tra khả năng xuất…", "muted")
         form.box.addWidget(self.capability)
         self.create_button = button("Tạo báo cáo", self.create, "reports", "primary")
-        form.box.addWidget(self.create_button)
+        form.box.addWidget(self.create_button, 0, Qt.AlignmentFlag.AlignRight)
         self.box.addWidget(form)
         listing = Card("Báo cáo đã tạo")
-        self.table = DataTable(
+        self.table = ResultsTable(
             [
-                ("id", "Mã báo cáo"),
-                ("format", "Định dạng"),
-                ("scope", "Nội dung"),
-                ("status", "Trạng thái"),
-                ("created_at", "Thời gian"),
+                ("filename", "Tên báo cáo", 222, 12),
+                ("ssid", "Tên Wi-Fi", 128, 6),
+                ("format", "Định dạng", 95, 1),
+                ("report_content", "Nội dung", 181, 4),
+                ("status", "Trạng thái", 110, 2),
+                ("created_date", "Ngày tạo", 104, 1),
+                ("created_time", "Giờ tạo", 86, 1),
             ],
-            empty="Chưa có báo cáo. Chọn một phiên hoàn tất để tạo báo cáo.",
-            height=320,
+            "Chưa có báo cáo.", self.viewport(), color_by="status", visible_rows=12,
         )
+        self.table.search.setPlaceholderText("Tìm báo cáo, Wi-Fi, định dạng hoặc ngày tạo…")
         listing.box.addWidget(self.table)
-        self.pager(listing.box, self.page)
-        listing.box.addLayout(
-            row(
-                button("Lưu file về máy", self.download, "download"),
-                button("Xóa báo cáo", self.delete, "trash", "danger"),
-            )
-        )
+        self.download_button = button("Lưu file về máy", self.download, "download", "primary")
+        self.editor = TableEditor(self.table, self.delete, normal_controls=(self.download_button,))
+        self.editor.edit.clicked.connect(self.update_actions)
+        self.editor.cancel.clicked.connect(self.update_actions)
+        actions = row(self.download_button, self.editor)
+        actions.addStretch()
+        self.pager(actions, self.page)
+        listing.box.addLayout(actions)
+        self.table.table.selectionModel().selectionChanged.connect(self.update_actions)
+        self.update_actions()
         self.box.addWidget(listing)
-        self.limits = technical(self.box, "Giới hạn xuất báo cáo")
         self.finish()
+
+    def discard_sessions(self, keys):
+        if self.pending_job in keys:
+            self.pending_job = None
+        if self.export_attempt and self.export_attempt.get("job_id") in keys:
+            self.export_attempt = None
+        if self.editor.editing:
+            self.editor.set_editing(False)
+        self.refresh()
 
     def select_job(self, key):
         self.pending_job = key
         self.refresh()
 
     def format_changed(self):
-        if self.format.currentData() == "pdf":
+        pdf = self.format.currentData() == "pdf"
+        if pdf:
             select_value(self.scope, "threat_events")
-        self.scope.setEnabled(self.format.currentData() != "pdf")
+        self.scope.setItemText(2, "Phân tích an toàn Wi-Fi" if pdf else "Cảnh báo chi tiết")
+        self.scope.setEnabled(not pdf)
 
     def load_page(self, **params):
         api = self.app.api
         return (
             api.get("/api/reports", **params),
-            api.get("/api/analysis/jobs", status="complete", limit=200),
+            api.get("/api/analysis/jobs", status="complete", session_list="true", limit=200),
             api.get("/api/reports/capabilities"),
         )
 
     def received(self, value):
         reports, jobs, capabilities = value
-        self.table.set(reports["items"])
+        if reports["offset"] and reports["offset"] >= reports["total"]:
+            self.offset = max(0, (reports["total"] - 1) // reports["limit"] * reports["limit"])
+            self.refresh()
+            return
+        self.report_rows = reports["items"]
+        self.show_reports()
         self.page_info(reports)
         choices = [
-            (item["id"], item["filename"], (item.get("summary") or {}).get("samples", 0))
+            (item["id"], item["filename"], item.get("samples", 0), item.get("ssid"))
             for item in jobs["items"]
         ]
         if choices != self.job_choices or self.pending_job:
             selected = self.pending_job or self.job.currentData()
             if choices != self.job_choices:
                 self.job.clear()
-                for key, filename, samples in choices:
+                for key, filename, samples, _ in choices:
                     self.job.addItem(f"{filename} · {number(samples)} mẫu", key)
                 self.job_choices = choices
             self.job.setCurrentIndex(max(0, self.job.findData(selected)) if choices else -1)
             self.pending_job = None
-        self.create_button.setEnabled(bool(choices))
-        self.capability.setText(
-            "CSV sẵn sàng · PDF " + ("sẵn sàng" if capabilities.get("pdf") else "chưa có thư viện/font phù hợp")
-        )
-        self.limits.set(capabilities)
+        self.create_button.setEnabled(bool(choices) and not self.creating() and not self.editor.editing)
+        self.capability.setText("Không thể xuất PDF do thiếu thư viện hoặc phông chữ.")
+        self.capability.setVisible(not capabilities.get("pdf"))
         self.format.model().item(1).setEnabled(bool(capabilities.get("pdf")))
+        self.format.model().item(2).setEnabled(bool(capabilities.get("xlsx")))
+
+    def creating(self):
+        return bool(self.export_attempt and self.export_attempt["status"] == "building")
+
+    def show_reports(self):
+        rows = self.report_rows
+        if self.export_attempt:
+            rows = [self.export_attempt, *rows]
+        self.table.set([{**item, **report_identity(item)} for item in rows])
+        self.update_actions()
+
+    def update_actions(self):
+        item = self.table.current()
+        self.download_button.setEnabled(item.get("status") == "ready")
+        self.editor.edit.setEnabled(bool(self.table.model.rows) and not self.creating())
+        self.create_button.setEnabled(bool(self.job_choices) and not self.creating() and not self.editor.editing)
 
     def create(self):
         if not self.job.currentData():
@@ -711,31 +810,62 @@ class Reports(PaginatedPage):
         }
         if body["scope"] == "summary":
             body.update(scope="retained_detections", layout="summary")
-        self.request(
-            "create", lambda: self.app.api.request("POST", "/api/reports", body), lambda _: self.refresh()
-        )
+        if self.creating():
+            return
+        attempt = dict(body, id="pending", created_at=datetime.now().astimezone().isoformat(),
+                       ssid=self.job_choices[self.job.currentIndex()][3], status="building",
+                       metadata={"layout": body.get("layout", "technical"), "analysis_version": 2})
+
+        def created(report):
+            self.export_attempt = None
+            previous = self.report_rows if not self.offset else []
+            self.report_rows = [report, *previous][:self.app.page_size]
+            self.offset = 0
+            self.table.search.clear()
+            self.show_reports()
+            self.create_button.setEnabled(True)
+            self.app.notify("Đã tạo báo cáo " + report_identity(report)["filename"])
+            self.refresh()
+
+        def failed(exc):
+            attempt["status"] = "failed"
+            self.create_button.setEnabled(True)
+            self.show_reports()
+            self.app.error(RuntimeError(f"Không thể tạo báo cáo. {exc}"))
+
+        self.export_attempt = attempt
+        self.create_button.setEnabled(False)
+        self.table.search.clear()
+        self.show_reports()
+        if not self.app.work("reports:create", lambda: self.app.api.request("POST", "/api/reports", body),
+                             created, failed):
+            failed("Dịch vụ chưa sẵn sàng.")
 
     def download(self):
         item = self.table.current()
-        if not item:
-            self.app.error(ValueError("Chọn báo cáo để lưu."))
+        if item.get("status") != "ready":
+            self.app.error(ValueError("Chọn báo cáo đã sẵn sàng để lưu."))
             return
-        path = save_file(self, "wifi-report-" + item["id"][:8] + "." + item["format"])
+        try:
+            path = save_file(self, item["filename"])
+        except (OSError, ValueError) as exc:
+            self.app.error(exc)
+            return
         if path:
             self.request(
                 "download",
                 lambda: self.app.api.download(item["id"], path),
-                lambda _: self.app.notify("Đã lưu báo cáo: " + path),
+                lambda result: self.app.notify("Đã lưu báo cáo tại " + result["path"]),
             )
 
-    def delete(self):
-        item = self.table.current()
-        if item and confirm(self, "Xóa báo cáo", "Xóa bản báo cáo đang lưu trong ứng dụng?", True):
-            self.request(
-                "delete",
-                lambda: self.app.api.request("DELETE", "/api/reports/" + item["id"]),
-                lambda _: self.refresh(),
-            )
+    def delete(self, keys):
+        extra = ("pending",) if self.export_attempt and not self.creating() else ()
+        self.delete_items(keys, endpoint="/api/reports", noun="báo cáo", finished=self.deleted, extra=extra)
+
+    def deleted(self, removed):
+        if "pending" in removed:
+            self.export_attempt = None
+        self.refresh()
 
 
 class Settings(Page):
@@ -746,7 +876,7 @@ class Settings(Page):
             "Cài đặt",
             "Bạn có thể đổi cỡ chữ và màu giao diện. Nếu mới sử dụng, hãy giữ các cài đặt xử lý mặc định.",
         )
-        appearance = Card("Giao diện", "Bấm Áp dụng giao diện để thấy thay đổi ngay.")
+        appearance = Card("Giao diện")
         self.theme = combo([("Tối · Midnight SOC", "dark"), ("Sáng · Slate", "light")])
         select_value(self.theme, app.theme_name)
         self.font = QSpinBox()
@@ -754,6 +884,7 @@ class Settings(Page):
         self.font.setValue(app.font_size)
         field(appearance.box, "Chế độ hiển thị", self.theme)
         field(appearance.box, "Cỡ chữ giao diện", self.font)
+        appearance.box.addStretch()
         appearance.box.addWidget(button("Áp dụng giao diện", self.appearance, "sun", "primary"))
         inference = Card(
             "Xử lý và hiển thị",
@@ -816,7 +947,7 @@ class Settings(Page):
             f"Capture: {storage.get('capture_bytes', 0) / MIB:.2f} / {mib('capture_bytes')} MiB · "
             f"báo cáo: {storage.get('report_bytes', 0) / MIB:.2f} / {mib('report_bytes')} MiB\n"
             f"Upload CSV tối đa {mib('csv_upload_bytes')} MiB · capture {mib('capture_upload_bytes')} MiB\n"
-            f"{limits['analysis_workers']} worker · {limits['inference_cpu_threads']} luồng inference · dữ liệu xử lý trên máy"
+            f"{limits['analysis_workers']} worker · {limits['inference_cpu_threads']} luồng inference"
         )
 
     def save(self):

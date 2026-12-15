@@ -55,6 +55,20 @@ def detection_record(row):
     return value
 
 
+def save_networks(conn, job_id, rows, networks):
+    if not networks:
+        return
+    conn.executemany("""INSERT OR IGNORE INTO frame_networks(detection_id,bssid,ssid)
+                        SELECT id,?,? FROM detections WHERE job_id=? AND source_row=?""",
+                     ((bssid, ssid, job_id, row['source_row'])
+                      for row, (bssid, ssid, _) in zip(rows, networks) if bssid or ssid))
+    # A conflicting advertisement makes the mapping ambiguous for the entire job.
+    conn.executemany("""INSERT INTO capture_networks(job_id,bssid,ssid) VALUES (?,?,?)
+                        ON CONFLICT(job_id,bssid) DO UPDATE SET ssid=NULL
+                        WHERE capture_networks.ssid <> excluded.ssid""",
+                     {(job_id, bssid, ssid) for bssid, ssid, advertised in networks if advertised})
+
+
 class Store:
     def __init__(self, config: ServerConfig):
         self.config = config
@@ -128,7 +142,7 @@ class Store:
         application = conn.execute("PRAGMA application_id").fetchone()[0]
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         existing = conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
-        if existing and (application != APP_ID or version not in (1, 2, 3)):
+        if existing and (application != APP_ID or version not in (1, 2, 3, 4)):
             conn.close()
             raise ServiceError("database_schema", "Refusing an unknown database/schema; existing data is not overwritten", 503)
         if not existing:
@@ -201,10 +215,47 @@ class Store:
                     conn.close()
 
     def _delete_job(self, conn, job_id):
-        conn.execute("DELETE FROM analysis_jobs WHERE id=?", (job_id,))
-        conn.execute("DELETE FROM analysis_sessions WHERE id=?", (job_id,))
+        row = conn.execute("DELETE FROM analysis_jobs WHERE id=? RETURNING session_id", (job_id,)).fetchone()
+        if row:
+            conn.execute("DELETE FROM analysis_sessions WHERE id=?", (row[0],))
+
+    @staticmethod
+    def _deletion_plan(conn, keys):
+        # Capture ownership is recorded on the source as well as on completed jobs.
+        # Keep every source referenced by a surviving LIVE or REPLAY job.
+        jobs = list(conn.execute("""SELECT id,status,kind,
+            json_extract(summary_json,'$.source_id') AS source_id,
+            json_extract(summary_json,'$.recording_id') AS recording_id FROM analysis_jobs ORDER BY id"""))
+        targets = {r["id"] for r in jobs if r["id"] in keys and r["status"] in TERMINAL}
+        surviving = {j["id"] for j in jobs} - targets
+        refs = {}
+        for job in jobs:
+            for column in ("source_id", "recording_id"):
+                if job[column]:
+                    refs.setdefault(job[column], set()).add(job["id"])
+        sources = []
+        for row in conn.execute("""SELECT id,path,filename,kind,bytes,sha256,provenance,
+                json_extract(metadata_json,'$.capture_job_id') AS owner FROM replay_sources ORDER BY id"""):
+            owners = refs.get(row["id"], set())
+            if row["owner"]:
+                owners.add(row["owner"])
+            if owners & targets and not owners & surviving:
+                sources.append(dict(row))
+        all_reports = list(conn.execute("SELECT id,job_id,path,format,bytes,status FROM reports ORDER BY id"))
+        reports = [dict(r) for r in all_reports if r["job_id"] in targets]
+        kept_paths = {r["path"] for r in all_reports if r["job_id"] not in targets}
+        if any(r["path"] in kept_paths for r in reports):
+            raise ServiceError("report_shared", "Báo cáo còn được phiên khác tham chiếu. Đã hủy xóa.", 409)
+        if any(r["status"] != "ready" for r in reports):
+            raise ServiceError("report_busy", "Có báo cáo đang tạo. Hãy thử lại sau.", 409)
+        return dict(ids=sorted(targets), reports=reports, sources=sources,
+                    uploads=[dict(id=j["id"], kind=j["kind"]) for j in jobs if j["id"] in targets])
 
     def _prune(self, conn, *, need_slot=False, needed_rows=0):
+        if conn.execute("SELECT 1 FROM session_deletion WHERE committed=0").fetchone():
+            if need_slot and conn.execute("SELECT count(*) FROM analysis_jobs").fetchone()[0] >= self.config.history_max_jobs:
+                raise ServiceError("history_busy", "Đang cập nhật lịch sử phân tích.", 409)
+            return 0
         cutoff = (datetime.now(timezone.utc) - timedelta(days=self.config.history_days)).isoformat(timespec="milliseconds")
         candidates = conn.execute("""SELECT j.id,j.finished_at,j.retained_rows FROM analysis_jobs j
             WHERE j.status IN ('complete','failed','cancelled')
@@ -258,6 +309,9 @@ class Store:
                 VALUES (?,?,?,?,?,?,?,?,'queued',?,?)""",
                 (data["id"], data["id"], mode, data["kind"], data["filename"], data["source_bytes"],
                  data["input_path"], data["csv_layout"], now(), encode(data["settings"])))
+            if data.get("source_id"):
+                conn.execute("UPDATE analysis_jobs SET summary_json=? WHERE id=?",
+                             (encode({"source_id": data["source_id"]}), data["id"]))
             return data["id"]
         if op == "start":
             row = conn.execute("SELECT status,cancel_requested FROM analysis_jobs WHERE id=?", (data["id"],)).fetchone()
@@ -283,6 +337,15 @@ class Store:
                   r["predicted_label"], r["prediction_score"], r["status"], r["available_features"], r["feature_coverage"],
                   r["expected_class_id"], encode(r["class_probabilities"]) if r["class_probabilities"] is not None else None,
                   data["model_checksum"], data["feature_schema_checksum"]) for r in records])
+            networks = data.get("networks") or []
+            if networks and len(networks) != len(incoming):
+                raise ServiceError("frame_alignment", "Frame metadata does not match prediction rows", 422)
+            for record, (bssid, ssid, _) in zip(incoming, networks):
+                record["bssid"], record["ssid"] = bssid, ssid
+            save_networks(conn, data["id"], records, networks)
+            scope = (data.get('summary') or {}).get('network_observation')
+            if scope and not row['retained_rows']:
+                save_networks(conn, data["id"], [], [(scope['bssid'], scope['ssid'], True)])
             conn.execute("UPDATE analysis_jobs SET retained_rows=retained_rows+?,progress_json=? WHERE id=?",
                          (len(records), encode(data["progress"]), data["id"]))
             if data.get('summary') is not None:
@@ -324,15 +387,28 @@ class Store:
             if row["status"] in TERMINAL: raise ServiceError("job_state", "Job has already finished", 409)
             conn.execute("UPDATE analysis_jobs SET cancel_requested=1 WHERE id=?", (data["id"],))
             return True
-        if op == "delete_job":
-            row = conn.execute("SELECT status FROM analysis_jobs WHERE id=?", (data["id"],)).fetchone()
-            if row is None: raise missing("Analysis job")
-            if row["status"] not in TERMINAL: raise ServiceError("job_state", "Cancel and wait for the job before deleting", 409)
-            if conn.execute("SELECT 1 FROM reports WHERE job_id=?", (data["id"],)).fetchone():
-                raise ServiceError("protected_history", "Delete this job's reports first", 409)
-            if conn.execute("SELECT 1 FROM alerts WHERE job_id=? AND status!='resolved' AND evidence_status!='invalidated'", (data["id"],)).fetchone():
-                raise ServiceError("protected_history", "Resolve this job's alerts first", 409)
-            self._delete_job(conn, data["id"])
+        if op == "prepare_delete":
+            plan = self._deletion_plan(conn, set(data["ids"]))
+            if plan["ids"]:
+                conn.execute("INSERT INTO session_deletion(slot,token,plan_json) VALUES(1,?,?)",
+                             (data["token"], encode(plan)))
+            existing = {r[0] for r in conn.execute("SELECT id FROM analysis_jobs")}
+            return dict(plan=plan, missing=sorted(set(data["ids"]) - existing))
+        if op == "commit_delete":
+            entry = conn.execute("SELECT plan_json FROM session_deletion WHERE token=? AND committed=0",
+                                 (data["token"],)).fetchone()
+            if not entry:
+                raise missing("Deletion")
+            plan = json.loads(entry[0])
+            if self._deletion_plan(conn, set(plan["ids"])) != plan:
+                raise ServiceError("history_changed", "Dữ liệu liên quan đã thay đổi. Hãy thử lại.", 409)
+            for key in plan["ids"]:
+                self._delete_job(conn, key)
+            conn.executemany("DELETE FROM replay_sources WHERE id=?", [(s["id"],) for s in plan["sources"]])
+            conn.execute("UPDATE session_deletion SET committed=1 WHERE token=?", (data["token"],))
+            return True
+        if op == "finish_delete":
+            conn.execute("DELETE FROM session_deletion WHERE token=?", (data["token"],))
             return True
         if op == "alert_create":
             row = conn.execute("SELECT d.*,j.status AS job_status FROM detections d JOIN analysis_jobs j ON j.id=d.job_id WHERE d.id=?", (data["detection_id"],)).fetchone()
@@ -394,6 +470,15 @@ class Store:
                 raise ServiceError('recording_quota', 'At most 64 recorded capture sources; remove an unused source first', 507)
             conn.execute('INSERT INTO replay_sources VALUES (?,?,?,?,?,?,?,?,?)', (data['id'], data['filename'], data['kind'],
                 data['path'], data['bytes'], data['sha256'], now(), data['provenance'], encode(data['metadata'])))
+            if data['provenance'] == 'application_live_capture':
+                job_id = data['metadata']['capture_job_id']
+                updated = conn.execute("""UPDATE analysis_jobs SET filename=?
+                                          WHERE id=? AND mode='live' AND status='running'""",
+                                       (data['filename'], job_id))
+                if not updated.rowcount:
+                    raise ServiceError('job_state', 'Recording has no active Live job', 409)
+                conn.execute('UPDATE analysis_sessions SET name=? WHERE id=(SELECT session_id FROM analysis_jobs WHERE id=?)',
+                             (data['filename'], job_id))
             return data['id']
         if op == 'source_delete':
             conn.execute('DELETE FROM replay_sources WHERE id=?', (data['id'],))
