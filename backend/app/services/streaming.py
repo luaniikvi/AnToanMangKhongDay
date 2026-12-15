@@ -27,7 +27,6 @@ from ..core.live_capture import DumpcapPump
 from ..core.latency import PipelineLatency
 from ..core.pcap_analysis import iter_pcap_chunks
 from ..core.frame_view import project
-from ..core.tshark import TShark
 from ..database.store import now
 from .capture_diagnostics import CaptureDiagnostics
 from .errors import ServiceError
@@ -47,6 +46,7 @@ class Streaming:
         self.diagnostics = diagnostics or CaptureDiagnostics(config)
         self.pump_factory = pump_factory
         self._lock = threading.RLock()
+        self._live_frames = deque(maxlen=200)
         self._states = {mode: initial(mode) for mode in ('live', 'replay')}
         self._thread = None
         self._active = None
@@ -61,8 +61,12 @@ class Streaming:
         if self._tool is None: self._tool = self.jobs.analyzer.tool
         return self._tool
 
-    def status(self, mode):
-        with self._lock: return deepcopy(self._states[mode])
+    def status(self, mode, *, include_frames=False):
+        with self._lock:
+            state = deepcopy(self._states[mode])
+            if include_frames and mode == 'live':
+                state['recent_frames'] = deepcopy(list(reversed(self._live_frames)))
+            return state
 
     def _update(self, mode, **fields):
         with self._lock: self._states[mode].update(fields)
@@ -92,6 +96,7 @@ class Streaming:
                 self.db.write('create_job', {'id': key, 'filename': filename, 'kind': source['kind'] if source else 'pcap',
                     'source_bytes': source['bytes'] if source else 0, 'input_path': None, 'csv_layout': 'awid', 'settings': settings, 'mode': mode})
                 self._active = key
+                if mode == "live": self._live_frames.clear()
                 self._stop, self._cancel = threading.Event(), threading.Event()
                 self._states[mode] = {**initial(mode), 'status': 'starting', 'active': True, 'session_id': key,
                     'started_at': now(), 'source': self.recordings.public(source) if source else None,
@@ -214,6 +219,11 @@ class Streaming:
             'model_checksum': result.model_checksum, 'feature_schema_checksum': result.feature_schema_checksum})
         self._retained += appended['retained_rows']
         self.jobs.evidence.put(key, records, result, appended['retained_rows'], frames)
+        if mode == 'live' and frames:
+            preview = [{'source_row': index, 'fields': fields, 'predicted_label': prediction.predicted_label}
+                       for index, fields, prediction in zip(rows, frames, result.predictions)]
+            with self._lock:
+                self._live_frames.extend(preview)
         if observed_at is not None:
             self._latency.observe(observed_at, predicted_at, time.monotonic(), scheduled_due)
             summary['latency'] = self._latency.describe(mode)
@@ -232,12 +242,13 @@ class Streaming:
         last_rate_at = started; last_count = 0
         packets = []; pending_bytes = 24; batch_at = started
         ended_by_limit = False
+        request_monitor = options['monitor_mode'] and capability.get('current_mode') != 'monitor'
         try:
             if options['record_capture']:
                 archive = self.storage.acquire(f'Live-{key[:8]}.pcap', 'pcap', None)
-            args = [capability['tools']['dumpcap'], '-i', capability['name'], '-P', '-q', '-s', '262144', '-B', '4',
+            args = [capability['tools']['dumpcap'], '-i', capability['name'], '-F', 'pcap', '-q', '-s', '262144', '-B', '4',
                     '-f', 'wlan host '+options['network_bssid'], '-a', 'duration:'+str(options['duration_seconds']), '-w', '-']
-            if options['monitor_mode']: args.insert(3, '-I')
+            if request_monitor: args.insert(3, '-I')
             pump = self.pump_factory(args, self.config, on_record=(lambda block: self.storage.append(archive, block)) if archive else None)
             if self._stop.is_set(): raise AnalysisError('cancelled', 'Stopped before activating the capture adapter')
             pump.start()
@@ -311,7 +322,7 @@ class Streaming:
             if archive and not archive.transferred:
                 try: self.storage.discard(archive)
                 except Exception as exc: cleanup_error = exc; self._failed = True
-            if pump and pump.child is not None and options['monitor_mode']:
+            if pump and pump.child is not None and request_monitor:
                 restoration = self.diagnostics.restore(capability)
             elif pump and pump.child is not None:
                 restoration = {'status':'not_requested', 'note':'Capture did not request a monitor-mode change; no mode setter was run.'}

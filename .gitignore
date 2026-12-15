@@ -59,11 +59,8 @@ id_ed25519
 /PROJECT_PLAN.md
 /FINAL_AUDIT.md
 /docs/
-/tests/
 /requirements-dev.txt
 /requirements-lock.txt
 
-# The web application only needs this launcher from scripts/.
-/scripts/*
-!/scripts/serve.py
-!/scripts/evaluate_model.py
+# Generated Windows packages
+/dist/

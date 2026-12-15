@@ -1,17 +1,16 @@
 import {patch} from '../api.js';
-import {el, pageHeader, button, link, panel, field, select, notice, status, mode, category, score, table, pager, date, number, percent, iconButton, dialog, closeDialog, showError, toast, detail, badge} from '../ui.js';
+import {el, pageHeader, button, link, panel, field, select, notice, status, mode, category, score, table, pager, date, number, percent, iconButton, dialog, closeDialog, showError, toast, detail, badge, dateRange, sourceFilter, SEVERITIES, EVIDENCE, priority, validity} from '../ui.js';
 
-const validity = value => badge(({provisional:'Bằng chứng tạm',valid:'Phiên hoàn tất',invalidated:'Mất hiệu lực'})[value] || value, value==='valid'?'good':'warn');
-const priority = value => badge(({low:'Thấp',medium:'Trung bình',high:'Cao'})[value], ({low:'',medium:'warn',high:'bad'})[value]);
+const alertStates = [['open', 'Mở'], ['investigating', 'Đang điều tra'], ['resolved', 'Đã giải quyết']];
 
 export function mount(app, root, ctx) {
   let params = {}; let offset = 0; let revision = 0; let initialOpened = false;
-  const state = select([['','Tất cả trạng thái'],['open','Mở'],['investigating','Đang điều tra'],['resolved','Đã giải quyết']]);
-  const severity = select([['','Tất cả mức ưu tiên'],['low','Thấp'],['medium','Trung bình'],['high','Cao']]);
+  const state = select([['', 'Tất cả trạng thái'], ...alertStates]);
+  const severity = select([['', 'Tất cả mức ưu tiên'], ...Object.entries(SEVERITIES)]);
   const group = select([['','Tất cả nhóm'],['1','Flooding'],['2','Impersonation'],['3','Injection']]);
-  const source = select([['','Tất cả nguồn'],['offline','Offline'],['replay','Replay'],['live','Live']]);
+  const source = sourceFilter();
   const origin = select([['','Tất cả cách tạo'],['automatic_policy','Policy tự tổng hợp'],['manual_review','Review thủ công']]);
-  const evidence = select([['','Mọi trạng thái bằng chứng'],['provisional','Bằng chứng tạm'],['valid','Phiên hoàn tất'],['invalidated','Mất hiệu lực']]);
+  const evidence = select([['', 'Mọi trạng thái bằng chứng'], ...Object.entries(EVIDENCE)]);
   const search = el('input',{type:'search',maxLength:128,placeholder:'Nhóm, tiêu đề, ghi chú, file hoặc ID'});
   const from = el('input',{type:'datetime-local'}), to = el('input',{type:'datetime-local'});
   const errors = el('div'); const dataArea = el('div');
@@ -22,10 +21,11 @@ export function mount(app, root, ctx) {
     el('button',{type:'submit',class:'button primary'},'Lọc cảnh báo'),
     button('Đặt lại',null,()=>{form.reset();params={};offset=0;revision++;errors.replaceChildren();app.refresh();},'ghost'));
   form.addEventListener('submit',event=>{
-    event.preventDefault();errors.replaceChildren();
-    if(from.value && to.value && new Date(from.value)>new Date(to.value)){errors.append(notice('Thời gian bắt đầu phải trước thời gian kết thúc.','error'));return;}
+    event.preventDefault();
+    const range = dateRange(from, to, errors);
+    if (!range) return;
     params={status:state.value,severity:severity.value,class_id:group.value,mode:source.value,origin:origin.value,
-      evidence_status:evidence.value,q:search.value,from_time:from.value?new Date(from.value).toISOString():'',to_time:to.value?new Date(to.value).toISOString():''};
+      evidence_status:evidence.value,q:search.value,...range};
     offset=0;revision++;app.refresh();
   });
   root.append(pageHeader('Cảnh báo an ninh','Tổng hợp dự đoán bất thường thành sự kiện có bằng chứng.',[link('Xem lịch sử','history','history')]),
@@ -38,16 +38,16 @@ export function mount(app, root, ctx) {
     catch(error){showError(errors,error);return;}
     const errorsBox=el('div');
     const note=el('textarea',{required:true,maxLength:1000,value:value.note});
-    const options=[['open','Mở'],['investigating','Đang điều tra'],['resolved','Đã giải quyết']].filter(([name])=>value.status!=='resolved'||name!=='investigating');
+    const options=alertStates.filter(([name])=>value.status!=='resolved'||name!=='investigating');
     const nextState=select(options,value.status);
-    const nextSeverity=select([['low','Thấp'],['medium','Trung bình'],['high','Cao']],value.severity);
+    const nextSeverity=select(Object.entries(SEVERITIES),value.severity);
     const usePolicy=el('input',{type:'checkbox'});
     usePolicy.addEventListener('change',()=>{nextSeverity.disabled=usePolicy.checked;});
     const policy=value.evidence.policy;
     const facts=el('div',{class:'detail-list'},detail('Số mẫu đủ điều kiện',number(value.sample_count)),
       detail('Dòng / frame nguồn',number(value.first_source_row)+' - '+number(value.last_source_row)),
       detail('Score trung bình chưa hiệu chỉnh',score(value.prediction_score)),
-      detail('Ưu tiên từ policy',({low:'Thấp',medium:'Trung bình',high:'Cao'})[value.policy_severity]),
+      detail('Ưu tiên từ policy',SEVERITIES[value.policy_severity]),
       detail('Cơ sở cửa sổ',({source_time:'Timestamp nguồn',source_rows:'Số dòng CSV',single_prediction:'Một dự đoán'})[value.basis]||value.basis),
       detail('Mẫu cao nhất trong cửa sổ',number(value.evidence.peak_window_count)),
       detail('Độ phủ trung bình đủ điều kiện',value.evidence.coverage_sum===undefined?'—':percent(value.evidence.coverage_sum/value.sample_count)),
@@ -55,7 +55,7 @@ export function mount(app, root, ctx) {
     if(policy)facts.append(detail('Ngưỡng policy',`${policy.minimum_samples} mẫu; score >= ${percent(policy.minimum_score)}; độ phủ >= ${percent(policy.minimum_coverage)}`),
       detail('Cửa sổ / khoảng tách sự kiện',value.basis==='source_rows'?`${policy.csv_row_window} / ${policy.csv_row_episode_gap} dòng`:`${policy.source_time_window_seconds} / ${policy.source_time_episode_gap_seconds} giây nguồn`));
     const body=el('form',{id:'alert-edit',class:'form-stack'},
-      el('div',{class:'actions'},category(value),mode(value.mode),validity(value.evidence_status),badge(value.origin==='automatic_policy'?'AUTO POLICY':'MANUAL REVIEW')),
+      el('div',{class:'actions'},category(value),mode(value.mode),validity(value.evidence_status),badge(value.origin==='automatic_policy'?'Auto policy':'Manual review')),
       value.new_activity_after_review?notice('Có thêm mẫu đủ điều kiện sau lần review. Trạng thái Đã giải quyết vẫn được giữ; cần xem xét hoạt động mới.','warn'):null,
       value.evidence_status==='invalidated'?notice('Bằng chứng mất hiệu lực: '+value.invalidation_reason+'. Không dùng sự kiện này như một phát hiện đã hoàn tất.','warn'):null,
       facts,link('Mở phiên và lịch sử','analysis?job='+value.job_id,'history','small ghost'),

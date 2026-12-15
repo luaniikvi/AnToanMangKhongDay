@@ -1,5 +1,5 @@
 import {get, query, ApiError} from './api.js';
-import {$, $$, el, icon, loading, showError, toast, date, closeDialog} from './ui.js';
+import {$, $$, el, loading, showError, toast, date, closeDialog} from './ui.js';
 
 const ROUTES = {
   dashboard: ['Tổng quan', () => import('./views/dashboard.js')], live: ['Giám sát mạng', () => import('./views/live.js')],
@@ -14,9 +14,9 @@ class Workspace {
     this.health = null; this.settings = null; this.model = null; this.current = null;
     this.socketState = 'connecting'; this.socket = null; this.backoff = 1000; this.reconnect = null;
     this.refreshTimer = null; this.pollTimer = null; this.lastHealthPoll = 0; this.upload = null; this.closed = false;
-    this.previousHash = '#/dashboard'; this.generation = 0;
+    this.previousHash = '#/dashboard';
   }
-  setHealth(value) { this.health = value; this.healthError = false; this.updateShell(); this.synced(); }
+  setHealth(value) { this.lastHealthPoll = Date.now(); this.health = value; this.healthError = false; this.updateShell(); this.synced(); }
   setSettings(value) {
     this.settings = value;
     let theme = value.theme;
@@ -24,11 +24,12 @@ class Workspace {
     this.applyTheme(theme);
   }
   applyTheme(theme) {
-    document.documentElement.dataset.theme = theme;
+    const changed = document.documentElement.dataset.theme !== theme;
+    if (changed) document.documentElement.dataset.theme = theme;
     const toggle = $('#theme-toggle');
     toggle.setAttribute('aria-label', theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối');
     toggle.setAttribute('aria-pressed', String(theme === 'light'));
-    document.dispatchEvent(new Event('sentinel:theme'));
+    if (changed) document.dispatchEvent(new Event('sentinel:theme'));
     try { localStorage.setItem('wifi-sentinel-theme', theme); } catch { /* optional browser preference */ }
   }
   synced() { $('#last-sync').textContent = 'Đồng bộ lúc ' + date(new Date().toISOString(), true); }
@@ -61,6 +62,17 @@ class Workspace {
     if (mobileLayout.matches && open) $('#sidebar a').focus();
     else if (mobileLayout.matches && wasOpen) $('#menu-toggle').focus();
   }
+  cancelRefresh() {
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
+  }
+  disposeView() {
+    this.cancelRefresh();
+    if (!this.current) return;
+    this.current.controller.abort();
+    for (const cleanup of this.current.cleanups) cleanup();
+    this.current = null;
+  }
   async route() {
     if (this.upload) { history.replaceState(null, '', this.previousHash); toast('Hoàn tất hoặc hủy tải file trước khi đổi màn hình.'); return; }
     const hash = location.hash || '#/dashboard';
@@ -69,8 +81,9 @@ class Workspace {
     document.body.dataset.route = name;
     if (!route) { history.replaceState(null, '', '#/dashboard'); return this.route(); }
     this.previousHash = hash; this.menu(false); closeDialog();
-    this.current?.controller.abort(); this.current?.cleanups.forEach(fn => fn());
-    const controller = new AbortController(); const token = ++this.generation;
+    const initialView = this.current === null;
+    this.disposeView();
+    const controller = new AbortController();
     const current = {name, controller, cleanups: [], busy: false, again: false, refresh: null}; this.current = current;
     const view = $('#view'); const errors = el('div', {class: 'page-notice', role: 'status', hidden: true}); const content = el('div');
     view.replaceChildren(errors, content); loading(content); current.errors = errors;
@@ -81,18 +94,22 @@ class Workspace {
     const activeNav = $('#primary-nav [aria-current="page"]');
     if (activeNav) $('#primary-nav').style.setProperty('--active-y', `${activeNav.offsetTop}px`);
     try {
-      const module = await route[1](); if (token !== this.generation) return;
+      const module = await route[1](); if (this.current !== current) return;
       content.replaceChildren();
       const ctx = {signal: controller.signal, params: new URLSearchParams(search),
         get: (path, params, timeout) => get(path, params, controller.signal, timeout), cleanup: fn => current.cleanups.push(fn)};
       current.refresh = module.mount(this, content, ctx);
       await this.refresh();
-      if (token === this.generation) { window.scrollTo({top: 0, behavior: 'auto'}); $('#main').focus({preventScroll: true}); }
+      if (this.current === current) {
+        window.scrollTo({top: 0, behavior: 'auto'});
+        if (!initialView) $('#main').focus({preventScroll: true});
+      }
     } catch (error) { if (!controller.signal.aborted) { errors.hidden = false; showError(errors, error, () => this.route()); } }
   }
   async refresh() {
     const current = this.current;
     if (!current?.refresh || current.controller.signal.aborted || document.hidden) return;
+    this.cancelRefresh();
     if (current.busy) { current.again = true; return; }
     current.busy = true;
     try {
@@ -106,7 +123,7 @@ class Workspace {
     }
   }
   scheduleRefresh() {
-    if (this.refreshTimer) return;
+    if (this.closed || document.hidden || this.refreshTimer !== null) return;
     this.refreshTimer = setTimeout(() => { this.refreshTimer = null; this.refresh(); }, 1000);
   }
   connectEvents() {
@@ -121,7 +138,7 @@ class Workspace {
       if (message.type === 'settings.updated') this.loadSystem();
       if (message.type === 'server_stopping') socket.close(1000);
       // Events are bounded refresh hints, never a source of predicted rows/counters.
-      if (!document.hidden) this.scheduleRefresh();
+      this.scheduleRefresh();
     });
     socket.addEventListener('close', () => {
       if (this.socket !== socket) return;
@@ -146,9 +163,9 @@ class Workspace {
     }, 5000);
   }
   stop() {
-    this.closed = true; clearInterval(this.pollTimer); clearTimeout(this.reconnect); clearTimeout(this.refreshTimer);
-    this.pollTimer = this.reconnect = this.refreshTimer = null;
-    this.socket?.close(1000); this.current?.controller.abort(); this.current?.cleanups.forEach(fn => fn());
+    this.closed = true; clearInterval(this.pollTimer); clearTimeout(this.reconnect);
+    this.pollTimer = this.reconnect = null;
+    this.socket?.close(1000); this.disposeView();
   }
   async uploadFile(file, layout, onProgress, endpoint = null) {
     if (this.upload) throw new ApiError('Đang có một lượt tải file.', 'job_capacity');
@@ -183,7 +200,6 @@ $('#sidebar-collapse').addEventListener('click', () => {
 $('#sidebar-collapse').setAttribute('aria-expanded', String(!document.documentElement.classList.contains('nav-compact')));
 for (const a of $$('[data-route]')) { a.title = a.textContent.trim(); }
 
-try { const stored = localStorage.getItem('wifi-sentinel-theme'); if (stored === 'light' || stored === 'dark') document.documentElement.dataset.theme = stored; } catch { /* browser preference is optional */ }
 $('#menu-toggle').addEventListener('click', () => app.menu(!document.body.classList.contains('nav-open')));
 $('#nav-backdrop').addEventListener('click', () => app.menu(false));
 document.addEventListener('keydown', event => {
@@ -201,7 +217,10 @@ window.addEventListener('hashchange', () => app.route());
 window.addEventListener('beforeunload', event => { if (app.upload) { event.preventDefault(); event.returnValue = ''; } });
 window.addEventListener('pagehide', () => app.stop());
 window.addEventListener('pageshow', event => { if (event.persisted) { app.start(); app.route(); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { app.connectEvents(); app.scheduleRefresh(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) app.cancelRefresh();
+  else { app.connectEvents(); app.scheduleRefresh(); }
+});
 document.addEventListener('click', event => {
   if (app.upload && event.target.closest('a[href^="#/"]')) { event.preventDefault(); toast('Hoàn tất hoặc hủy tải file trước khi đổi màn hình.'); }
 });

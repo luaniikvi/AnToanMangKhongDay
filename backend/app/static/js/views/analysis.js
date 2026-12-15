@@ -1,10 +1,10 @@
 import {pipeline} from '../pipeline.js';
 import {post, remove, ApiError} from '../api.js';
-import {$, el, icon, pageHeader, button, link, panel, notice, empty, field, select, badge, mode, status, table, pager, number, bytes, date, detail, score, percent, toast, showError, confirmAction, shortId, sourceTime, dialog, closeDialog} from '../ui.js';
+import {el, icon, pageHeader, button, link, panel, notice, empty, field, select, badge, mode, status, table, pager, number, bytes, date, detail, percent, toast, showError, confirmAction, shortId, sourceTime} from '../ui.js';
 import {records} from '../records.js';
 import {contributionChart} from '../charts.js';
 
-function explanationPanel(items, meta) {
+function explanationPanel(items, meta, renderChart) {
   const body = el('div', {class: 'panel-body'});
   if (!items.length) {
     body.append(notice(meta?.explanation_status?.note || 'Không có gói tin nào đạt ngưỡng để giải thích trong phiên này. Cần dự đoán bất thường với score ≥ 80% thì TreeSHAP mới được tính.',
@@ -41,23 +41,21 @@ function explanationPanel(items, meta) {
             family.family_label,
             el('span', {class: family.contribution > 0 ? 'shap-pos' : 'shap-neg'},
               (family.contribution > 0 ? '+' : '') + family.contribution.toFixed(3))])))));
-    contributionChart(canvas, row.features);
-    return preview;
+    renderChart(canvas, row.features);
   };
-  const options = items.map((row, index) => [index, row]);
   const picker = el('div', {class: 'shap-picker'});
   const picked = new Set();
-  for (const [, row] of options) {
+  for (const row of items) {
     if (picked.size >= 9 || picked.has(row.predicted_label)) continue;
     picked.add(row.predicted_label);
     const option = button(`#${number(row.source_row)} · ${row.predicted_label} · ${percent(row.prediction_score, 0)}`,
       null, () => show(row), 'small ghost');
     picker.append(option);
   }
-  if (picker.children.length < options.length) {
+  if (picker.children.length < items.length) {
     const all = el('details', {class: 'section-gap'},
-      el('summary', {}, `Xem tất cả ${number(options.length)} gói tin đã giải thích`),
-      el('div', {class: 'shap-picker'}, ...options.map(([, row]) =>
+      el('summary', {}, `Xem tất cả ${number(items.length)} gói tin đã giải thích`),
+      el('div', {class: 'shap-picker'}, ...items.map(row =>
         button(`#${number(row.source_row)} · ${row.predicted_label}`, null, () => show(row), 'small ghost'))));
     picker.append(all);
   }
@@ -71,6 +69,23 @@ function explanationPanel(items, meta) {
 export function mount(app, root, ctx) {
   const flow = pipeline();
   const uploadBody = el('div', {class: 'panel-body'}); const jobArea = el('div'); const listArea = el('div'); const resultsArea = el('div');
+  let recordsPanel = null;
+  let chart = null;
+  let chartFeatures = null;
+  function renderChart(canvas, features) {
+    chart?.destroy();
+    chartFeatures = features;
+    chart = contributionChart(canvas, features);
+  }
+  document.addEventListener('sentinel:theme', () => {
+    if (chart) renderChart(chart.canvas, chartFeatures);
+  }, {signal: ctx.signal});
+  function clearResults() {
+    chart?.destroy();
+    chart = chartFeatures = recordsPanel = null;
+    resultsArea.replaceChildren();
+  }
+  ctx.cleanup(clearResults);
   const selectedKey = ctx.params.get('job'); let selectedFile = null; let limits = null; let listOffset = 0; let resultsOffset = 0; let revision = 0;
   const errors = el('div', {class: 'section-gap', role: 'status'});
   const input = el('input', {type: 'file', accept: '.csv,.pcap,.pcapng', hidden: true, id: 'analysis-file', 'aria-label': 'Chọn file CSV hoặc PCAP'});
@@ -103,8 +118,13 @@ export function mount(app, root, ctx) {
   }
   input.addEventListener('change', () => choose(input.files[0] || null));
   for (const name of ['dragenter', 'dragover']) dropzone.addEventListener(name, event => { event.preventDefault(); dropzone.classList.add('drag-over'); });
-  for (const name of ['dragleave', 'drop']) dropzone.addEventListener(name, () => dropzone.classList.remove('drag-over'));
-  dropzone.addEventListener('drop', event => { event.preventDefault(); if (event.dataTransfer.files.length !== 1) { toast('Chọn một file mỗi lượt.'); return; } choose(event.dataTransfer.files[0]); });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+  dropzone.addEventListener('drop', event => {
+    event.preventDefault();
+    dropzone.classList.remove('drag-over');
+    if (event.dataTransfer.files.length !== 1) { toast('Chọn một file mỗi lượt.'); return; }
+    choose(event.dataTransfer.files[0]);
+  });
   async function start() {
     if (!selectedFile || !limits) return;
     const file = selectedFile; submit.disabled = true; selectButton.disabled = true; clear.disabled = true; layout.disabled = true; errors.replaceChildren();
@@ -161,15 +181,23 @@ export function mount(app, root, ctx) {
     if (job.status === 'complete') actions.prepend(link('Xem lịch sử', 'history?job=' + job.id, 'history', 'small'));
     jobArea.append(actions);
     if (job.error) jobArea.append(el('div', {class: 'section-gap'}, notice(job.error.message, 'error', `Phiên ${job.status === 'cancelled' ? 'đã hủy' : 'thất bại'} · ${job.error.code}`)));
-    if (job.status !== 'complete') { resultsArea.replaceChildren(); return; }
+    if (job.status !== 'complete') { clearResults(); return; }
     const result = await ctx.get('/api/detections', {job_id: job.id, limit: app.settings?.page_size || 25, offset: resultsOffset});
     if (version !== revision) return;
     const results = records(result, offset => { resultsOffset = offset; revision++; app.refresh(); }, () => app.refresh(), true);
     results.append(el('div', {class: 'retention-note'}, `${number(job.retained_rows)} / ${number(job.summary.samples)} chi tiết được giữ. ${number(job.retention.omitted_rows)} mẫu không lưu chi tiết. Score chưa hiệu chỉnh; thời gian nguồn có thể không có trong CSV.`));
-    resultsArea.replaceChildren(panel('Kết quả phân tích', 'Chi tiết từ phiên hoàn tất · không bao gồm kết quả tạm', results));
+    const nextPanel = panel('Kết quả phân tích', 'Chi tiết từ phiên hoàn tất · không bao gồm kết quả tạm', results);
+    // A route owns one job. Its completed summary is immutable, while review links can change.
+    if (recordsPanel) {
+      recordsPanel.replaceWith(nextPanel);
+      recordsPanel = nextPanel;
+      return;
+    }
+    resultsArea.replaceChildren(nextPanel);
     const explanations = await ctx.get('/api/analysis/jobs/' + job.id + '/explanations');
     if (version !== revision) return;
-    resultsArea.append(explanationPanel(explanations.items || [], explanations));
+    resultsArea.append(explanationPanel(explanations.items || [], explanations, renderChart));
+    recordsPanel = nextPanel;
     if (job.summary.metrics) {
       const metrics = job.summary.metrics;
       resultsArea.append(panel('Đối chiếu nhãn trong file', 'Chưa xác minh tính độc lập của dữ liệu', el('div', {class: 'panel-body'},

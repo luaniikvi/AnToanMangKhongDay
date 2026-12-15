@@ -17,32 +17,40 @@ export function el(tag, attrs = {}, ...children) {
   }
   return element;
 }
-// For developer-authored literal templates only. API/user values use el()/textContent.
-export function html(markup) {
-  const template = document.createElement('template'); template.innerHTML = markup;
-  return template.content.cloneNode(true);
-}
 export function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
   const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
   use.setAttribute('href', '/static/icons.svg#' + name); svg.append(use); return svg;
 }
-export const number = value => typeof value === 'number' && Number.isFinite(value) ? new Intl.NumberFormat('vi-VN').format(value) : '—';
-export const percent = (value, digits = 1) => typeof value === 'number' && Number.isFinite(value) ? new Intl.NumberFormat('vi-VN', {style: 'percent', maximumFractionDigits: digits}).format(value) : '—';
+// A results page may render hundreds of values in a single refresh.
+const numberFormat = new Intl.NumberFormat('vi-VN');
+const sizeFormat = new Intl.NumberFormat('vi-VN', {maximumFractionDigits: 1});
+const percentFormats = new Map();
+const shortDate = {hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit'};
+const shortDateFormat = new Intl.DateTimeFormat('vi-VN', shortDate);
+const dateFormat = new Intl.DateTimeFormat('vi-VN', {...shortDate, second: '2-digit', year: 'numeric'});
+
+export const number = value => Number.isFinite(value) ? numberFormat.format(value) : '—';
+export function percent(value, digits = 1) {
+  if (!Number.isFinite(value)) return '—';
+  if (!percentFormats.has(digits)) {
+    percentFormats.set(digits, new Intl.NumberFormat('vi-VN', {style: 'percent', maximumFractionDigits: digits}));
+  }
+  return percentFormats.get(digits).format(value);
+}
 export function bytes(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '—';
   if (value < 1024) return number(value) + ' B';
   const unit = value < 1024 ** 2 ? 'KiB' : value < 1024 ** 3 ? 'MiB' : 'GiB';
   const divisor = unit === 'KiB' ? 1024 : unit === 'MiB' ? 1024 ** 2 : 1024 ** 3;
-  return new Intl.NumberFormat('vi-VN', {maximumFractionDigits: 1}).format(value / divisor) + ' ' + unit;
+  return sizeFormat.format(value / divisor) + ' ' + unit;
 }
 export function date(value, short = false) {
   if (value === null || value === undefined || value === '') return '—';
   const parsed = new Date(value);
   if (!Number.isFinite(parsed.getTime())) return '—';
-  return new Intl.DateTimeFormat('vi-VN', short ? {hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit'} :
-    {hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'}).format(parsed);
+  return (short ? shortDateFormat : dateFormat).format(parsed);
 }
 export function sourceTime(value) {
   if (value === null || value === undefined || value === '') return '—';
@@ -58,7 +66,23 @@ const STATES = {queued: ['Đang chờ', ''], running: ['Đang phân tích', 'inf
   open: ['Mở', 'bad'], investigating: ['Đang điều tra', 'warn'], resolved: ['Đã giải quyết', 'good'],
   building: ['Đang tạo', 'info'], ready: ['Sẵn sàng', 'good']};
 export function status(value) { const state = STATES[value] || [value || 'Chưa có', '']; return badge(...state); }
-export function mode(value) { return badge(({offline: 'OFFLINE', replay: 'REPLAY', live: 'LIVE'})[value] || 'CHƯA XÁC ĐỊNH', value === 'offline' ? 'info' : ''); }
+const MODES = {offline: 'Offline', replay: 'Replay', live: 'Live'};
+export const SEVERITIES = {low: 'Thấp', medium: 'Trung bình', high: 'Cao'};
+export const EVIDENCE = {provisional: 'Bằng chứng tạm', valid: 'Phiên hoàn tất', invalidated: 'Mất hiệu lực'};
+export function mode(value) { return badge(MODES[value] || 'Chưa xác định', value === 'offline' ? 'info' : ''); }
+export function priority(value) { return badge(SEVERITIES[value] || value, value === 'high' ? 'bad' : value === 'medium' ? 'warn' : ''); }
+export function validity(value) { return badge(EVIDENCE[value] || value, value === 'valid' ? 'good' : 'warn'); }
+export function sourceFilter() { return select([['', 'Tất cả nguồn'], ...Object.entries(MODES)]); }
+export function dateRange(from, to, errors) {
+  errors.replaceChildren();
+  const start = from.value ? new Date(from.value) : null;
+  const end = to.value ? new Date(to.value) : null;
+  if (start && end && start > end) {
+    errors.append(notice('Thời gian bắt đầu phải trước thời gian kết thúc.', 'error'));
+    return null;
+  }
+  return {from_time: start?.toISOString() ?? '', to_time: end?.toISOString() ?? ''};
+}
 export function category(row) {
   if (row.class_id === null || row.predicted_label == null) return el('span', {class: 'muted'}, 'Chưa đủ dữ liệu');
   const dot = el('span', {class: 'key-dot'}); dot.style.setProperty('--key-color', COLORS[row.predicted_label] || 'var(--muted)');
@@ -107,11 +131,11 @@ export function toast(text, tone = '', action = null) {
   const item = el('div', {class: 'toast ' + tone, role: tone === 'error' ? 'alert' : 'status'}, icon(tone === 'error' ? 'alert' : 'check-circle'), el('div', {}, text, action), iconButton('Đóng thông báo', 'close', () => item.remove()));
   target.append(item); setTimeout(() => item.remove(), 6500);
 }
-export function showError(target, error, retry = null, keep = false) {
+export function showError(target, error, retry = null) {
   if (error.name === 'AbortError') return;
   const box = notice(String(error.message), 'error', errorTitle(error));
   if (retry) box.append(button('Thử lại', 'refresh', retry, 'small ghost'));
-  if (keep) { target.prepend(box); } else target.replaceChildren(box);
+  target.replaceChildren(box);
 }
 
 let dialogReturnFocus = null;
@@ -134,7 +158,7 @@ export function confirmAction(title, description, label, action) {
 export function reviewDialog(row, done) {
   const form = el('form', {class: 'form-stack'});
   const title = el('input', {required: true, maxLength: 160, value: `Xem xét ${CLASS_NAMES[row.predicted_label] || row.predicted_label} · dòng ${row.source_row}`});
-  const severity = select([['low', 'Thấp'], ['medium', 'Trung bình'], ['high', 'Cao']], 'medium');
+  const severity = select(Object.entries(SEVERITIES), 'medium');
   const note = el('textarea', {required: true, maxLength: 1000, placeholder: 'Lý do cần xem xét và ngữ cảnh quan sát được…'});
   const errors = el('div');
   form.append(notice('Review alert do bạn chủ động lập từ một dự đoán. Đây chưa phải kết luận tấn công đã được xác minh.'),

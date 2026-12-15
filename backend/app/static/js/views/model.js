@@ -32,8 +32,8 @@ export function mount(app, root, ctx) {
 
   return async () => {
     if (loaded && loadedSettings === settingKey(app.settings)) return;
-    const [info, insights, current, evaluation, playbooks] = await Promise.all([
-      ctx.get('/api/model/info'), ctx.get('/api/model/insights'), ctx.get('/api/settings'),
+    const [info, current, evaluation, playbooks] = await Promise.all([
+      ctx.get('/api/model/info'), ctx.get('/api/settings'),
       ctx.get('/api/model/evaluation?sample=120000', null, 90000), ctx.get('/api/playbooks')]);
     const metadata = info.recorded_training_metadata || {};
     const header = el('section', {class: 'panel model-hero'}, el('div', {class: 'model-hero-icon'}, icon('model')),
@@ -60,10 +60,10 @@ export function mount(app, root, ctx) {
         el('hr', {class: 'panel-divider'}),
         ...info.classes.map(value => detail(`Class ID ${value.class_id}`, value.label)))),
       panel('Định danh artifact', 'SHA-256 · chỉ đọc, không train lại', el('div', {class: 'panel-body'}, checksums)));
+    const [confusion, perClass, sweep, robust] = metricsBlock(evaluation);
     content.replaceChildren(header, cards,
       notice(`Số liệu đánh giá được tính lại từ tập test giữ riêng (${number(evaluation.sample_rows)} dòng, seed ${evaluation.seed}). Các dòng này cùng bộ dữ liệu công bố, không phải capture độc lập từ mạng đang vận hành.`, '', 'Nguồn số liệu'),
-      ...(() => { const [confusion, perClass, sweep, robust] = metricsBlock(evaluation);
-        return [el('div', {class: 'grid-even'}, confusion, perClass), el('div', {class: 'grid-even'}, sweep, robust)]; })(),
+      el('div', {class: 'grid-even'}, confusion, perClass), el('div', {class: 'grid-even'}, sweep, robust),
       calibration, detailPanels,
       panel('Playbook phòng thủ theo nhóm tấn công', 'Hướng dẫn và ánh xạ ATT&CK là diễn giải của ứng dụng',
         el('div', {}, el('div', {class: 'panel-body'}, notice(playbooks.scope, 'warn')),

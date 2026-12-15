@@ -192,7 +192,7 @@ export function mount(app, root, ctx) {
   const uploadBox=el('div',{class:'form-stack section-gap'},notice('Upload file capture thực đã có hoặc chủ động bật lưu PCAP khi Live. Nguồn người dùng cung cấp không được xem là đã xác minh độc lập. Không có file mẫu được tạo sẵn.'),
     el('div',{class:'actions'},button('Chọn file capture','file',()=>input.click(),'small ghost'),input,sourceUpload),chosen,sourceProgress,sourceTable);
   const chartCanvas=el('canvas',{'aria-label':'Packet rate quan sát theo thời gian',role:'img'}),chartEmpty=el('p',{class:'subtext'},'Chưa có tốc độ gói từ phiên đang hoạt động.');
-  const chartScope=badge('CHƯA CÓ PHIÊN','info');
+  const chartScope=badge('Chưa có phiên','info');
   const points=[];let rateKey='',chartSession='',chartMode='';
   root.append(pageHeader('Giám sát mạng','Giám sát thụ động được cấp phép và Replay theo dữ liệu nguồn.',[button('Nhận diện lại interface','refresh',()=>action(discover))]),errors,
     el('div',{class:'grid-even'},panel('Live Wi-Fi Monitoring','Start chỉ thu mạng được cấp phép · có thể ngắt kết nối adapter',el('div',{class:'panel-body'},form)),
@@ -245,7 +245,7 @@ export function mount(app, root, ctx) {
     syncButtons();
     const active=live.active?live:replay.active?replay:null;
     if(active && chartSession!==active.session_id){points.length=0;charts.clear();chartSession=active.session_id;chartMode=active.mode;rateKey='';chartEmpty.hidden=false;chartEmpty.textContent='Đang chờ packet rate của phiên '+active.mode.toUpperCase()+'.';}
-    chartScope.textContent=active?active.mode.toUpperCase()+' · '+shortId(active.session_id)+' · Đang hoạt động':chartSession?chartMode.toUpperCase()+' · '+shortId(chartSession)+' · Phiên đã kết thúc':'CHƯA CÓ PHIÊN';
+    chartScope.textContent=active?active.mode.toUpperCase()+' · '+shortId(active.session_id)+' · Đang hoạt động':chartSession?chartMode.toUpperCase()+' · '+shortId(chartSession)+' · Phiên đã kết thúc':'Chưa có phiên';
     if(active&&Number.isFinite(active.packet_rate)&&active.rate_sampled_at&&rateKey!==active.session_id+active.rate_sampled_at){
       rateKey=active.session_id+active.rate_sampled_at;points.push({time:active.rate_sampled_at,rate:active.packet_rate,mode:active.mode});if(points.length>300)points.shift();
       chartEmpty.hidden=true;charts.create(chartCanvas,'line',{labels:points.map(x=>date(x.time,true)),datasets:[{label:active.mode.toUpperCase()+' gói/s',data:points.map(x=>x.rate),borderColor:'#46d5ec',borderWidth:2,pointRadius:0,tension:.15}]});

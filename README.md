@@ -6,29 +6,28 @@
 
 Chạy `start.bat` để mở giao diện SOC PySide6 gồm tám trang. Trong **Phân tích file**, chọn CSV AWID 2 hoặc PCAP/PCAPNG Wi-Fi tương thích rồi bấm **Bắt đầu phân tích**. Với CSV có nhãn, mở **Sai số AI** và nhấp đúp vào một dòng để xem đóng góp của từng đặc trưng. Chọn **Xem gói tin và điểm phát Wi-Fi** để kiểm tra thông tin khung khi có dữ liệu phù hợp.
 
-## Cấu trúc trên Git
+## Cấu trúc mã nguồn
 
-```text
-backend/              API, inference, CSV/PCAP, Live/Replay, SQLite, giao diện
-saved_models/         2 pickle gốc, metadata và 2 ảnh Model Insights
-desktop/              Giao diện SOC Windows và tài nguyên Qt
-scripts/desktop.py    Launcher desktop
-scripts/serve.py      Launcher backend Windows/Linux
-scripts/evaluate_model.py  Tái lập đánh giá trên tập giữ lại (mới)
-BAO_CAO_DO_AN.md      Báo cáo đồ án đầy đủ: phương pháp, kiến trúc, kết quả
-file_manager.py       Nạp model và tiền xử lý gốc, backend dùng trực tiếp
-main.py               CLI gốc (chỉ dùng --predict khi inference)
-model.py              Module tương thích CLI gốc
-wifi_ids_pipeline.py  Pipeline CLI gốc
-requirements.txt      Dependency chạy ứng dụng
-start.bat             Launcher Windows
-HUONG_DAN_CHAY.md     Hướng dẫn chạy từng bước: chạy, đánh giá, giải thích, cài môi trường
-README.md             Cài đặt, sử dụng, giới hạn và Git
-.gitattributes        Giữ nguyên byte thư viện vendor
-.gitignore            Loại file local khỏi Git
-```
+| Thư mục hoặc tệp | Vai trò |
+|---|---|
+| `desktop/qt_app.py`, `desktop/qt_pages.py` | Cửa sổ Qt, điều hướng, tác vụ nền và danh sách tám trang |
+| `desktop/inspection.py`, `desktop/wireless.py` | Phân tích tệp, giải thích từng mẫu, LIVE và REPLAY |
+| `desktop/design.py`, `desktop/qt_base.py`, `desktop/presentation.py` | Thành phần giao diện, bảng, biểu đồ, phân trang và cách hiển thị dữ liệu |
+| `backend/app/static/` | Giao diện web, CSS, JavaScript và thư viện đi kèm |
+| `backend/app/main.py`, `backend/app/api/` | Vòng đời FastAPI, API HTTP, WebSocket và kiểm tra đầu vào |
+| `backend/app/services/`, `backend/app/database/` | Điều phối tác vụ, dữ liệu phiên, báo cáo, lưu trữ và truy vấn SQLite |
+| `backend/app/core/` | Đọc CSV/PCAP, xác thực đặc trưng, suy luận LightGBM, giải thích TreeSHAP và đánh giá |
+| `file_manager.py` | Đọc dữ liệu AWID theo lô, chuyển đổi số, quản lý cache và nạp mô hình |
+| `training/model.py`, `training/pipeline.py` | Cấu hình mô hình, checkpoint, huấn luyện và dự đoán từ CLI `main.py` |
+| `scripts/`, `start.bat` | Khởi chạy Qt và web, đánh giá mô hình chỉ đọc, đóng gói Windows |
+| `saved_models/` | Hai tệp mô hình và đặc trưng, metadata cùng hai biểu đồ đã lưu |
+| `tests/` | Kiểm thử dữ liệu AWID, giao diện Qt và điều khiển Wi-Fi mô phỏng |
 
-Giữ các thư mục con trong `backend/`, đặc biệt `core/data/awid2_schema.json`, static/vendor, font, giấy phép và provenance. Cả 5 file `saved_models/` phục vụ inference hoặc trang Model Insights. Các module CLI gốc được giữ để bảo toàn hành vi cũ.
+Giữ nguyên `backend/app/core/data/awid2_schema.json`, thư viện trong `static/vendor/`, font, giấy phép và các tệp trong `saved_models/`. Qt và web dùng chung cấu hình ở `backend/app/server_config.py`. Mã huấn luyện chỉ được nạp khi chạy CLI. Các lệnh khởi chạy và đánh giá được mô tả trong [hướng dẫn chạy](HUONG_DAN_CHAY.md).
+
+## Kiểm thử
+
+Từ thư mục gốc, dùng Python trong môi trường đã cài `requirements.txt` để chạy `python -B -m unittest discover -s tests -v`. Các bài kiểm thử Qt mặc định dùng nền tảng `offscreen`. Kiểm thử thiết bị dùng dữ liệu mô phỏng. Bài đọc gói tin ngoại tuyến sẽ bỏ qua nếu máy chưa có TShark.
 
 ## Cài mới trên Windows
 
@@ -53,7 +52,7 @@ Nếu đã có `.venv` từ bản web, cập nhật thư viện theo `requiremen
 
 Không cần dataset huấn luyện để khởi động. Không chạy `main.py` mặc định hoặc `--eval-only` vì có thể train/ghi lại artifact. Giữ nguyên hai pickle tin cậy, không train để thay model khi gặp lỗi môi trường.
 
-## Linux (chưa kiểm thử trực tiếp)
+## Linux
 
 Clone cùng nhánh trên, vào root và tạo môi trường riêng; Npcap chỉ dành cho Windows:
 
@@ -68,7 +67,16 @@ python3.13 -m venv .venv
 .venv/bin/python -B scripts/serve.py
 ```
 
-Mở cùng địa chỉ localhost. Khả năng nạp thư viện/model và capture phải kiểm tra trên máy đích; chưa có xác nhận nghiệm thu Linux.
+Mở cùng địa chỉ localhost cho bản web. Kiểm tra thư viện, model và khả năng thu trên máy đích.
+
+Nút chuyển chế độ USB Wi-Fi có trong **ứng dụng desktop** trên Linux. Trên Kali, cần `iw`, `ip`, NetworkManager với `nmcli` và `pkexec` với hộp xác thực Polkit. Cài tệp hỗ trợ một lần từ mã nguồn tin cậy và cài lại khi tệp này thay đổi. Mở ứng dụng bằng tài khoản thường.
+
+```bash
+sudo install -D -o root -g root -m 0755 desktop/wifi_mode_helper.py /usr/local/libexec/wifi-sentinel-mode
+.venv/bin/python scripts/desktop.py
+```
+
+Polkit xác thực riêng thao tác đổi chế độ. Nút chỉ tác động đến USB được chọn, giữ nguyên tên thiết bị và để NetworkManager tiếp tục chạy. Dừng Live hoặc Replay trước khi đổi chế độ. Nếu USB đang kết nối Wi-Fi, hãy ngắt kết nối của USB trước khi chuyển sang Monitor.
 
 ## Sử dụng và demo
 
@@ -79,7 +87,13 @@ Mở cùng địa chỉ localhost. Khả năng nạp thư viện/model và captu
 5. Live cần thêm Dumpcap, Npcap trên Windows, adapter/driver và quyền thu raw 802.11 thực sự. Chọn thiết bị và mạng được phép, đọc chẩn đoán, xác nhận quyền giám sát rồi nhấn Start. Chỉ thu thụ động; không injection/jamming/disconnect. Monitor mode có thể ngắt kết nối adapter; kiểm tra khôi phục sau Stop.
 6. Xem Alerts/History, lọc/phân trang và review sự kiện; xuất CSV hoặc PDF trong Reports. PDF cần ReportLab/font Unicode phù hợp; xem capability trong UI. Không tạo cảnh báo giả để demo.
 
-Ô tần số Live chỉ đối chiếu frame, không tự đặt/đảo kênh. Tự đọc BSSID hỗ trợ Windows; Linux cần nhập thủ công và kiểm tra kênh/trạng thái adapter. Cài/đổi driver hoặc Npcap là thao tác riêng do người dùng chủ động, không nâng quyền toàn bộ ứng dụng. Thành công Offline/Replay không xác nhận Live hoạt động.
+Trong ứng dụng desktop, vào **Giám sát Wi-Fi → Đọc mạng & thiết bị → Mạng Wi-Fi**. Trên Windows, ứng dụng hiển thị Wi-Fi đang kết nối. Trên Linux, nút này đọc thiết bị thu và danh sách mạng riêng biệt.
+
+1. Khi USB ở **Managed** và NetworkManager đang chạy, bấm **Đọc mạng & thiết bị** rồi bấm vào dòng Wi-Fi của bạn. Mỗi điểm phát có BSSID riêng, kể cả khi trùng tên. Cuộn chuột hoặc rê qua dòng khác vẫn giữ lựa chọn. Bấm vào dòng khác để đổi, hoặc bấm dòng đầu để bỏ chọn.
+2. Kiểm tra **Thiết bị thu** rồi bấm **Chuyển sang Monitor**. Nếu có tần số từ danh sách, nút chuyển USB đến kênh đó một lần. Kiểm tra kênh hiển thị sau khi chuyển. Đổi chế độ không tự khởi động Live.
+3. Bấm **Về Managed** để NetworkManager quản lý lại USB và cập nhật danh sách. Nếu mở ứng dụng khi USB đã ở Monitor, bấm **Đọc mạng & thiết bị** để tìm USB trước. Dòng **Lần đọc trước** là lựa chọn lưu trong bộ nhớ, có thể chưa được xác nhận trong lần đọc mới.
+
+Chọn mạng sẽ điền BSSID và tần số nếu có. Bạn vẫn có thể nhập BSSID thủ công. Ô tần số Live chỉ dùng để đối chiếu khung đã thu. Chỉnh ô này không đổi kênh USB. Các phiên Live trước nằm trong **Lịch sử kết quả**. Thành công Offline/Replay không xác nhận Live hoạt động.
 
 ## Giải thích quyết định của AI (TreeSHAP)
 
@@ -132,7 +146,7 @@ Ngưỡng 0.90 cho precision 96.1%, recall 72.9%, FPR 0.25%. Xoá 50% giá trị
 
 `.venv/`, cache Python/editor, `.env`/khóa bí mật, dataset, `work/`, `runtime/`, capture, database, log, uploads/reports và project trùng không thuộc source phân phối. Dependency phải cài trên máy mới; dữ liệu vận hành được tạo khi chạy.
 
-Bản Git bỏ qua `tests/`, phần lớn `docs/`, AGENTS/PROGRESS/PROJECT_PLAN/FINAL_AUDIT, requirements dành cho dev/tham chiếu và các script kiểm thử/phân tích/demo phụ. Các file này vẫn giữ local để phát triển, không bắt buộc để chạy ứng dụng. Clone tối giản không kèm bộ kiểm thử hoặc lịch sử audit chi tiết.
+Mã kiểm thử, script khởi chạy và công cụ đóng gói được quản lý cùng mã nguồn. Bản phân phối Windows tạo trong `dist/` được bỏ qua.
 
 `.gitignore` không tự gỡ file đã tracked. Khi thêm file local không cần chia sẻ, thêm đường dẫn vào `.gitignore`, rồi chạy:
 

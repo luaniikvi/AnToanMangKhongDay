@@ -1,4 +1,4 @@
-# Phase 1–7 runtime. No ORM, frontend build tooling or message broker.
+# Runtime for the Qt desktop, local API and CSV prediction CLI.
 numpy>=2,<3
 pandas>=2.2,<4
 lightgbm>=4.7,<5

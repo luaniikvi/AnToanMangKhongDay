@@ -12,6 +12,7 @@ import math
 from pathlib import Path
 import re
 
+from ..config import AWID_FIELD_COUNT
 from .analysis_errors import AnalysisError
 from .feature_schema import FeatureSchema
 
@@ -30,7 +31,7 @@ def mapping_checksum() -> str:
 
 def feature_mapping(schema: FeatureSchema) -> tuple[dict, ...]:
     document = schema_document()
-    if len(document["columns"]) != 155 or document["columns"][-1] != "class":
+    if len(document["columns"]) != AWID_FIELD_COUNT + 1 or document["columns"][-1] != "class":
         raise AnalysisError("schema_error", "The bundled AWID publisher schema is invalid")
     definitions = {entry["feature"]: entry for entry in document["features"]}
     result = []
@@ -53,11 +54,24 @@ def required_fields(mapping: tuple[dict, ...]) -> dict[str, str]:
 def scalar_value(text: str, *, field: str, field_type: str) -> float:
     """TShark -T fields scalars; an empty observed field is genuinely absent.
 
-    No choosing the first element: any repeated value is ambiguous for this
-    scalar training schema, even if two instances have the same value.
+    Radiotap can reset its namespace within a header. A presence flag
+    describes whether the field occurs anywhere in that header.
+    For repeated antenna RSSI use the strongest measured signal per frame.
+    Other repeated measurements remain ambiguous.
     """
     if text == "":
         return math.nan
+    if "," in text and field_type == "FT_BOOLEAN" and field.startswith("radiotap.present."):
+        flags = text.split(",")
+        if not all(flag in {"0", "1", "False", "True"} for flag in flags):
+            raise AnalysisError("invalid_field", f"Invalid repeated boolean for {field}")
+        return float(any(flag in {"1", "True"} for flag in flags))
+    if "," in text and field == "radiotap.dbm_antsignal" and field_type == "FT_INT8":
+        # Keep one observed dBm value, independent of antenna order.
+        signals = text.split(",")
+        if any(not re.fullmatch(r"-?[0-9]{1,3}", signal) for signal in signals):
+            raise AnalysisError("invalid_field", f"Invalid repeated signal for {field}")
+        return max(scalar_value(signal, field=field, field_type=field_type) for signal in signals)
     if "," in text or "\t" in text or "\n" in text:
         raise AnalysisError("ambiguous_field", f"Repeated/ambiguous {field}: scalar AWID mapping unavailable")
     if field_type == "FT_BOOLEAN":

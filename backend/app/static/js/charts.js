@@ -1,4 +1,14 @@
 import {COLORS, CLASS_NAMES} from './ui.js';
+
+function tooltipColors(css) {
+  return {
+    backgroundColor: css.getPropertyValue('--panel-2').trim(),
+    titleColor: css.getPropertyValue('--text').trim(),
+    bodyColor: css.getPropertyValue('--muted').trim(),
+    borderColor: css.getPropertyValue('--border').trim(),
+  };
+}
+
 export class Charts {
   constructor() {
     this.items = new Map();
@@ -7,8 +17,7 @@ export class Charts {
   }
   theme(chart) {
     const css = getComputedStyle(document.documentElement), muted = css.getPropertyValue('--muted').trim(), border = css.getPropertyValue('--border').trim();
-    const tooltip = chart.options.plugins.tooltip;
-    Object.assign(tooltip, {backgroundColor: css.getPropertyValue('--panel-2').trim(), titleColor: css.getPropertyValue('--text').trim(), bodyColor: muted, borderColor: border});
+    Object.assign(chart.options.plugins.tooltip, tooltipColors(css));
     for (const axis of Object.values(chart.options.scales || {})) { if (axis.ticks) axis.ticks.color = muted; if (axis.grid && axis.grid.display !== false) axis.grid.color = border; }
     for (const dataset of chart.data.datasets) {
       if (chart.config.type === 'line') { dataset.borderColor = css.getPropertyValue('--cyan').trim(); dataset.backgroundColor = css.getPropertyValue('--cyan-soft').trim(); }
@@ -28,7 +37,7 @@ export class Charts {
     const chart = new window.Chart(canvas, {type, data, options: {
       responsive: true, maintainAspectRatio: false, animation: false, normalized: true,
       interaction: {intersect: false, mode: 'index'},
-      plugins: {legend: {display: false}, tooltip: {backgroundColor: css.getPropertyValue('--panel-2').trim(), titleColor: css.getPropertyValue('--text').trim(), bodyColor: css.getPropertyValue('--muted').trim(), borderColor: border, borderWidth: 1, padding: 12}},
+      plugins: {legend: {display: false}, tooltip: {...tooltipColors(css), borderWidth: 1, padding: 12}},
       ...(type === 'doughnut' ? {cutout: '78%', borderWidth: 0, spacing: 4} : {scales: {
         x: {grid: {display: false}, border: {display: false}, ticks: {color, maxTicksLimit: 7, font: {size: 11}}},
         y: {beginAtZero: true, border: {display: false}, grid: {color: border, drawTicks: false}, ticks: {color, precision: 0, maxTicksLimit: 5, padding: 12, font: {size: 11}}},
@@ -47,16 +56,14 @@ export function distributionData(counts) {
 // Signed horizontal bars: one bar per explained feature, coloured by direction.
 // Long labels are shortened because Chart.js cannot wrap them in an axis tick.
 export function contributionChart(canvas, features, {height = 260} = {}) {
-  if (!window.Chart) return false;
+  if (!window.Chart) return null;
   const wrap = canvas.parentElement;
   if (wrap) wrap.style.height = `${Math.max(height, features.length * 30)}px`;
   const css = getComputedStyle(document.documentElement);
   const positive = css.getPropertyValue('--red').trim();
   const negative = css.getPropertyValue('--cyan').trim();
   const short = label => label.length > 34 ? label.slice(0, 33) + '…' : label;
-  const existing = window.Chart.getChart(canvas);
-  existing?.destroy();
-  new window.Chart(canvas, {
+  return new window.Chart(canvas, {
     type: 'bar',
     data: {
       labels: features.map(feature => short(feature.label)),
@@ -71,8 +78,7 @@ export function contributionChart(canvas, features, {height = 260} = {}) {
       plugins: {
         legend: {display: false},
         tooltip: {
-          backgroundColor: css.getPropertyValue('--panel-2').trim(), titleColor: css.getPropertyValue('--text').trim(),
-          bodyColor: css.getPropertyValue('--muted').trim(), borderColor: css.getPropertyValue('--border').trim(), borderWidth: 1,
+          ...tooltipColors(css), borderWidth: 1,
           callbacks: {
             label: context => `${context.parsed.x > 0 ? '+' : ''}${context.parsed.x.toFixed(3)} log-odds`,
             afterLabel: context => features[context.dataIndex].awid_field || '',
@@ -87,5 +93,4 @@ export function contributionChart(canvas, features, {height = 260} = {}) {
       },
     },
   });
-  return true;
 }

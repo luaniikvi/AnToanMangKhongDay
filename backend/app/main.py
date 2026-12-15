@@ -3,7 +3,6 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from functools import partial
 import logging
 from pathlib import Path
 import time
@@ -23,7 +22,6 @@ from .core import wireless as wireless_views
 from .api.schemas import AlertCreate, AlertStatus, AlertUpdate, AlertOrigin, EvidenceStatus, CaptureStart, JobStatus, Mode, PredictionStatus, ReplayStart, ReportCreate, ReportFormat, ReportScope, Settings, Severity, StreamStop
 from .core.analysis_errors import AnalysisError
 from .core.evaluation import cached_evaluation
-from .core.explanations import explain_features
 from .core.inference import get_inference_engine
 from .database.store import Store
 from .server_config import ServerConfig
@@ -51,6 +49,13 @@ def timestamp(value):
     return value.astimezone(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def time_range(from_time, to_time):
+    start, end = timestamp(from_time), timestamp(to_time)
+    if start and end and start > end:
+        raise ServiceError("time_filter", "from_time must be before to_time", 422)
+    return start, end
+
+
 class Runtime:
     def __init__(self, config, engine):
         self.config, self.engine = config, engine
@@ -70,7 +75,7 @@ class Runtime:
 
     async def work(self, function, *args, **kwargs):
         async with self.io_slots:
-            return await asyncio.to_thread(partial(function, *args, **kwargs))
+            return await asyncio.to_thread(function, *args, **kwargs)
 
     async def dashboard(self):
         if self._dashboard is None or time.monotonic() - self._dashboard_time >= 1:
@@ -219,7 +224,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
                 "storage": storage, "jobs": jobs, "websocket": rt.events.stats(),
                 "features": {"frontend": True, "csv": True, "pcap": True, "websocket": True, "manual_review_alerts": True,
                              "automatic_alert_policy": True, "live": True, "replay": True, 'pdf_reports':report_capabilities()['pdf']},
-                'capture_path_verified': rt.streaming.status('live')['capture_verified']}
+                'capture_path_verified': live['capture_verified']}
 
     @app.get("/api/model/info")
     async def model_info(request: Request):
@@ -294,7 +299,8 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
 
     @app.get('/api/replay/sources')
     async def recorded_sources(request: Request, limit: Limit = 50, offset: Offset = 0):
-        return await runtime(request).work(runtime(request).db.read, 'sources', {'limit': limit, 'offset': offset})
+        rt = runtime(request)
+        return await rt.work(rt.db.read, 'sources', {'limit': limit, 'offset': offset})
 
     @app.delete('/api/replay/sources/{key}')
     async def remove_recorded_source(request: Request, key: UUID):
@@ -408,12 +414,11 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
                          status: PredictionStatus | None = None, from_time: datetime | None = None, to_time: datetime | None = None,
                          include_provisional: bool = False, q: Annotated[str | None, Query(max_length=128)] = None):
         rt = runtime(request)
-        start, end = timestamp(from_time), timestamp(to_time)
-        if start and end and start > end: raise ServiceError("time_filter", "from_time must be before to_time", 422)
+        start, end = time_range(from_time, to_time)
         return await rt.work(rt.db.read, "detections", {"limit": limit, "offset": offset,
             "expected_class_id": expected_class_id, "comparison": comparison, "ascending": ascending,
             "job_id": job_id.hex if job_id else None, "class_id": class_id, "mode": mode, "status": status,
-            "severity": severity,
+            "severity": severity, "include_filename": request.url.path.endswith("/history"),
             "from_time": start, "to_time": end, "include_provisional": include_provisional, 'q':q})
 
     @app.get('/api/threat-policy')
@@ -468,8 +473,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
                      job_id: UUID | None = None, q: Annotated[str | None, Query(max_length=128)] = None,
                      from_time: datetime | None = None, to_time: datetime | None = None):
         rt = runtime(request)
-        start, end = timestamp(from_time), timestamp(to_time)
-        if start and end and start > end: raise ServiceError('time_filter','from_time must be before to_time',422)
+        start, end = time_range(from_time, to_time)
         return await rt.work(rt.db.read, "alerts", {"limit":limit, "offset":offset, "status":status, "severity":severity,
             "mode":mode, "class_id":class_id, 'origin':origin, 'evidence_status':evidence_status,
             'job_id':job_id.hex if job_id else None, 'q':q, 'from_time':start, 'to_time':end})
@@ -555,8 +559,9 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
 
     @app.get("/api/capture/status")
     @app.get("/api/replay/status")
-    async def capture_status(request: Request):
-        return runtime(request).streaming.status('replay' if '/replay/' in request.url.path else 'live')
+    async def capture_status(request: Request, include_frames: bool = False):
+        mode = 'replay' if '/replay/' in request.url.path else 'live'
+        return runtime(request).streaming.status(mode, include_frames=include_frames)
 
     @app.get("/api/interfaces")
     async def interfaces(request: Request, refresh: bool = False):
@@ -569,9 +574,10 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         return await rt.work(rt.streaming.diagnostics.capabilities, key, refresh)
 
     @app.get('/api/wifi/connection')
-    async def wifi_connection(request: Request):
+    async def wifi_connection(request: Request, include_available: bool = False, refresh: bool = False):
         rt = runtime(request)
-        return await rt.work(rt.streaming.diagnostics.connected_networks)
+        refresh = include_available and refresh and not rt.streaming.status('live')['active']
+        return await rt.work(rt.streaming.diagnostics.connected_networks, include_available, refresh=refresh)
 
     @app.post("/api/capture/start", status_code=202)
     async def start_capture(request: Request, body: CaptureStart):

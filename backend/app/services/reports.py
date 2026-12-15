@@ -1,14 +1,13 @@
 """Bounded local CSV details/events and Unicode PDF triage summaries."""
 
 import csv
-import io
 import json
 import os
 from pathlib import Path
 import threading
 import uuid
 
-from ..core.analysis_export import FIELDS
+from ..core.analysis_export import BoundedOutput, detection_writer, write_detection
 from ..database.store import now
 from .errors import ServiceError
 from .storage import file_bytes
@@ -28,16 +27,10 @@ def spreadsheet_text(value):
     return value
 
 
-class LimitedOutput:
+class LimitedOutput(BoundedOutput):
     def __init__(self, output, budget):
-        self.output, self.budget, self.written = output, budget, 0
-
-    def write(self, block):
-        if self.written + len(block) > self.budget:
-            raise ServiceError('report_quota', 'Report byte quota reached; partial export discarded', 507)
-        result = self.output.write(block)
-        self.written += len(block)
-        return result
+        super().__init__(output, budget, ServiceError(
+            'report_quota', 'Report byte quota reached; partial export discarded', 507))
 
 
 class Reports:
@@ -109,10 +102,10 @@ class Reports:
                 bounded = LimitedOutput(output, budget)
                 if layout=='summary':
                     bounded.write(b'\xef\xbb\xbf')  # Excel recognizes Vietnamese UTF-8 headers.
-                    buffer=io.StringIO(newline='');writer=csv.writer(buffer,lineterminator='\n')
-                    for row in [('Nội dung','Kết quả'),*summary_rows(job,metadata)]:
+                    writer = csv.writer(bounded, lineterminator='\n')
+                    writer.writerow(('Nội dung', 'Kết quả'))
+                    for row in summary_rows(job, metadata):
                         writer.writerow([spreadsheet_text(value) for value in row])
-                        bounded.write(buffer.getvalue().encode('utf-8'));buffer.seek(0);buffer.truncate(0)
                 elif format == 'pdf':
                     metadata['pages'] = pdf_report.render(bounded, job, metadata,
                         self._alerts(job_id, boundary['max_rowid'], included_alerts))
@@ -133,43 +126,36 @@ class Reports:
             if part_created: part.unlink(missing_ok=True)
             self._lock.release()
 
-    def _alerts(self, job_id, boundary, count=None):
+    def _rows(self, operation, filters, count=None):
+        """Stream pages in export order, respecting the optional PDF event limit."""
         offset = 0
         while count is None or offset < count:
-            limit = min(200,count-offset) if count is not None else 200
-            page = self.db.read('alerts', {'job_id':job_id, 'evidence_status':'valid', 'max_rowid':boundary, 'with_evidence':True,
-                                          'ascending':True, 'limit':limit, 'offset':offset})
-            yield from page['items']
-            offset += len(page['items'])
-            if not page['items'] or offset >= page['total']: break
+            limit = min(200, count - offset) if count is not None else 200
+            page = self.db.read(operation, {**filters, 'ascending': True, 'limit': limit, 'offset': offset})
+            items = page['items']
+            yield from items
+            offset += len(items)
+            if not items or offset >= page['total']:
+                break
+
+    def _alerts(self, job_id, boundary, count=None):
+        filters = {'job_id': job_id, 'evidence_status': 'valid', 'max_rowid': boundary, 'with_evidence': True}
+        return self._rows('alerts', filters, count)
 
     def _csv(self, output, job_id, scope, boundary):
-        buffer = io.StringIO(newline='')
-        fields = FIELDS if scope=='retained_detections' else EVENT_FIELDS
-        writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction='ignore', lineterminator='\n')
-        def flush():
-            output.write(buffer.getvalue().encode('utf8'))
-            buffer.seek(0)
-            buffer.truncate(0)
+        if scope == 'retained_detections':
+            writer = detection_writer(output)
+            for row in self._rows('detections', {'job_id': job_id}):
+                write_detection(writer, row)
+            return
+
+        writer = csv.DictWriter(output, fieldnames=EVENT_FIELDS, extrasaction='ignore', lineterminator='\n')
         writer.writeheader()
-        flush()
-        if scope=='threat_events':
-            for row in self._alerts(job_id,boundary):
-                row = {key:spreadsheet_text(value) for key,value in row.items()}
-                for key in ('evidence','recommendations'):
-                    row[key] = json.dumps(row[key],ensure_ascii=False,allow_nan=False,separators=(',',':'))
-                writer.writerow(row)
-                flush()
-        else:
-            offset = 0
-            while True:
-                page = self.db.read('detections', {'job_id':job_id, 'limit':200, 'offset':offset, 'ascending':True})
-                for row in page['items']:
-                    row['class_probabilities'] = json.dumps(row['class_probabilities'],separators=(',',':'),allow_nan=False)
-                    writer.writerow(row)
-                    flush()
-                offset += len(page['items'])
-                if offset >= page['total']: break
+        for event in self._alerts(job_id, boundary):
+            row = {key: spreadsheet_text(value) for key, value in event.items()}
+            for key in ('evidence', 'recommendations'):
+                row[key] = json.dumps(row[key], ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+            writer.writerow(row)
 
     def delete(self, key):
         if not self._lock.acquire(blocking=False):

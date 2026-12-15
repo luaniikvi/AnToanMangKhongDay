@@ -9,17 +9,16 @@ No metric is imputed: calls that cannot be computed raise, and the report states
 what was skipped and why.
 """
 
-from datetime import datetime, timezone
 import math
 import threading
+from datetime import datetime, timezone
 
 import numpy as np
 
-from file_manager import ID_TO_LABEL
+from file_manager import CACHE_VERSION, ID_TO_LABEL
 
 from .errors import PredictionError
 
-CACHE_VERSION = 2
 THRESHOLDS = (0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99)
 CALIBRATION_BINS = 10
 ROBUSTNESS_LEVELS = (0.0, 0.1, 0.2, 0.3, 0.5)
@@ -27,13 +26,13 @@ ROBUSTNESS_LEVELS = (0.0, 0.1, 0.2, 0.3, 0.5)
 
 def _matrix(true, predicted, classes):
     table = np.zeros((classes, classes), dtype=np.int64)
-    for expected, actual in zip(true, predicted):
-        table[int(expected)][int(actual)] += 1
+    np.add.at(table, (np.asarray(true, dtype=np.intp), predicted), 1)
     return table
 
 
-def per_class(table):
+def per_class(table, *, include_counts=True):
     """Precision/recall/F1/support from a true-rows x predicted-columns table."""
+    table = np.asarray(table)
     rows = []
     for index in range(len(table)):
         tp = int(table[index][index])
@@ -42,9 +41,11 @@ def per_class(table):
         precision = tp / predicted if predicted else 0.0
         recall = tp / support if support else 0.0
         f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-        rows.append({"class_id": index, "label": ID_TO_LABEL[index], "support": support,
-                     "predicted": predicted, "true_positive": tp, "precision": precision,
-                     "recall": recall, "f1": f1})
+        row = {"class_id": index, "label": ID_TO_LABEL[index], "support": support}
+        if include_counts:
+            row.update(predicted=predicted, true_positive=tp)
+        row.update(precision=precision, recall=recall, f1=f1)
+        rows.append(row)
     return rows
 
 
@@ -63,8 +64,15 @@ def calibration_ece(probabilities, true, *, bins=CALIBRATION_BINS):
         mean_confidence = float(confidence[mask].mean())
         accuracy = float(correct[mask].mean())
         ece += share * abs(mean_confidence - accuracy)
-        detail.append({"lower": float(lower), "upper": float(upper), "count": int(mask.sum()),
-                       "mean_confidence": mean_confidence, "accuracy": accuracy})
+        detail.append(
+            {
+                "lower": float(lower),
+                "upper": float(upper),
+                "count": int(mask.sum()),
+                "mean_confidence": mean_confidence,
+                "accuracy": accuracy,
+            }
+        )
     return float(ece), detail
 
 
@@ -86,17 +94,24 @@ def threshold_sweep(probabilities, true):
         tn = int((~accepted & ~attack).sum())
         precision = tp / (tp + fp) if tp + fp else 0.0
         recall = tp / (tp + fn) if tp + fn else 0.0
-        sweep.append({
-            "threshold": threshold, "accepted_alerts": tp + fp, "true_positive": tp,
-            "false_positive": fp, "false_negative": fn, "true_negative": tn,
-            "precision": precision, "recall": recall,
-            "false_positive_rate": fp / (fp + tn) if fp + tn else 0.0,
-            "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
-        })
+        sweep.append(
+            {
+                "threshold": threshold,
+                "accepted_alerts": tp + fp,
+                "true_positive": tp,
+                "false_positive": fp,
+                "false_negative": fn,
+                "true_negative": tn,
+                "precision": precision,
+                "recall": recall,
+                "false_positive_rate": fp / (fp + tn) if fp + tn else 0.0,
+                "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
+            }
+        )
     return sweep
 
 
-def robustness(engine, features, true, *, sample: int = 4_000, seed: int = 4242):
+def robustness(engine, features, true, *, baseline, sample: int = 4_000, seed: int = 4242):
     """Accuracy vs fraction of values blanked out, mirroring incomplete captures.
 
     PCAP extraction routinely leaves AWID fields absent (raw 802.11 without
@@ -107,21 +122,28 @@ def robustness(engine, features, true, *, sample: int = 4_000, seed: int = 4242)
     if len(features) > sample:
         index = rng.choice(len(features), size=sample, replace=False)
         frame, expected = features.iloc[index], true[index]
+        baseline = baseline[index]
     else:
         frame, expected = features, true
     result = []
     for level in ROBUSTNESS_LEVELS:
         if level == 0.0:
-            masked = frame
+            masked, predicted = frame, baseline
         else:
             mask = rng.random(frame.shape) < level
             masked = frame.mask(mask)
-        probabilities = engine._model.predict_proba(masked, num_threads=engine.config.cpu_threads)
-        predicted = np.asarray(probabilities).argmax(axis=1)
+            probabilities = engine._model.predict_proba(masked, num_threads=engine.config.cpu_threads)
+            predicted = np.asarray(probabilities).argmax(axis=1)
         accuracy = float((predicted == expected).mean())
         coverage = float(masked.notna().to_numpy().mean())
-        result.append({"masked_fraction": level, "mean_coverage": coverage,
-                       "accuracy": accuracy, "samples": int(len(frame))})
+        result.append(
+            {
+                "masked_fraction": level,
+                "mean_coverage": coverage,
+                "accuracy": accuracy,
+                "samples": int(len(frame)),
+            }
+        )
     return result
 
 
@@ -136,7 +158,8 @@ def load_holdout(engine) -> tuple:
     except FileNotFoundError:
         raise PredictionError(
             "The preprocessed evaluation cache is missing; run the documented "
-            "preprocessing step instead of substituting synthetic data") from None
+            "preprocessing step instead of substituting synthetic data"
+        ) from None
     except Exception as exc:
         raise PredictionError(f"Cannot read the evaluation cache: {exc}") from exc
     if cache.get("cache_version") != CACHE_VERSION:
@@ -158,11 +181,12 @@ def cached_evaluation(engine, *, sample: int | None = 120_000, seed: int = 4242)
         hit = _CACHE.get(key)
         if hit is not None:
             return {**hit, "cached": True}
-    report = run_evaluation(engine, sample=sample, seed=seed)
-    with _CACHE_LOCK:
+        # A second request must wait for the same expensive evaluation, not fit
+        # another full copy of the holdout into memory.
+        report = run_evaluation(engine, sample=sample, seed=seed)
         _CACHE.clear()
         _CACHE[key] = report
-    return {**report, "cached": False}
+        return {**report, "cached": False}
 
 
 _CACHE: dict = {}
@@ -199,17 +223,15 @@ def run_evaluation(engine, *, sample: int | None = None, seed: int = 4242) -> di
         "per_class": rows,
         "accuracy": accuracy,
         "macro_f1": float(np.mean([row["f1"] for row in rows])),
-        "weighted_f1": float(np.average([row["f1"] for row in rows],
-                                        weights=[row["support"] for row in rows])),
+        "weighted_f1": float(np.average([row["f1"] for row in rows], weights=[row["support"] for row in rows])),
         "balanced_accuracy": float(np.mean([row["recall"] for row in rows])),
         "calibration": {"expected_calibration_error": ece, "bins": bins},
         "threshold_sweep": threshold_sweep(probabilities, truth),
-        "robustness": robustness(engine, frame, truth, seed=seed),
+        "robustness": robustness(engine, frame, truth, baseline=predicted, seed=seed),
         "score_semantics": "Classifier outputs on a held-out academic dataset; not calibrated "
-                           "probabilities of compromise and not a measurement of a user network.",
+        "probabilities of compromise and not a measurement of a user network.",
         "independence": "Held-out rows come from the same published dataset; no independent "
-                        "capture from the operating network was used.",
-        "not_claimed": ["real-world accuracy", "WPA2/WPA3 coverage", "attack attribution",
-                        "sender identity"],
+        "capture from the operating network was used.",
+        "not_claimed": ["real-world accuracy", "WPA2/WPA3 coverage", "attack attribution", "sender identity"],
         "finite": all(math.isfinite(value) for value in (accuracy, ece)),
     }

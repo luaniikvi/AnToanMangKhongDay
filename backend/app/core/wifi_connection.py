@@ -1,4 +1,4 @@
-"""Read the current Windows Wi-Fi association; never scan, connect or capture.
+"""Read Windows associations or the system Wi-Fi list on Linux.
 
 WlanQueryInterface(current_connection) is read-only. Windows may require location
 consent for SSID/BSSID; report denial instead of elevating or guessing a network.
@@ -6,11 +6,16 @@ Native allocations and client handles are released on every path.
 API contract: https://learn.microsoft.com/en-us/windows/win32/api/wlanapi/nf-wlanapi-wlanqueryinterface
 """
 
+import csv
 import ctypes as C
 from datetime import datetime, timezone
 from functools import lru_cache
+from pathlib import Path
+import re
 import sys
 from uuid import UUID
+
+from .wireless import unicast
 
 
 DWORD = C.c_uint32
@@ -110,10 +115,108 @@ def _query_windows(api):
     return items, errors
 
 
+def _result(source):
+    return {'items': [], 'errors': [], 'read_only': True, 'scan_performed': False,
+            'capture_verified': False, 'source': source,
+            'observed_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+
+
+def linux_radios(run):
+    """Identify a radio across interface renames from the local iw inventory."""
+    info = run(['iw', 'dev'])
+    if not info['ok']:
+        return {}
+    radios = {}
+    phy = radio = None
+    for line in info['output'].splitlines():
+        line = line.strip()
+        if match := re.fullmatch(r'phy#(\d+)', line):
+            phy, radio = int(match[1]), None
+        elif line == 'Unnamed/non-netdev interface':
+            radio = None
+        elif match := re.fullmatch(r'Interface (.+)', line):
+            radio = radios[match[1]] = {'phy': phy}
+        elif radio is not None:
+            if match := re.fullmatch(r'ifindex (\d+)', line):
+                radio['ifindex'] = int(match[1])
+            elif line.startswith('type '):
+                radio['mode'] = line[5:]
+            elif match := re.match(r'channel (\d+) \((\d+)(?:\.0+)? MHz\)', line):
+                radio.update(channel=int(match[1]), frequency_mhz=int(match[2]))
+    for name, radio in radios.items():
+        device = (Path('/sys/class/net') / name / 'device').resolve()
+        radio['usb'] = any((p / 'idVendor').is_file() and (p / 'idProduct').is_file()
+                           for p in (device, *device.parents))
+    return radios
+
+
+def networkmanager_networks(run, *, refresh=False):
+    """Read the same AP list as the system Wi-Fi menu, including disconnected radios."""
+    # Hex avoids ambiguous separators, control characters and locale conversions in SSIDs.
+    args = ['nmcli', '--terse', '--colors', 'no', '--escape', 'yes',
+            '--fields', 'DEVICE,IN-USE,SSID-HEX,BSSID,CHAN,FREQ',
+            'device', 'wifi', 'list', '--rescan']
+    response = run([*args, 'yes' if refresh else 'no'], limit=256 * 1024, idle_seconds=12 if refresh else 5)
+    fallback = refresh and not response['ok']
+    if fallback:
+        response = run([*args, 'no'], limit=256 * 1024)
+    result = _result('NetworkManager' if refresh and not fallback else 'NetworkManager cache')
+    if refresh:
+        # nmcli can return cached entries even after a refresh request.
+        result.update(read_only=False, scan_requested=True, scan_performed=None)
+    if not response['ok']:
+        message = 'Không đọc được danh sách Wi-Fi. Kiểm tra NetworkManager và nmcli.'
+        if 'NetworkManager is not running' in response.get('error', ''):
+            message = 'NetworkManager đã dừng nên không thể cập nhật danh sách Wi-Fi.'
+        return {**result, 'status': 'unavailable', 'errors': [{'code': response['code']}], 'message': message}
+    seen = set()
+    rows = csv.reader(response['output'].splitlines(), delimiter=':', escapechar='\\', quoting=csv.QUOTE_NONE)
+    for row in rows:
+        try:
+            device, active, ssid_hex, mac, channel, freq = row
+            mac = mac.lower()
+            raw = bytes.fromhex(ssid_hex) if ssid_hex != '--' else b''
+            mhz = int(freq.split(' ', 1)[0])
+            channel = int(channel)
+            if not device or not unicast(mac) or len(raw) > 32 or channel < 1 or mhz <= 0:
+                raise ValueError
+        except ValueError:
+            result['errors'].append({'code': 'invalid_wifi_entry'})
+            continue
+        if (device, mac) in seen:
+            continue
+        seen.add((device, mac))
+        try:
+            ssid = raw.decode('utf-8')
+            if not ssid.isprintable():
+                raise ValueError
+            encoding = 'utf-8'
+        except ValueError:
+            ssid, encoding = raw.hex(), 'hex'
+        band = None
+        if 2400 <= mhz < 2500:
+            band = '2,4 GHz'
+        elif 4900 <= mhz < 5925:
+            band = '5 GHz'
+        elif 5925 <= mhz <= 7125:
+            band = '6 GHz'
+        result['items'].append({'interface_description': device, 'connected': active == '*',
+                                'bssid': mac, 'ssid': ssid, 'ssid_encoding': encoding,
+                                'channel': channel, 'frequency_mhz': mhz, 'band': band})
+    if result['items']:
+        message = f"NetworkManager ghi nhận {len(result['items'])} điểm phát."
+        if fallback:
+            message += ' Không thể làm mới nên đang hiển thị danh sách có sẵn của hệ thống.'
+        return {**result, 'status': 'available', 'message': message}
+    if result['errors']:
+        return {**result, 'status': 'unavailable',
+                'message': 'Không đọc được định dạng danh sách Wi-Fi từ nmcli.'}
+    return {**result, 'status': 'empty',
+            'message': 'NetworkManager chưa thấy điểm phát. Kiểm tra Wi-Fi đã bật và card ở chế độ managed, rồi đọc lại.'}
+
+
 def connected_networks():
-    result = {'items': [], 'errors': [], 'read_only': True, 'scan_performed': False,
-              'capture_verified': False, 'source': 'Windows Native Wi-Fi current_connection',
-              'observed_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    result = _result('Windows Native Wi-Fi current_connection')
     if sys.platform != 'win32':
         return {**result, 'status': 'unsupported_platform',
                 'message': 'Tự đọc Wi-Fi đang kết nối hiện hỗ trợ Windows. Bạn có thể nhập BSSID thủ công.'}

@@ -1,4 +1,4 @@
-import {el, pageHeader, button, link, panel, field, select, notice, number} from '../ui.js';
+import {el, pageHeader, button, link, panel, field, select, notice, dateRange, sourceFilter, SEVERITIES} from '../ui.js';
 import {records} from '../records.js';
 
 export function mount(app, root, ctx) {
@@ -6,8 +6,8 @@ export function mount(app, root, ctx) {
   const session = select([['', 'Tất cả phiên']], initialJob);
   const category = select([['', 'Tất cả nhóm'], ['0', 'Normal'], ['1', 'Flooding'], ['2', 'Impersonation'], ['3', 'Injection']]);
   const quality = select([['', 'Tất cả trạng thái'], ['predicted', 'Đã phân loại'], ['low_confidence', 'Độ tin cậy thấp'], ['insufficient_data', 'Thiếu dữ liệu']]);
-  const source = select([['', 'Tất cả nguồn'], ['offline', 'Offline'], ['replay', 'Replay'], ['live', 'Live']]);
-  const severity = select([['', 'Mọi mức ưu tiên'], ['low', 'Thấp'], ['medium', 'Trung bình'], ['high', 'Cao']]);
+  const source = sourceFilter();
+  const severity = select([['', 'Mọi mức ưu tiên'], ...Object.entries(SEVERITIES)]);
   const search = el('input',{type:'search',maxLength:128,placeholder:'File, nhóm dự đoán, số frame hoặc ID phiên'});
   const from = el('input', {type: 'datetime-local'}), to = el('input', {type: 'datetime-local'});
   const filterErrors = el('div', {class: 'panel-body'}); const results = el('div');
@@ -16,10 +16,10 @@ export function mount(app, root, ctx) {
     field('history-from', 'Từ thời gian xử lý', from), field('history-to', 'Đến thời gian xử lý', to), el('button', {class: 'button primary', type: 'submit'}, 'Áp dụng'),
     button('Đặt lại', null, () => { form.reset(); params = {}; offset = 0; revision++; filterErrors.replaceChildren(); app.refresh(); }, 'ghost'));
   form.addEventListener('submit', event => {
-    event.preventDefault(); filterErrors.replaceChildren();
-    if (from.value && to.value && new Date(from.value) > new Date(to.value)) { filterErrors.append(notice('Thời gian bắt đầu phải trước thời gian kết thúc.', 'error')); return; }
-    params = {job_id: session.value, class_id: category.value, status: quality.value, mode: source.value, severity: severity.value, q:search.value,
-      from_time: from.value ? new Date(from.value).toISOString() : '', to_time: to.value ? new Date(to.value).toISOString() : ''};
+    event.preventDefault();
+    const range = dateRange(from, to, filterErrors);
+    if (!range) return;
+    params = {job_id: session.value, class_id: category.value, status: quality.value, mode: source.value, severity: severity.value, q: search.value, ...range};
     offset = 0; revision++; app.refresh();
   });
   root.append(pageHeader('Lịch sử phân loại', 'Tra cứu các chi tiết dự đoán còn được lưu trong lịch sử.', [link('Phân tích file', 'analysis', 'scan', 'primary')]),

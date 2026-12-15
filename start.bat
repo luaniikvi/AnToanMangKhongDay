@@ -6,16 +6,7 @@ set "SENTINEL_PYTHONW=%SENTINEL_ROOT%.venv\Scripts\pythonw.exe"
 if not exist "%SENTINEL_PYTHON%" goto missing_python
 if not exist "%SENTINEL_ROOT%saved_models\wifi_ids_lgbm.pkl" goto missing_model
 if not exist "%SENTINEL_ROOT%saved_models\model_features.pkl" goto missing_model
-set "TEMP=%SENTINEL_ROOT%work\server-temp"
-set "TMP=%TEMP%"
-if not exist "%TEMP%" mkdir "%TEMP%"
-set "PIP_CACHE_DIR=%SENTINEL_ROOT%work\pip-cache"
-set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONIOENCODING=utf-8"
-set "OMP_NUM_THREADS=2"
-set "OPENBLAS_NUM_THREADS=2"
-set "MKL_NUM_THREADS=2"
-set "NUMEXPR_NUM_THREADS=2"
 if not "%~1"=="" goto console_launch
 if not exist "%SENTINEL_PYTHONW%" goto console_launch
 start "" "%SENTINEL_PYTHONW%" -B "%SENTINEL_ROOT%scripts\desktop.py"

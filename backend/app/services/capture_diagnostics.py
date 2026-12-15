@@ -1,4 +1,4 @@
-"""Read-only capability evidence. Never -I, channel changes, elevation or capture.
+"""Read-only capture diagnostics and explicit NetworkManager list refreshes.
 
 Current link types are not proof of monitor support. Missing/unknown evidence
 stays explicit. Npcap configuration and WlanHelper are read, never installed.
@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import threading
 import time
 
@@ -18,10 +19,10 @@ from ..core.tshark import find_tshark, process_lines
 from .errors import ServiceError
 
 
-def command(args, *, limit=32768, cancel=None):
+def command(args, *, limit=32768, cancel=None, idle_seconds=5):
     output = []
     try:
-        config = AnalysisConfig(tool_timeout_seconds=6, tool_idle_seconds=5, max_line_bytes=32768)
+        config = AnalysisConfig(tool_timeout_seconds=idle_seconds + 1, tool_idle_seconds=idle_seconds, max_line_bytes=32768)
         with closing(process_lines([str(x) for x in args], config, cancel)) as lines:
             size = 0
             for line in lines:
@@ -65,17 +66,43 @@ class CaptureDiagnostics:
         self._capabilities = {}
         self._generation = 0
         self._wifi_lock = threading.Lock()
+        self._wifi_snapshot = None
 
-    def connected_networks(self):
+    def connected_networks(self, include_available=False, *, refresh=False):
         # Separate from capture capabilities: an Internet adapter can identify
         # the target AP while a different USB adapter performs authorized capture.
         from ..core.wifi_connection import connected_networks
         if not self._wifi_lock.acquire(blocking=False):
             raise ServiceError('diagnostic_busy', 'Wi-Fi connection query is already running; retry shortly', 503)
         try:
+            if include_available and sys.platform == 'linux':
+                return self._linux_networks(refresh)
             return connected_networks()
         finally:
             self._wifi_lock.release()
+
+    def _linux_networks(self, refresh):
+        from ..core.wifi_connection import linux_radios, networkmanager_networks
+        radios = linux_radios(command)
+        managed = any(r.get('mode') == 'managed' for r in radios.values())
+        result = networkmanager_networks(command, refresh=refresh and managed)
+        result['radios'] = radios
+        monitor = any(r.get('mode') == 'monitor' for r in radios.values())
+        if result['status'] == 'available':
+            # Keep only the last successful list in this process, never a connection claim.
+            self._wifi_snapshot = (result['observed_at'], [dict(row, connected=None) for row in result['items']])
+        elif monitor or result['status'] == 'unavailable':
+            if monitor and not managed:
+                result['message'] = ('Để cập nhật danh sách, cần một card ở chế độ managed và NetworkManager đang chạy. '
+                                     'Sau đó bấm Đọc mạng & thiết bị.')
+            if self._wifi_snapshot:
+                when, items = self._wifi_snapshot
+                result.update(status='cached', source='Previous NetworkManager list',
+                              cached_at=when, items=deepcopy(items))
+        else:
+            # An empty managed-mode refresh supersedes an earlier successful read.
+            self._wifi_snapshot = None
+        return result
 
     def tools(self):
         error = None
@@ -132,7 +159,12 @@ class CaptureDiagnostics:
     def capabilities(self, key, refresh=False, cancel=None):
         listing = self.interfaces(refresh, cancel)
         interface = next((x for x in listing['items'] if x['id'] == key), None)
-        if interface is None: raise ServiceError('interface_not_found', 'Select an interface from the current interface list', 404)
+        if interface is None:
+            if not listing['evidence']['ok']:
+                raise ServiceError('interface_list_failed', 'Không đọc được danh sách thiết bị từ Dumpcap. Kiểm tra quyền chạy Dumpcap rồi thử lại.', 503)
+            raise ServiceError('interface_not_found',
+                               'Thiết bị đã chọn không còn trong danh sách. Có thể thiết bị đã đổi tên hoặc bị ngắt kết nối. '
+                               'Bấm “Đọc mạng & thiết bị” rồi chọn lại thiết bị thu.', 404)
         generation = listing['generation']
         with self._lock:
             cached = self._capabilities.get(key)
@@ -156,7 +188,8 @@ class CaptureDiagnostics:
         permission_block = os.name == 'nt' and driver.get('admin_only') and not is_admin
         if permission_block: blockers.append({'code': 'capture_permissions', 'message': 'Npcap AdminOnly requires a separately authorized capture privilege; no automatic elevation'})
         if tools.get('dumpcap') and not permission_block:
-            evidence['link_types'] = command([tools['dumpcap'], '-i', interface['name'], '-L'], cancel=cancel)
+            evidence['link_types'] = command([tools['dumpcap'], '-i', interface['name'], '-L'], cancel=cancel,
+                                             idle_seconds=12 if sys.platform == 'linux' else 5)
         links = re.findall(r'^\s+([A-Z][A-Z0-9_]+)\s+\(', evidence.get('link_types', {}).get('output', ''), re.M)
         monitor = 'unknown'
         current_mode = None
@@ -173,6 +206,18 @@ class CaptureDiagnostics:
             if evidence['mode']['ok'] and evidence['mode']['output'].strip() in {'managed', 'monitor'}:
                 current_mode = evidence['mode']['output'].strip()
             if evidence['channel']['ok'] and evidence['channel']['output'].strip().isdigit(): current_channel = int(evidence['channel']['output'].strip())
+        if sys.platform == 'linux' and (iw := shutil.which('iw')):
+            info = evidence['mode'] = command([iw, 'dev', interface['name'], 'info'], cancel=cancel)
+            if info['ok']:
+                mode = re.search(r'^\s*type\s+(\S+)', info['output'], re.M)
+                channel = re.search(r'^\s*channel\s+(\d+)', info['output'], re.M)
+                current_mode = mode[1] if mode else None
+                current_channel = int(channel[1]) if channel else None
+                phy = re.search(r'^\s*wiphy\s+(\d+)', info['output'], re.M)
+                if phy:
+                    modes = evidence['modes'] = command([iw, 'phy', 'phy' + phy[1], 'info'], cancel=cancel)
+                    if modes['ok'] and re.search(r'^\s*\* monitor\s*$', modes['output'], re.M):
+                        monitor = 'supported'
         raw = any(x in ('IEEE802_11', 'IEEE802_11_RADIO') for x in links)
         result = {**interface, 'tools': tools, 'npcap': driver, 'supported_link_types_current_mode': links,
                   'monitor_mode': monitor, 'current_mode': current_mode, 'current_channel': current_channel,

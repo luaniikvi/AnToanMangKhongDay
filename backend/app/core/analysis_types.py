@@ -1,17 +1,15 @@
-"""Bounded, synchronous offline contracts for a later background job adapter."""
+"""Bounded data and validation shared by offline analysis jobs."""
 
-from dataclasses import asdict, dataclass
 import math
-from pathlib import Path
 import threading
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import pandas as pd
 
+from ..config import MIB
 from .analysis_errors import AnalysisError
 from .inference import InferenceResult
-
-
-MIB = 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,10 +27,12 @@ class AnalysisConfig:
 
     def __post_init__(self):
         for name, lower, upper in (
-            ("chunk_rows", 1, 4096), ("chunk_bytes", 1024, 16 * MIB),
-            ("max_line_bytes", 1024, 1024 * 1024),
+            ("chunk_rows", 1, 4096),
+            ("chunk_bytes", 1024, 16 * MIB),
+            ("max_line_bytes", 1024, MIB),
             ("max_csv_bytes", 1, 16 * 1024 * MIB),
-            ("max_capture_bytes", 1, 500 * MIB), ("max_rows", 1, 100_000_000),
+            ("max_capture_bytes", 1, 500 * MIB),
+            ("max_rows", 1, 100_000_000),
             ("max_report_bytes", 1024, 100 * MIB),
         ):
             value = getattr(self, name)
@@ -40,7 +40,12 @@ class AnalysisConfig:
                 raise ValueError(f"{name} must be an integer in [{lower}, {upper}]")
         for name in ("tool_idle_seconds", "tool_timeout_seconds"):
             value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.05 <= value <= 3600:
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or not 0.05 <= value <= 3600
+            ):
                 raise ValueError(f"{name} must be finite and between 0.05 and 3600 seconds")
         if self.csv_layout not in {"awid", "features"}:
             raise ValueError("csv_layout must be awid or features")
@@ -63,7 +68,9 @@ def input_path(path: str | Path, kind: str, config: AnalysisConfig) -> Path:
         raise AnalysisError("empty_input", "Input file is empty")
     limit = config.max_csv_bytes if kind == "csv" else config.max_capture_bytes
     if size > limit:
-        raise AnalysisError("input_limit", f"Input is {size} bytes; limit is {limit} bytes (file is not copied)")
+        raise AnalysisError(
+            "input_limit", f"Input is {size} bytes; limit is {limit} bytes (file is not copied)"
+        )
     return resolved
 
 
@@ -91,9 +98,15 @@ class AnalysisChunk:
     def rows(self):
         """Only one bounded chunk; consumers must stream instead of collecting."""
         for prediction, row, timestamp, label in zip(
-            self.inference.predictions, self.source_rows, self.source_timestamps, self.expected_labels,
+            self.inference.predictions,
+            self.source_rows,
+            self.source_timestamps,
+            self.expected_labels,
         ):
             yield {
-                **asdict(prediction), "source_row": row, "source_timestamp": timestamp,
-                "expected_class_id": label, "mode": "offline",
+                **asdict(prediction),
+                "source_row": row,
+                "source_timestamp": timestamp,
+                "expected_class_id": label,
+                "mode": "offline",
             }

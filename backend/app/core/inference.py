@@ -3,18 +3,23 @@
 No training, capture, alert simulation, API or dataset download occurs here.
 """
 
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 import hashlib
-from pathlib import Path
 import threading
 import time
-from typing import Iterable, Iterator, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 import pandas as pd
 
-from file_manager import FEATURES_PATH, ID_TO_LABEL, MODEL_PATH, load_model_for_inference
+from file_manager import (
+    FEATURES_PATH,
+    ID_TO_LABEL,
+    MODEL_PATH,
+    load_model_for_inference,
+)
 
 from ..config import InferenceConfig
 from .errors import ArtifactError, InputValidationError, PredictionError
@@ -23,11 +28,8 @@ from .preprocessing import prepare_named_features, prepare_raw_awid, require_fra
 
 
 def sha256_file(path: str | Path) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def artifact_checksums() -> dict[str, str]:
@@ -95,7 +97,9 @@ class InferenceEngine:
                 if classes.ndim != 1 or len(classes) != 4:
                     raise ArtifactError("Model must expose four class IDs")
                 class_ids = tuple(int(value) for value in classes)
-                if any(value != raw for value, raw in zip(class_ids, classes)) or set(class_ids) != set(ID_TO_LABEL):
+                if any(value != raw for value, raw in zip(class_ids, classes)) or set(class_ids) != set(
+                    ID_TO_LABEL
+                ):
                     raise ArtifactError("Model classes do not match the project's label mapping")
                 if int(model.n_features_in_) != len(schema.names):
                     raise ArtifactError("Model and feature artifact disagree about feature count")
@@ -115,7 +119,7 @@ class InferenceEngine:
             self._metadata = dict(metadata)
             self._checksums = before
             self._model = model
-            self._artifact_load_time_ms = (time.perf_counter()-load_started)*1000
+            self._artifact_load_time_ms = (time.perf_counter() - load_started) * 1000
             self._artifact_load_count += 1
         return self
 
@@ -126,13 +130,13 @@ class InferenceEngine:
         return self._schema
 
     def model_info(self) -> dict:
-        self.load()
+        schema = self.schema
         return {
             "algorithm": type(self._model).__name__,
             "status": "loaded",
             "dataset": "AWID 2 / AWID-CLS-R",
             "checksums": dict(self._checksums),
-            "schema": self.schema.as_dict(),
+            "schema": schema.as_dict(),
             "classes": [{"class_id": value, "label": ID_TO_LABEL[value]} for value in self._class_ids],
             "runtime_cpu_threads": self.config.cpu_threads,
             "artifact_load_time_ms": self._artifact_load_time_ms,
@@ -165,17 +169,14 @@ class InferenceEngine:
         """Only named, schema-compatible features; not evidence of a verified extractor."""
         return self._predict(frame, prepared=True, mode=mode)
 
-    def iter_raw_chunks(self, frames: Iterable[pd.DataFrame], *, mode: str = "offline") -> Iterator[InferenceResult]:
-        """Future file jobs consume one bounded response at a time."""
-        for frame in frames:
-            yield self.predict_raw(frame, mode=mode)
-
     def explain(self, vector: bytes, scores: dict) -> dict:
         from .explanations import explain_row
-        self.load()
+
+        schema = self.schema
         with self._predict_lock:
-            return explain_row(self._model.booster_, self.schema, self._class_ids,
-                               self.config.cpu_threads, vector, scores)
+            return explain_row(
+                self._model.booster_, schema, self._class_ids, self.config.cpu_threads, vector, scores
+            )
 
     def _predict(self, frame: pd.DataFrame, *, prepared: bool, mode: str) -> InferenceResult:
         if not isinstance(mode, str) or mode not in {"offline", "replay", "live"}:
@@ -183,7 +184,6 @@ class InferenceEngine:
         require_frame(frame)
         if len(frame) > self.config.max_response_rows:
             raise InputValidationError("Response row limit exceeded; consume smaller chunks")
-        self.load()
         schema = self.schema
         started = time.perf_counter()
         timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
@@ -193,9 +193,10 @@ class InferenceEngine:
         predicted_count = 0
         prepare = prepare_named_features if prepared else prepare_raw_awid
         for offset in range(0, len(frame), self.config.batch_size):
-            features = prepare(frame.iloc[offset:offset + self.config.batch_size], schema)
-            vectors.extend(features.to_numpy(dtype="<f4").tobytes())
-            observed = features.notna().sum(axis=1).to_numpy()
+            features = prepare(frame.iloc[offset : offset + self.config.batch_size], schema)
+            matrix = features.to_numpy(dtype="<f4", copy=False)
+            vectors.extend(matrix.tobytes())
+            observed = matrix.shape[1] - np.count_nonzero(np.isnan(matrix), axis=1)
             valid = observed >= self.config.minimum_present_features
             valid_positions = np.flatnonzero(valid)
             probabilities = None
@@ -203,24 +204,43 @@ class InferenceEngine:
                 with self._predict_lock:
                     before_prediction = time.perf_counter()
                     try:
-                        probabilities = np.asarray(self._model.predict_proba(
-                            features.iloc[valid_positions],
-                            num_threads=self.config.cpu_threads,
-                            validate_features=True,
-                        ), dtype=np.float64)
+                        probabilities = np.asarray(
+                            self._model.predict_proba(
+                                features
+                                if len(valid_positions) == len(features)
+                                else features.iloc[valid_positions],
+                                num_threads=self.config.cpu_threads,
+                                validate_features=True,
+                            ),
+                            dtype=np.float64,
+                        )
                     except Exception as exc:
                         raise PredictionError(f"Model prediction failed: {exc}") from exc
                     inference_ms += (time.perf_counter() - before_prediction) * 1000
                 expected = (len(valid_positions), len(self._class_ids))
                 if probabilities.shape != expected or not np.isfinite(probabilities).all():
                     raise PredictionError("Model returned invalid probability dimensions or non-finite values")
-                if (probabilities < 0).any() or (probabilities > 1).any() or not np.allclose(probabilities.sum(axis=1), 1.0, atol=1e-6):
+                if (
+                    (probabilities < 0).any()
+                    or (probabilities > 1).any()
+                    or not np.allclose(probabilities.sum(axis=1), 1.0, atol=1e-6)
+                ):
                     raise PredictionError("Model probabilities must be in [0, 1] and sum to 1")
                 predicted_count += len(valid_positions)
             probability_row = 0
             for position, available in enumerate(observed):
                 if not valid[position]:
-                    result = Prediction(offset + position, None, None, None, None, "insufficient_data", int(available), float(available / len(schema.names)), timestamp)
+                    result = Prediction(
+                        offset + position,
+                        None,
+                        None,
+                        None,
+                        None,
+                        "insufficient_data",
+                        int(available),
+                        float(available / len(schema.names)),
+                        timestamp,
+                    )
                 else:
                     assert probabilities is not None
                     scores = probabilities[probability_row]
@@ -229,16 +249,31 @@ class InferenceEngine:
                     class_id = self._class_ids[winner]
                     score = float(scores[winner])
                     result = Prediction(
-                        offset + position, class_id, ID_TO_LABEL[class_id], score,
-                        {ID_TO_LABEL[value]: float(scores[index]) for index, value in enumerate(self._class_ids)},
+                        offset + position,
+                        class_id,
+                        ID_TO_LABEL[class_id],
+                        score,
+                        {
+                            ID_TO_LABEL[value]: float(scores[index])
+                            for index, value in enumerate(self._class_ids)
+                        },
                         "low_confidence" if score < self.config.confidence_threshold else "predicted",
-                        int(available), float(available / len(schema.names)), timestamp,
+                        int(available),
+                        float(available / len(schema.names)),
+                        timestamp,
                     )
                 predictions.append(result)
         return InferenceResult(
-            mode, timestamp, self._checksums[Path(MODEL_PATH).name], schema.checksum,
-            len(frame), predicted_count, inference_ms, (time.perf_counter() - started) * 1000,
-            tuple(predictions), bytes(vectors),
+            mode,
+            timestamp,
+            self._checksums[Path(MODEL_PATH).name],
+            schema.checksum,
+            len(frame),
+            predicted_count,
+            inference_ms,
+            (time.perf_counter() - started) * 1000,
+            tuple(predictions),
+            bytes(vectors),
         )
 
 
@@ -247,7 +282,7 @@ _shared_lock = threading.Lock()
 
 
 def get_inference_engine() -> InferenceEngine:
-    """One shared engine; a later application lifespan calls .load() once."""
+    """The API and desktop share the same lazily loaded model."""
     global _shared_engine
     with _shared_lock:
         if _shared_engine is None:

@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Iterator
 
-from .analysis_errors import AnalysisError, CaptureToolError
+from .analysis_errors import CaptureToolError
 from .analysis_types import AnalysisConfig, check_cancel
 from .awid_mapping import required_fields, schema_document
 from .frame_view import EXTRA

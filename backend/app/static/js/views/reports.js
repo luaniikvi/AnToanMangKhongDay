@@ -4,9 +4,9 @@ import {el,icon,pageHeader,button,panel,field,select,notice,table,pager,number,b
 const scopes={retained_detections:'Chi tiết dự đoán',threat_events:'Sự kiện & bằng chứng'};
 
 export function mount(app,root,ctx) {
-  let offset=0,revision=0,params={};let jobsById=new Map();const area=el('div');
+  let offset=0,revision=0,params={};const area=el('div');
   const formatFilter=select([['','Mọi định dạng'],['csv','CSV'],['pdf','PDF']]);
-  const scopeFilter=select([['','Mọi phạm vi'],['retained_detections','Chi tiết dự đoán'],['threat_events','Sự kiện & bằng chứng']]);
+  const scopeFilter=select([['', 'Mọi phạm vi'], ...Object.entries(scopes)]);
   const filters=el('form',{class:'filters'},field('reports-format','Định dạng',formatFilter),field('reports-scope','Phạm vi',scopeFilter),el('button',{type:'submit',class:'button primary'},'Lọc báo cáo'));
   filters.addEventListener('submit',event=>{event.preventDefault();params={format:formatFilter.value,scope:scopeFilter.value};offset=0;revision++;app.refresh();});
   root.append(pageHeader('Báo cáo','Xuất CSV chi tiết hoặc báo cáo PDF tổng hợp sự kiện.',[button('Tạo báo cáo','report',createReport,'primary')]),
@@ -53,7 +53,7 @@ export function mount(app,root,ctx) {
     const version=revision;
     const [reports,jobs]=await Promise.all([ctx.get('/api/reports',{...params,limit:app.settings?.page_size||25,offset}),ctx.get('/api/analysis/jobs',{limit:200})]);
     if(version!==revision)return;
-    jobsById=new Map(jobs.items.map(value=>[value.id,value]));
+    const jobsById=new Map(jobs.items.map(value=>[value.id,value]));
     const rows=reports.items.map(value=>{
       const type=value.format.toUpperCase();const metadata=value.metadata;
       const download=el('a',{class:'icon-button',href:'/api/reports/'+value.id+'/download',download:true,title:'Tải '+type+' '+shortId(value.id),'aria-label':'Tải '+type+' '+shortId(value.id)},icon('download'));
