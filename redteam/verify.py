@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import tempfile
@@ -51,11 +52,24 @@ def default_iface() -> str:
 
 
 def _invoking_user():
-    """dumpcap drops to the user that started it, so restore the real user under sudo."""
+    """dumpcap drops to the user that started it, so restore the real user under sudo.
+
+    Popen(user=, group=) swaps uid and gid but leaves root's supplementary group
+    list in place, which removes wireshark and makes exec of the group-readable
+    /usr/bin/dumpcap fail with EACCES. Carry the invoking user's groups over too.
+    """
     uid, gid = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
-    if os.geteuid() == 0 and uid:
-        return {"user": int(uid), "group": int(gid) if gid else None}
-    return {}
+    if os.geteuid() != 0 or not uid:
+        return {}
+    drop = {"user": int(uid)}
+    if gid:
+        drop["group"] = int(gid)
+        try:
+            name = pwd.getpwuid(int(uid)).pw_name
+            drop["extra_groups"] = os.getgrouplist(name, int(gid))
+        except KeyError:
+            pass  # uid with no passwd entry: nothing to look groups up in
+    return drop
 
 
 def reclaim_dir(path: Path) -> None:
@@ -93,8 +107,16 @@ class LiveCapture:
     def __enter__(self):
         cmd = ["dumpcap", "-i", self.iface, "-w", str(self.staged),
                "-q", "-F", "pcap", "-B", "8"]
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                     **_invoking_user())
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                         **_invoking_user())
+        except OSError as exc:
+            self.staged.unlink(missing_ok=True)
+            raise SystemExit(
+                f"cannot exec {cmd[0]}: {exc}\n"
+                f"  check `getcap {cmd[0]}` and `id -nG $SUDO_USER`: "
+                "dumpcap is group-readable and needs the wireshark group"
+            ) from exc
         time.sleep(1.0)  # let dumpcap open the adapter before the burst
         if self.proc.poll() is not None:
             detail = self.proc.stderr.read().decode(errors="replace").strip()
