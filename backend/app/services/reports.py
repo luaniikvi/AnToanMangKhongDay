@@ -174,8 +174,10 @@ class Reports:
                 count = job["summary"].get("samples" if job["kind"] == "csv" else "wireless_samples", 0)
                 if not count:
                     raise ServiceError("analysis_unavailable", "Phiên không có mẫu Wi-Fi AWID 2 để phân tích lại.", 409)
-                metadata.update(scope_items_total=count, scope_items_included=count, all_scope_items_included=True,
-                                all_input_results_included=count == metadata["input_samples"])
+                included = job["summary"].get("retained_vectors", count)
+                metadata.update(scope_items_total=count, scope_items_included=included,
+                                all_scope_items_included=included == count,
+                                all_input_results_included=included == metadata["input_samples"])
             if presentation:
                 metadata.update(redact_network=redact_network,
                                 network_only=job["summary"].get("analysis_mode") in ("network", "insufficient")
@@ -211,7 +213,7 @@ class Reports:
                         bounded.budget = self.config.csv_upload_bytes
                         bounded.quota_error = ServiceError(
                             "analysis_size", "CSV vượt giới hạn nhập lại của dịch vụ. Hãy chọn phiên ngắn hơn.", 413)
-                    self._analysis_csv(bounded, job, metadata["scope_items_total"])
+                    self._analysis_csv(bounded, job, metadata["scope_items_included"])
                 elif format == "pdf":
                     metadata["pages"] = pdf_report.render(bounded, job, metadata, analysis,
                         () if presentation else self._alerts(job_id, boundary["max_rowid"], included_alerts))

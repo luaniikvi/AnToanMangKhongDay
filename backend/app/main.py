@@ -781,7 +781,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
     @app.post("/api/capture/start", status_code=202)
     async def start_capture(request: Request, body: CaptureStart):
         rt = runtime(request)
-        if body.duration_seconds > config.stream_max_seconds: raise ServiceError('duration_limit', 'Session exceeds configured duration limit', 422)
+        if body.duration_seconds is not None and body.duration_seconds > config.stream_max_seconds: raise ServiceError('duration_limit', 'Session exceeds configured duration limit', 422)
         return JSONResponse(await rt.work(rt.streaming.start_live, body.model_dump()), status_code=202)
 
     @app.post("/api/capture/stop", status_code=202)

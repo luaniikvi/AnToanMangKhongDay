@@ -58,8 +58,11 @@ class DesktopJourneys(unittest.TestCase):
         w.navigate("settings")
         settings = w.pages["settings"]
         self.wait(lambda: settings.loaded and settings.network_settings.data)
+        self.assertFalse(settings.appearance_save.isVisible())
+        self.assertFalse(settings.save_button.isVisible())
         settings.font.setValue(16)
         settings.theme.setCurrentIndex(1)
+        self.assertTrue(settings.appearance_save.isVisible())
         settings.preview()
         self.assertEqual((w.theme_name, w.font_size), ("light", 16))
         w.toggle_sidebar()
@@ -69,21 +72,28 @@ class DesktopJourneys(unittest.TestCase):
         settings.theme.setCurrentIndex(1)
         settings.appearance()
         settings.batch.setValue(79)
+        self.assertTrue(settings.save_button.isVisible())
         settings.undo()
+        self.assertFalse(settings.save_button.isVisible())
         self.assertEqual(settings.batch.value(), 512)
         settings.batch.setValue(77)
         settings.page_size.setValue(17)
         settings.threshold.setValue(.713)
         settings.save()
         self.wait(lambda: w.page_size == 17)
+        settings.tabs.setCurrentIndex(1)
         rules = settings.network_settings
+        self.assertFalse(rules.save_button.isVisible())
         rules.inputs["window"].setValue(27)
+        self.assertTrue(rules.save_button.isVisible())
         rules.undo.click()
         self.assertEqual(rules.inputs["window"].value(), rules.data["window"])
         rules.inputs["window"].setValue(17)
         rules.inputs["dns_flood"].setValue(117)
         rules.save()
         self.wait(lambda: rules.isEnabled() and rules.data["window"] == 17)
+        settings.tabs.setCurrentIndex(2)
+        self.assertTrue(settings.resource_text.isVisible())
         self.assertIn("SQLite", settings.resource_text.text())
         self.close(w)
         other = self.window()
@@ -205,8 +215,10 @@ class DesktopJourneys(unittest.TestCase):
         rt.invalidate()
         w.refresh()
         page = w.pages["dashboard"]
-        self.wait(lambda: page.metrics.values[1].text() == "2")
-        self.assertEqual([v.text() for v in page.metrics.values], ["—", "2", "—", "0"])
+        # Counters now lead with analysed/classified samples; the completed-session
+        # count moved next to the recent-session table.
+        self.wait(lambda: page.session_count.text().startswith("2 phiên"))
+        self.assertEqual([v.text() for v in page.metrics.values], ["—", "—", "—", "0"])
         self.assertIn("Thiếu số liệu", page.readout.text())
         self.assertEqual(page.classes.values, [])
         self.assertEqual(page.timeline.values, [7])
@@ -230,6 +242,7 @@ class DesktopJourneys(unittest.TestCase):
         from backend.app.core.awid_mapping import schema_document
 
         w = self.window()
+        w.resize(1366, 768)
         source = self.folder / "Nhóm kiểm thử.csv"
         header = ",".join(schema_document()["columns"][:-1]) + "\n"
         line = ",".join(["0"] * 154) + "\n"
@@ -241,6 +254,12 @@ class DesktopJourneys(unittest.TestCase):
         analysis.start_button.click()
         self.wait(lambda: analysis.job and analysis.job["status"] == "complete" and not analysis.busy)
         key = analysis.job_id
+        self.wait(lambda: len(analysis.records.model.rows) == 5)
+        QTest.qWait(50)
+        table = analysis.records.table
+        self.assertEqual(analysis.verticalScrollBar().value(), 0)
+        self.assertLess(table.viewport().mapTo(w, table.visualRect(table.model().index(4, 0)).bottomLeft()).y(),
+                        w.height())
         w.navigate("dashboard")
         dash, history, alerts = [w.pages[k] for k in ("dashboard", "history", "alerts")]
         self.wait(lambda: not dash.busy and dash.flagged_count == 5)

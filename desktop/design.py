@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QGridLayout,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -145,39 +146,47 @@ def stylesheet(c, font=13):
     #topbar {{ background:{c["side"]}; border-bottom:1px solid {c["line"]}; }}
     QLabel {{ background:transparent; border:0; }}
     QLabel[role="muted"] {{ color:{c["muted"]}; }}
-    QLabel[role="eyebrow"] {{ color:{c["muted"]}; font-size:{max(12,font-1)}px; font-weight:600; padding:6px 12px 0px; }}
+    QLabel[role="eyebrow"] {{ color:{c["muted"]}; font-size:{max(12,font-1)}px; font-weight:500; padding:12px 12px 2px; }}
     QLabel[role="title"] {{ font-family:"Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; font-size:{font+9}px; font-weight:600; }}
     QLabel[role="section"] {{ font-size:{font+2}px; font-weight:600; }}
-    QLabel[role="metric"] {{ font-size:29px; font-weight:650; }}
-    QLabel[role="brand"] {{ font-family:"Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; font-size:17px; font-weight:700; }}
+    QLabel[role="metric"] {{ font-size:{font+12}px; font-weight:600; }}
+    QLabel[role="brand"] {{ font-family:"Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; font-size:17px; font-weight:600; }}
     QLabel[role="good"] {{ color:{c["good"]}; }} QLabel[role="warn"] {{ color:{c["warn"]}; }} QLabel[role="bad"] {{ color:{c["bad"]}; }}
-    #card {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:7px; }}
+    #card {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:8px; }}
     #inset {{ background:{c["inset"]}; border:1px solid {c["line"]}; border-radius:6px; }}
     #drop {{ background:{c["inset"]}; border:1px dashed {c["muted"]}; border-radius:10px; }}
     #drop[drag="true"], #drop:focus {{ border:2px solid {c["accent"]}; background:{c["selected"]}; }}
-    QPushButton, QToolButton {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:6px; padding:8px 13px; font-weight:600; }}
+    QPushButton, QToolButton {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:6px; padding:8px 12px; font-weight:500; }}
     QPushButton:hover, QToolButton:hover {{ background:{c["hover"]}; border-color:{c["muted"]}; }}
     QPushButton:pressed {{ background:{c["selected"]}; padding-top:9px; padding-bottom:7px; }}
     QPushButton:focus, QToolButton:focus {{ border:2px solid {c["accent"]}; }}
     QPushButton:disabled, QToolButton:disabled {{ color:{c["muted"]}; background:{c["inset"]}; border-color:{c["line"]}; }}
-    QPushButton#counter {{ padding:0; border-radius:8px; }}
+    QPushButton#counter {{ padding:0; border:1px solid transparent; border-radius:4px; }}
+    QPushButton#counter:focus {{ border-color:{c["accent"]}; }}
+    #counterGroup {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:8px; }}
     QPushButton#counter:hover {{ border-color:{c["accent"]}; background:{c["hover"]}; }}
     QPushButton#counter:pressed {{ padding:0; background:{c["selected"]}; }}
-    QPushButton[variant="primary"] {{ background:{c["primary"]}; border-color:{c["primary"]}; color:{c["on"]}; }}
+    QPushButton[variant="primary"] {{ background:{c["primary"]}; border-color:{c["primary"]}; color:{c["on"]}; font-weight:600; }}
     QPushButton[variant="primary"]:hover {{ background:{c["accent"]}; border-color:{c["accent"]}; }}
     QPushButton[variant="primary"]:disabled {{ background:{c["inset"]}; color:{c["muted"]}; border-color:{c["line"]}; }}
     QPushButton[variant="danger"] {{ color:{c["bad"]}; }}
+    QPushButton[variant="stop"] {{ background:#c2263d; color:white; border:2px solid #c2263d; padding:9px 18px; font-weight:700; }}
+    QPushButton[variant="stop"]:hover {{ background:#ad1830; border-color:#ad1830; }}
+    QPushButton[variant="stop"]:pressed {{ background:#8e1429; }}
+    QPushButton[variant="stop"]:focus {{ border-color:{c["text"]}; }}
+    QPushButton[variant="stop"]:disabled {{ background:{c["inset"]}; border-color:{c["line"]}; color:{c["muted"]}; }}
     QPushButton[variant="ghost"], QToolButton {{ background:transparent; border:0; }}
-    QPushButton[nav="true"] {{ background:transparent; text-align:left; border:0; border-radius:7px; padding:9px 12px; color:{c["muted"]}; font-weight:500; }}
+    QPushButton[nav="true"] {{ background:transparent; text-align:left; border:1px solid transparent; border-radius:6px; padding:7px 12px; color:{c["muted"]}; font-weight:500; }}
     QPushButton[nav="true"]:focus, QToolButton#disclosure:focus, QPushButton[variant="ghost"]:focus, QTableView:focus {{ border:1px solid {c["accent"]}; }}
     QPushButton[variant="primary"]:focus {{ border:2px solid {c["text"]}; }}
     QMenu {{ background:{c["panel"]}; border:1px solid {c["line"]}; }}
     QMenu::item {{ padding:7px 16px; }}
     QMenu::item:selected {{ background:{c["selected"]}; color:{c["accent"]}; }}
-    QPushButton[nav="true"]:checked {{ background:{c["selected"]}; color:{c["accent"]}; font-weight:650; }}
+    QPushButton[nav="true"]:checked {{ background:{c["selected"]}; color:{c["accent"]}; font-weight:600; border-left:3px solid {c["accent"]}; padding-left:9px; }}
     QPushButton[nav="true"]:hover {{ background:{c["hover"]}; color:{c["text"]}; }}
     QToolButton#disclosure {{ background:transparent; border:0; text-align:left; padding:5px 4px; color:{c["text"]}; font-weight:600; }}
     QToolButton#disclosure:hover {{ background:{c["hover"]}; border-radius:4px; }}
+    QToolButton#disclosure:disabled {{ color:{c["muted"]}; }}
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit {{ background:{c["inset"]}; border:1px solid {c["line"]}; border-radius:6px; padding:8px 10px; selection-background-color:{c["primary"]}; min-height:18px; }}
     QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border-color:{c["accent"]}; }}
     QComboBox::drop-down {{ border:0; width:22px; }}
@@ -201,7 +210,7 @@ def stylesheet(c, font=13):
     QCheckBox#rowCheck::indicator:indeterminate {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0.39 {c["primary"]},stop:0.4 {c["on"]},stop:0.6 {c["on"]},stop:0.61 {c["primary"]}); border:4px solid {c["primary"]}; width:10px; height:10px; }}
     QCheckBox::indicator:checked, QGroupBox::indicator:checked {{ background:{c["primary"]}; border:1px solid {c["primary"]}; image:url("{assets}/check.svg"); }}
     QTabWidget::pane {{ border:0; }}
-    QTabBar::tab {{ background:transparent; color:{c["muted"]}; padding:11px 18px; border-bottom:2px solid transparent; }}
+    QTabBar::tab {{ background:transparent; color:{c["muted"]}; padding:10px 16px; border-bottom:2px solid transparent; }}
     QTabBar::tab:selected {{ color:{c["accent"]}; border-bottom:2px solid {c["accent"]}; }}
     QTabBar::tab:hover {{ color:{c["text"]}; }}
     QTabBar#networkTabs::tab {{ padding:11px 8px; }}
@@ -214,7 +223,7 @@ def stylesheet(c, font=13):
     QTableView#liveFrames::item {{ border:0; padding:5px; }}
     QTableView#liveFrames QHeaderView::section:horizontal {{ padding:7px 8px; border-right:1px solid {c["line"]}; }}
     QTableView#results QHeaderView {{ border:0; }}
-    QTableView#results QHeaderView::section:horizontal {{ padding:8px 10px; border-right:1px solid {c["line"]}; }}
+    QTableView#results QHeaderView::section:horizontal {{ padding:8px 6px; border-right:1px solid {c["line"]}; }}
     QTableView#results::item {{ padding:5px 7px; border-right:1px solid {c["line"]}; }}
     QTableCornerButton::section {{ background:{c["inset"]}; border:0; }}
     QScrollBar:vertical {{ width:7px; background:transparent; margin:2px; }}
@@ -273,7 +282,7 @@ def button(title, action, glyph=None, variant=None):
         widget.setAccessibleName(name)
         widget.setToolTip(name)
     if glyph:
-        widget.setIcon(icon(glyph))
+        widget.setIcon(icon(glyph, "#ffffff") if variant == "stop" else icon(glyph))
         widget.setProperty("glyph", glyph)
     if variant:
         widget.setProperty("variant", variant)
@@ -297,7 +306,12 @@ def field(layout, title, widget):
     widget.setAccessibleName(title)
     box.addWidget(text(title, "muted"))
     box.addWidget(widget)
-    layout.addLayout(box)
+    if isinstance(layout, QGridLayout):
+        cell = QWidget()
+        cell.setLayout(box)
+        layout.addWidget(cell)
+    else:
+        layout.addLayout(box)
     return widget
 
 
@@ -326,7 +340,7 @@ class Card(QFrame):
         self.setObjectName("card")
         self.setMinimumWidth(0)
         self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(18, 16, 18, 16)
+        self.box.setContentsMargins(16, 16, 16, 16)
         self.box.setSpacing(12)
         if title:
             heading = text(title, "section")
@@ -355,7 +369,12 @@ class Metrics(QWidget):
         super().__init__()
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(14)
+        self.grid.setSpacing(12)
+        if actions:
+            self.setObjectName("counterGroup")
+            self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            self.grid.setContentsMargins(4, 4, 4, 4)
+            self.grid.setSpacing(4)
         self.titles = titles
         self.cards = []
         self.values = []
@@ -369,11 +388,11 @@ class Metrics(QWidget):
                 card.setObjectName("counter")
                 card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
                 card.box = QVBoxLayout(card)
-                card.box.setContentsMargins(16, 12, 16, 12)
+                card.box.setContentsMargins(12, 8, 12, 8)
                 card.setAccessibleName(title)
             else:
                 card = Card()
-            card.box.setSpacing(8)
+            card.box.setSpacing(4)
             card.box.addWidget(text(title + ("   ›" if actions else ""), "muted"))
             value = text("—", "metric")
             card.box.addWidget(value)
@@ -387,7 +406,8 @@ class Metrics(QWidget):
         self.setMinimumWidth(0)
 
     def resizeEvent(self, event):
-        columns = 4 if self.width() >= 850 else 2
+        minimum = max(card.minimumSizeHint().width() for card in self.cards)
+        columns = 4 if self.width() >= max(680, 4 * minimum + 3 * self.grid.spacing() + 8) else 2
         if columns != self.columns:
             self.columns = columns
             for i, card in enumerate(self.cards):
@@ -516,34 +536,23 @@ class SortRows(QSortFilterProxyModel):
         return str(a or "").casefold() < str(b or "").casefold()
 
 
-# Normal, hover, selected and badge text. Keep the prediction hue in every state.
+# Keep the whole row neutral so the only highlighted row is the current selection.
+def row_colors(theme, ink):
+    return theme["panel"], theme["hover"], theme["selected"], theme[ink]
+
+
 PREDICTION_COLORS = {
-    "dark": {
-        "normal": ("#162c26", "#1d4034", "#255541", "#99e8ba"),
-        "flooding": ("#302e1c", "#444025", "#574f24", "#ffe58a"),
-        "impersonation": ("#322127", "#472c33", "#5b303a", "#ffb2b8"),
-        "injection": ("#34261e", "#483222", "#5c3b25", "#ffc596"),
-        None: ("#22292f", "#303a42", "#414d56", "#d5dce1"),
-    },
-    "light": {
-        "normal": ("#e9f5ed", "#d7ecdf", "#bce1cb", "#135733"),
-        "flooding": ("#fbf6dc", "#f7edbf", "#f3e29c", "#644c00"),
-        "impersonation": ("#fcebed", "#f7dadd", "#f4bfc5", "#8b1e31"),
-        "injection": ("#fff0e3", "#fbe0c7", "#f8cda7", "#803900"),
-        None: ("#eef0f2", "#e0e5e9", "#cbd4db", "#384853"),
-    },
+    name: {label: row_colors(theme, ink) for label, ink in (
+        ("normal", "good"), ("flooding", "warn"), ("impersonation", "warn"),
+        ("injection", "warn"), (None, "muted"),
+    )}
+    for name, theme in (("dark", DARK), ("light", LIGHT))
 }
-
-
 SESSION_COLORS = {
-    theme: {
-        "complete": colors["normal"],
-        "running": ("#192e43", "#223f5c", "#2c5177", "#a9d7ff") if theme == "dark"
-                   else ("#e9f2fc", "#d6e8fa", "#bfdaf7", "#184e82"),
-        "failed": colors["impersonation"],
-        None: colors[None],  # cancelled, queued or unknown
-    }
-    for theme, colors in PREDICTION_COLORS.items()
+    name: {status: row_colors(theme, ink) for status, ink in (
+        ("complete", "good"), ("running", "accent"), ("failed", "bad"), (None, "muted"),
+    )}
+    for name, theme in (("dark", DARK), ("light", LIGHT))
 }
 
 
@@ -590,7 +599,7 @@ class BadgeDelegate(QStyledItemDelegate):
             hovered = 0 <= self.hover_y and option.rect.top() <= self.hover_y <= option.rect.bottom()
             painter.fillRect(option.rect, QColor(tone[2 if selected else 1 if hovered else 0]))
             if selected and index.column() == 0:
-                painter.fillRect(option.rect.x(), option.rect.y(), 3, option.rect.height(), QColor(tone[3]))
+                painter.fillRect(option.rect.x(), option.rect.y(), 3, option.rect.height(), QColor(c["accent"]))
             # Keep Qt text layout and dividers without its opaque selection/hover fill.
             if selected or option.state & (QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_HasFocus):
                 option = QStyleOptionViewItem(option)
@@ -611,7 +620,9 @@ class BadgeDelegate(QStyledItemDelegate):
             if raw in ("flooding", "impersonation", "injection", "medium", "low_confidence", "provisional")
             else c["accent"]
         )
-        if tone and key == self.color_by:
+        if key in ("mode", "format") or raw in ("predicted", "low", "open"):
+            color = c["text"]
+        elif tone and key == self.color_by:
             color = tone[3]
         elif key == "verdict":
             color = c["good"] if raw == "Đúng" else c["muted"] if raw == "—" else c["warn"]
@@ -667,18 +678,13 @@ class ResultsDelegate(BadgeDelegate):
         caption, opt.text = opt.text, ""
         opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
         metrics = opt.fontMetrics
-        padding = 5 if metrics.horizontalAdvance(caption) + 24 > opt.rect.width() else 7
-        available = opt.rect.width() - 2 * (padding + 3)
-        caption = metrics.elidedText(caption, Qt.TextElideMode.ElideRight, max(0, available))
-        rect = QRectF(0, 0, metrics.horizontalAdvance(caption) + 2 * padding, metrics.height() + 8)
-        rect.moveCenter(QRectF(opt.rect).center())
-        background = QColor(color)
-        background.setAlpha(22)
+        rect = opt.rect.adjusted(6, 0, -6, 0)
+        if index.model().sourceModel().columns[index.column()][0] == "mode" and metrics.horizontalAdvance(caption) > rect.width():
+            # The tooltip and the searchable model retain the bilingual name.
+            caption = caption.partition(" (")[0]
+        caption = metrics.elidedText(caption, Qt.TextElideMode.ElideRight, max(0, rect.width()))
         painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(background)
-        painter.drawRoundedRect(rect, 5, 5)
+        painter.setFont(opt.font)
         painter.setPen(QColor(color))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, caption)
         painter.restore()
@@ -696,7 +702,7 @@ class DataTable(QWidget):
         box.setSpacing(0)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Tìm trong trang hiện tại…")
-        self.search.setToolTip("Lọc các dòng đang hiển thị; dùng bộ lọc của trang để tìm toàn bộ dữ liệu.")
+        self.search.setToolTip("Chỉ tìm trong các dòng đang hiển thị trên trang này.")
         self.search.setClearButtonEnabled(True)
         box.addWidget(self.search)
         self.stack = QStackedWidget()
@@ -946,29 +952,43 @@ class DropZone(QFrame):
     dropped = Signal(object)
     clicked = Signal()
 
-    def __init__(self):
+    def __init__(self, compact=False):
         super().__init__()
         self.setObjectName("drop")
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(18, 20, 18, 20)
-        box.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.caption = text("Thả tệp hoặc chọn tệp" if compact else "Thả tệp vào đây hoặc nhấn để chọn",
+                            "section" if compact else "section", True)
+        self.hint = text("CSV, PCAP, PCAPNG" if compact else "CSV, PCAP hoặc PCAPNG", "muted", True)
+        if compact:
+            # A single tappable strip leaves the height to the result table.
+            box = QHBoxLayout(self)
+            box.setContentsMargins(14, 10, 14, 10)
+            box.setSpacing(12)
+            self.caption.setWordWrap(False)
+        else:
+            box = QVBoxLayout(self)
+            box.setContentsMargins(18, 20, 18, 20)
+            box.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         image = QLabel()
         image.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        image.setPixmap(icon("upload", size=28).pixmap(28, 28))
+        image.setPixmap(icon("upload", size=20 if compact else 28).pixmap(20 if compact else 28, 20 if compact else 28))
         image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         box.addWidget(image)
-        self.caption = text("Kéo thả file vào đây hoặc nhấn để chọn", "section", True)
-        hint = text("Định dạng hỗ trợ: CSV, PCAP, PCAPNG", "muted", True)
-        for label in (self.caption, hint):
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        for label in (self.caption, self.hint):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            if not compact:
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             box.addWidget(label)
+        if compact:
+            box.addStretch(1)
         self.setAccessibleName(self.caption.text())
-        self.setAccessibleDescription(hint.text())
-        self.setToolTip("Chọn một hoặc nhiều file để kiểm tra trước khi phân tích.")
+        self.setAccessibleDescription(self.hint.text())
+        self.setToolTip("Chọn một hoặc nhiều tệp để kiểm tra trước khi phân tích.")
+        if compact:
+            self.setMinimumHeight(0)
+            self.setMaximumHeight(64)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -1060,7 +1080,7 @@ class Chart(QWidget):
         widths = [max(metrics.horizontalAdvance(t) for t in column) + 2 for column in (labels, counts, shares)]
         legend_width = sum(widths) + 48
         width, height = self.width(), self.height()
-        stacked = width < legend_width + 204
+        stacked = width < legend_width + min(204, height * .75)
         gap = 12 if stacked else min(48, width * .055)
         line = min(32, max(24, metrics.height() + 8)) if stacked else min(44, height / 5)
         legend_height = line * len(values)

@@ -133,6 +133,8 @@ class NetworkPickerTests(unittest.TestCase):
         self.assertIsNone(cached['items'][0]['connected'])
         self.assertEqual(repeated['items'], cached['items'])
         self.assertFalse(restored['items'])
+        first['radios']['wlan0']['usb'] = True
+        cached['radios']['capture0']['usb'] = True
         page.discovery(({'items': [dict(name='wlan0', id='old', description='wlan0')]}, first))
         page.interface.setCurrentIndex(1)
         page.network.setCurrentIndex(1)
@@ -197,8 +199,8 @@ class WifiPageTest(unittest.TestCase):
         self.app = Mock()
         self.page = p = Monitoring(self.app)
         p.request = lambda key, fn, callback=None: (callback or p.received)(fn())
-        self.item = dict(description='wlan0', id='a'*24)
-        self.listing = ({'items': [self.item]}, {'items': []})
+        self.item = dict(name='wlan0', description='wlan0', id='a'*24)
+        self.listing = ({'items': [self.item]}, {'items': [], 'radios': {'wlan0': {'usb': True, 'mode': 'managed'}}})
         self.app.api.get.side_effect = [*self.listing, dict(
             monitor_mode='supported', current_mode='managed',
             supported_link_types_current_mode=['EN10MB'])]
@@ -221,11 +223,13 @@ class WifiPageTest(unittest.TestCase):
 
     def test_refresh_clears_ack(self):
         self.page.ack.setChecked(True)
+        self.app.api.get.side_effect = [dict(current_mode="managed")]
         self.page.discovery(self.listing)
         self.assertFalse(self.page.ack.isChecked())
 
     def test_controls(self):
         p = self.page
+        p.radios['wlan0']['mode'] = 'monitor'
         idle = dict(status='idle', active=False)
         live = dict(status='running', active=True, session_id='test', packet_rate=3.5)
         self.app.api.get.side_effect = [live, idle, {'items': []}, idle, idle, {'items': []}]

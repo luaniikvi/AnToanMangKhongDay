@@ -13,16 +13,13 @@ export function mount(app, root, ctx) {
   const charts = new Charts(); ctx.cleanup(()=>charts.destroy());
   const errors = el('div', {role:'status'});
   const hardware = el('div'), liveState = el('div'), replayState = el('div'), results = el('div');
-  const analysisMode = select([['auto','Wi-Fi, kết hợp khi đủ dữ liệu'], ['network','TCP/IP và DNS (Managed / Ethernet)'], ['wireless','Chỉ Wi-Fi 802.11']]);
-  const managed = () => analysisMode.value === 'network';
-  const blockers = () => (managed() ? capability?.network_blockers : capability?.blockers) || [];
+  let radios = {};
+  const blockers = () => capability?.blockers || [];
   const interfaces = select([['','Chọn network interface…']]);
-  const network = select([['','Đang đọc Wi-Fi đang kết nối…']]);
+  const network = select([['','Đang đọc danh sách Wi-Fi…']]);
   const networkInfo = el('div', {role:'status', 'aria-live':'polite'});
   const bssid = el('input', {required:true, pattern:'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', placeholder:'aa:bb:cc:dd:ee:ff', maxLength:17});
   const frequency = el('input', {type:'number', min:2300, max:7125, step:1, placeholder:'Ví dụ 2412'});
-  const duration = el('input', {type:'number', min:1, max:600, value:60, required:true});
-  const monitor = el('input', {type:'checkbox', checked:true});
   const record = el('input', {type:'checkbox'}), authorized = el('input', {type:'checkbox'}), acknowledged = el('input', {type:'checkbox'});
   const networkRefresh = button('Đọc lại Wi-Fi','refresh',()=>action(async()=>{
     await readNetworks(true);
@@ -31,28 +28,21 @@ export function mount(app, root, ctx) {
   const start = el('button', {class:'button primary', type:'submit', disabled:true}, icon('radio'),'Bắt đầu giám sát');
   const stop = button('Dừng giám sát','stop',()=>action(async()=>{
     await post('/api/capture/stop',{session_id:live.session_id}); toast('Đã yêu cầu dừng. Chờ đóng tiến trình và khôi phục adapter.');
-  }),'danger'); stop.disabled=true;
+  }),'live-stop'); stop.disabled=true; stop.hidden=true;
   function check(label, input) { return el('label',{class:'check-line'},input,el('span',{},label)); }
   const manualFields = el('details',{},el('summary',{},'BSSID và tần số — tùy chỉnh thủ công'),
     el('div',{class:'form-grid section-gap'},field('live-bssid','BSSID mạng được cấp phép',bssid,'Được tự điền khi chọn Wi-Fi ở trên. Chỉ sửa nếu bạn biết đúng BSSID cần giám sát.'),
       field('live-frequency','Tần số mong đợi (MHz, tùy chọn)',frequency,'Có thể để trống. Chỉ đối chiếu tần số thu được; không tự chuyển kênh.')));
   const form = el('form',{class:'form-stack'},
-    field('live-mode','Chế độ phân tích',analysisMode),
-    field('live-network','Wi-Fi cần giám sát',network,'Tự đọc mạng máy đang kết nối và điền BSSID. Không cần gõ mã hoặc chạy CMD.'),
+    notice('USB Wi-Fi ở Monitor tự phân tích TCP/IP và DNS khi đọc được gói IP. Không cần kết nối Wi-Fi.'),
+    field('live-network','Wi-Fi cần giám sát',network,'Chọn mạng được phép giám sát hoặc nhập BSSID thủ công.'),
     el('div',{class:'actions'},networkRefresh),networkInfo,
-    field('live-interface','Thiết bị thu',interfaces,'Có thể chọn USB thu riêng, trong khi card khác vẫn kết nối mạng.'),
-    field('live-duration','Thời lượng tối đa (giây)',duration,'60 giây = 1 phút. Có thể bấm Stop để dừng sớm.'),manualFields,
-    check('Yêu cầu monitor mode từ Dumpcap',monitor),
+    field('live-interface','Thiết bị thu',interfaces,'Trên Kali, chuyển USB sang Monitor trong ứng dụng desktop rồi đọc lại thiết bị.'),
+    notice('Thu liên tục đến khi bạn bấm Dừng giám sát.'),manualFields,
     check('Lưu nguồn PCAP cho Replay (tối đa 64 MiB; tính trong quota capture 500 MiB)',record),
     check('Tôi được phép giám sát thụ động mạng đã chọn.',authorized),
     check('Tôi hiểu monitor mode có thể làm adapter mất kết nối Wi-Fi; đồng ý Start và khôi phục trạng thái khi dừng.',acknowledged),
-    el('div',{class:'actions'},start,stop));
-  const wirelessOnly = [network.parentElement,networkRefresh.parentElement,networkInfo,manualFields,monitor.parentElement,acknowledged.parentElement];
-  analysisMode.addEventListener('change', () => {
-    authorized.checked = acknowledged.checked = false;
-    wirelessOnly.forEach(item=>{item.hidden=managed();});
-    renderHardware(); syncButtons();
-  });
+    el('div',{class:'actions'},start));
   form.addEventListener('input', syncButtons);
   bssid.addEventListener('input',()=>{
     targetRevision++;manualTarget=true;network.value='';authorized.checked=false;
@@ -64,15 +54,15 @@ export function mount(app, root, ctx) {
     if(selectConnectedInterface())await probeInterface();
   });
   form.addEventListener('submit',event=>{ event.preventDefault(); action(async()=>{
-    await post('/api/capture/start',{interface_id:interfaces.value,analysis_mode:analysisMode.value,network_bssid:managed()?null:bssid.value,authorized:authorized.checked,
-      monitor_mode_ack:!managed()&&acknowledged.checked,monitor_mode:!managed()&&monitor.checked,record_capture:record.checked,
-      duration_seconds:Number(duration.value),frequency_mhz:!managed()&&frequency.value?Number(frequency.value):null});
+    await post('/api/capture/start',{interface_id:interfaces.value,analysis_mode:'auto',usb_monitor_only:!!radios,network_bssid:bssid.value,authorized:authorized.checked,
+      monitor_mode_ack:acknowledged.checked,monitor_mode:true,record_capture:record.checked,
+      duration_seconds:null,frequency_mhz:frequency.value?Number(frequency.value):null});
     toast('Đã nhận yêu cầu giám sát. Chờ xác minh gói tin thực tế.');
   }); });
   interfaces.addEventListener('change',async()=>{
     authorized.checked=acknowledged.checked=false;await probeInterface();
   });
-  function networkKey(item){return item.interface_guid+'|'+item.bssid;}
+  function networkKey(item){return (item.interface_guid||item.interface_description)+'|'+item.bssid;}
   function applyNetwork(item){
     const value=item?.bssid||'';
     if(bssid.value.toLowerCase()!==value){bssid.value=value;authorized.checked=false;frequency.value='';}
@@ -85,23 +75,24 @@ export function mount(app, root, ctx) {
   function selectConnectedInterface(){
     if(interfaces.value||!inventory)return false;
     const item=networks.find(x=>networkKey(x)===network.value);
-    const match=item&&inventory.items.find(x=>x.name.toLowerCase().includes('{'+item.interface_guid.toLowerCase()+'}'));
+    const match=radios?(inventory.items.length===1?inventory.items[0]:null):item?.interface_guid&&inventory.items.find(x=>x.name.toLowerCase().includes('{'+item.interface_guid.toLowerCase()+'}'));
     if(!match)return false;
     interfaces.value=match.id;acknowledged.checked=false;return true;
   }
   async function readNetworks(force=false){
     const request=++networkRequest,revision=targetRevision;
-    const old=networks.find(x=>networkKey(x)===network.value)?.interface_guid;
+    const old=network.value;
     networkLoading=true;syncButtons();
     try{
-      const value=await ctx.get('/api/wifi/connection');
+      const value=await ctx.get('/api/wifi/connection',{include_available:true});
       if(request!==networkRequest)return;
+      radios=value.radios??null;
       networks=value.items;
       network.replaceChildren(el('option',{value:''},networks.length?'Chọn Wi-Fi cần giám sát…':'Chưa có Wi-Fi để tự điền'),
         ...networks.map(x=>el('option',{value:networkKey(x)},(x.ssid_encoding==='hex'?'SSID dạng byte: '+x.ssid:x.ssid)+' · '+x.interface_description+' · '+x.bssid)));
       if(revision===targetRevision&&(!manualTarget||force)){
         manualTarget=false;targetRevision++;
-        const selected=networks.find(x=>x.interface_guid===old)||(networks.length===1?networks[0]:null);
+        const selected=networks.find(x=>networkKey(x)===old)||(networks.length===1?networks[0]:null);
         network.value=selected?networkKey(selected):'';applyNetwork(selected);
       }else{
         network.value='';
@@ -132,7 +123,7 @@ export function mount(app, root, ctx) {
   async function discover() {
     const previous=interfaces.value;
     const [listing]=await Promise.all([ctx.get('/api/interfaces',{refresh:true}),readNetworks()]);
-    inventory=listing;
+    inventory=radios?{...listing,items:listing.items.filter(x=>radios[x.name]?.usb && radios[x.name].mode==='monitor')}:listing;
     interfaces.replaceChildren(el('option',{value:''},'Chọn network interface…'),...inventory.items.map(x=>el('option',{value:x.id},x.description)));
     interfaces.value=inventory.items.some(x=>x.id===previous)?previous:'';
     capability=null; renderHardware(); syncButtons();
@@ -142,7 +133,7 @@ export function mount(app, root, ctx) {
   function renderHardware() {
     hardware.replaceChildren();
     if(!inventory){hardware.append(notice('Đang đọc interface và capture tools…'));return;}
-    if(!inventory.items.length) hardware.append(notice(inventory.evidence?.error||'Không tìm thấy interface capture. Chưa có kết luận về khả năng card.','warn'));
+    if(!inventory.items.length) hardware.append(notice(inventory.evidence?.error||'Chưa thấy USB Wi-Fi ở Monitor. Kiểm tra thiết bị và đọc lại.','warn'));
     const driver=inventory.npcap;
     hardware.append(el('div',{class:'detail-list'},detail('Dumpcap',inventory.tools.dumpcap?'Đã tìm thấy':'Chưa tìm thấy'),
       detail('TShark',inventory.tools.tshark?'Đã tìm thấy':'Chưa tìm thấy'),
@@ -155,19 +146,20 @@ export function mount(app, root, ctx) {
         detail('Link types ở chế độ hiện tại',capability.supported_link_types_current_mode.join(', ')||'Chưa xác định'),
         detail('Frame 802.11 thực thu','Chưa xác minh bằng chẩn đoán này')));
       for(const blocker of blockers())hardware.append(el('div',{class:'section-gap'},notice(blocker.message,'warn',blocker.code)));
-      if(!managed()&&!blockers().length)hardware.append(el('div',{class:'section-gap'},notice('Thông tin khả năng chưa chứng minh thu được Wi-Fi. Cần Start và quan sát frame 802.11 thật.')));
+      if(!blockers().length)hardware.append(el('div',{class:'section-gap'},notice('Thông tin khả năng chưa chứng minh thu được Wi-Fi. Cần Start và quan sát frame 802.11 thật.')));
       hardware.append(button('Xem bằng chứng chẩn đoán','info',()=>dialog('Chẩn đoán chỉ đọc','Không đổi adapter hay tự nâng quyền',el('pre',{class:'diagnostic-output'},JSON.stringify(capability,null,2))),'small ghost'));
     }
-    if(!managed()&&driver.dot11_support===false)hardware.append(el('p',{class:'subtext section-gap'},'Cần người dùng cài/cấu hình lại Npcap với tùy chọn raw 802.11 bằng bước riêng được chấp thuận. Sau đó kiểm tra lại driver/card. Có thể dùng adapter phù hợp hoặc Linux tương thích; không bắt buộc máy ảo.'));
+    if(driver.dot11_support===false)hardware.append(el('p',{class:'subtext section-gap'},'Cần người dùng cài/cấu hình lại Npcap với tùy chọn raw 802.11 bằng bước riêng được chấp thuận. Sau đó kiểm tra lại driver/card. Có thể dùng adapter phù hợp hoặc Linux tương thích; không bắt buộc máy ảo.'));
   }
   function syncButtons(){
     const active=live?.active||replay?.active;
-    for(const input of [analysisMode,interfaces,bssid,frequency,duration,monitor,record,authorized,acknowledged,source,speed])input.disabled=busy||!!active;
+    for(const input of [interfaces,bssid,frequency,record,authorized,acknowledged,source,speed])input.disabled=busy||!!active;
     network.disabled=busy||!!active||networkLoading||!networks.length;
     networkRefresh.disabled=busy||!!active||networkLoading;
-    bssid.disabled = frequency.disabled = managed() || busy || !!active;
+    bssid.disabled = frequency.disabled = busy || !!active;
     start.disabled=busy||!!active||!capability||blockers().length>0||!authorized.checked||!interfaces.value||
-      (!managed()&&(networkLoading||!bssid.validity.valid||!acknowledged.checked));
+      ((networkLoading||!bssid.validity.valid||!acknowledged.checked));
+    stop.hidden=!live?.active;
     stop.disabled=busy||!live?.active||live.status==='stopping';
     replayStart.disabled=busy||!!active||!source.value;
     replayStop.disabled=busy||!replay?.active||replay.status==='stopping';
@@ -207,7 +199,7 @@ export function mount(app, root, ctx) {
   const chartCanvas=el('canvas',{'aria-label':'Packet rate quan sát theo thời gian',role:'img'}),chartEmpty=el('p',{class:'subtext'},'Chưa có tốc độ gói từ phiên đang hoạt động.');
   const chartScope=badge('Chưa có phiên','info');
   const points=[];let rateKey='',chartSession='',chartMode='';
-  root.append(pageHeader('Giám sát mạng','Giám sát thụ động được cấp phép và Replay theo dữ liệu nguồn.',[button('Nhận diện lại interface','refresh',()=>action(discover))]),errors,
+  root.append(pageHeader('Giám sát mạng','Giám sát thụ động được cấp phép và Replay theo dữ liệu nguồn.',[button('Nhận diện lại interface','refresh',()=>action(discover))]),errors,stop,
     el('div',{class:'grid-even'},panel('Giám sát trực tiếp','Chỉ thu trên thiết bị được cấp phép. Monitor Mode có thể làm mất kết nối.',el('div',{class:'panel-body'},form)),
       panel('Thiết bị & khả năng thu thập','Chỉ đọc; raw link type và frame thực được xác minh riêng',el('div',{class:'panel-body'},hardware))),
     el('div',{class:'grid-even'},panel('Trạng thái Live','Tốc độ tính trên phạm vi đã chọn',el('div',{class:'panel-body'},liveState)),
@@ -221,6 +213,8 @@ export function mount(app, root, ctx) {
         detail(state.mode==='live'?'BSSID phiên':'File nguồn phiên',state.mode==='live'?state.options?.network_bssid||'—':state.source?.filename||'—'),
         detail('Mẫu đã xử lý',number(state.processed_samples)),detail(state.options?.analysis_mode==='network'?'TCP/IP Live':'802.11 Live',state.mode==='replay'?'Không áp dụng cho Replay':state.capture_verified?'Đã xác minh gói phù hợp':'Chưa xác minh'),
         detail('Gói rơi tại queue',number(state.dropped_packets)),detail('Gói rơi tại driver/kernel','Chưa đo được')));
+    if(state.recording_note)target.append(notice(state.recording_note,'warn'));
+    if(state.visibility_note)target.append(notice(state.visibility_note));
     if(state.last_prediction)target.append(el('div',{class:'section-gap'},el('h3',{},'Dự đoán gần nhất'),el('div',{class:'actions section-gap'},category(state.last_prediction),score(state.last_prediction.prediction_score),status(state.last_prediction.status)),
       el('p',{class:'subtext section-gap'},'Score chưa hiệu chỉnh · '+(state.active?'Kết quả tạm của phiên đang chạy':'Kết quả phiên đã kết thúc'))));
     const captureError=state.capture_error||state.summary?.capture_error;

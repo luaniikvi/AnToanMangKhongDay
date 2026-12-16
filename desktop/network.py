@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from .api import ApiError
-from .design import Card, Chart, DataTable, button, combo, text, wrap_long_words
+from .design import Card, Chart, DataTable, ResultsTable, button, combo, text, wrap_long_words
 from .presentation import MODES as ORIGINS, number, cell
 from .qt_base import Page, disclosure, page_buttons, row, select_value, size_dialog, update_pager
 
@@ -76,34 +76,41 @@ def clock(value):
 
 
 def ratio(n):
-    return f"{n:.1%}" if n is not None else "—"
+    return f"{n:.1%}".replace(".", ",") if n is not None else "—"
 
 
 def summary_text(data, dns=False):
     d = data.get("dns") or {}
     if dns:
         return (
-            f"{number(d.get('queries'))} truy vấn / {number(d.get('responses'))} phản hồi / "
-            f"{number(d.get('matched'))} đã ghép / {number(d.get('unanswered'))} chưa có phản hồi\n"
-            f"Trong số đã ghép có mã, thành công {ratio(d.get('success_rate'))}, lỗi {ratio(d.get('failure_rate'))}. "
-            f"mDNS có {number(d.get('mdns_queries'))} truy vấn và {number(d.get('mdns_responses'))} phản hồi."
+            f"{number(d.get('queries'))} truy vấn  ·  {number(d.get('responses'))} phản hồi  ·  "
+            f"{number(d.get('matched'))} đã ghép  ·  {number(d.get('unanswered'))} chưa có phản hồi"
         )
-    alerts = data.get("alerts")
     return (
-        f"{number(data.get('packets'))} gói / {number(data.get('bytes'))} byte / "
-        f"{number(data.get('devices'))} thiết bị gửi / {number(data.get('macs'))} MAC / {number(data.get('flows'))} luồng / {number(d.get('queries'))} truy vấn DNS\n"
-        "Cảnh báo theo nhóm    " + "    ".join(f"{key}  {number(alerts.get(key, 0) if alerts is not None else None)}" for key in GROUPS)
+        f"{number(data.get('packets'))} gói  ·  {number(data.get('bytes'))} byte  ·  "
+        f"{number(data.get('devices'))} thiết bị gửi  ·  {number(data.get('macs'))} MAC  ·  "
+        f"{number(data.get('flows'))} luồng  ·  {number(d.get('queries'))} truy vấn DNS"
     )
 
 
-def totals(data):
+def totals(data, dns=False):
+    if dns:
+        d = data.get("dns") or {}
+        return (
+            f"Trong các cặp có mã phản hồi, {ratio(d.get('success_rate'))} thành công, {ratio(d.get('failure_rate'))} lỗi.\n"
+            f"mDNS có {number(d.get('mdns_queries'))} truy vấn và {number(d.get('mdns_responses'))} phản hồi. "
+            "Truy vấn qua DoH và DoT có thể bị ẩn."
+        )
+
     def fmt(k):
         n = data.get(k)
-        return f"{n:,.2f}" if n is not None else "—"
+        return f"{n:,.2f}".translate(str.maketrans(".,", ",.")) if n is not None else "—"
+    alerts = data.get("alerts")
     return (
-        f"{fmt('packets_per_second')} gói/s    {fmt('bytes_per_second')} byte/s    {fmt('bits_per_second')} bit/s\n"
-        f"Trung bình {fmt('average_length')} byte/gói    {number(data.get('source_ips'))} IP nguồn    "
-        f"{number(data.get('destination_ips'))} IP đích"
+        f"{fmt('packets_per_second')} gói/s  ·  {fmt('bytes_per_second')} byte/s  ·  {fmt('bits_per_second')} bit/s\n"
+        f"Trung bình {fmt('average_length')} byte/gói  ·  {number(data.get('source_ips'))} IP nguồn  ·  "
+        f"{number(data.get('destination_ips'))} IP đích\n"
+        "Cảnh báo theo nhóm    " + "    ".join(f"{key}  {number(alerts.get(key, 0) if alerts is not None else None)}" for key in GROUPS)
     )
 
 
@@ -209,13 +216,33 @@ class Network(Page):
         self.analysis_link = button("Kết quả Wi-Fi", self.analysis, "analysis")
         self.analysis_link.hide()
         self.report_link.setEnabled(False)
-        self.box.addLayout(row(self.search_job, button("Tìm phiên", self.find), self.jobs, self.report_link))
+        self.search_job.hide()
+        self.search_toggle = button("Tìm phiên", self.toggle_search, "filter")
+        self.search_toggle.setCheckable(True)
+        picker = row(self.jobs, self.search_toggle, self.search_job, self.report_link)
+        picker.setStretch(0, 3)
+        picker.setStretch(2, 2)
+        self.box.addLayout(picker)
         self.session_title = ""
         self.updated_at = None
         self.scope = plain("Đang tải phiên…")
         scope_bar = row(self.scope, self.analysis_link)
         scope_bar.setStretch(0, 1)
-        self.box.addLayout(scope_bar)
+        session = QVBoxLayout()
+        session.setSpacing(6)
+        session.addLayout(scope_bar)
+        self.box.addLayout(session)
+        self.missing = Card("Phiên này không còn lưu")
+        self.missing_text = plain("")
+        self.missing.box.addWidget(self.missing_text)
+        self.missing_choice = constrained(combo([]))
+        self.missing_choice.setAccessibleName("Phiên còn lưu")
+        choose_other = button("Chọn phiên khác", self.choose_other, "check", "primary")
+        missing_row = row(self.missing_choice, choose_other)
+        missing_row.setStretch(0, 1)
+        self.missing.box.addLayout(missing_row)
+        self.missing.hide()
+        self.box.addWidget(self.missing)
         self.empty_actions = QWidget()
         actions = row(button("Phân tích tệp", lambda: app.navigate("analysis"), "analysis", "primary"),
                       button("Mở Phát lại", self.open_replay, "play"))
@@ -224,29 +251,37 @@ class Network(Page):
         self.empty_actions.setLayout(actions)
         self.empty_actions.hide()
         self.box.addWidget(self.empty_actions)
-        self.overview = Card()
         self.totals = plain("", None)
+        self.totals.hide()
+        session.addWidget(self.totals)
+        self.overview = Card()
         self.traffic = Traffic()
         self.stats = plain()
-        for widget in [self.totals, self.traffic, self.stats]:
-            self.overview.box.addWidget(widget)
-        self.box.addWidget(self.overview)
-        self.overview.hide()
+        self.overview.box.addWidget(self.traffic)
+        self.overview.box.addWidget(self.stats)
+        self.traffic_toggle = disclosure("Biểu đồ và thống kê", self.overview)
+        self.traffic_toggle.hide()
         self.audit = QPlainTextEdit()
         self.audit.setReadOnly(True)
         self.audit.setMinimumHeight(140)
         self.audit.setMaximumHeight(230)
         self.audit.setAccessibleName("Đánh giá bảo mật Wi-Fi")
         self.audit.hide()
-        self.audit_toggle = disclosure("Bảo mật Wi-Fi và phạm vi giải mã", self.audit)
+        self.audit_toggle = disclosure("Bảo mật Wi-Fi", self.audit)
+        self.audit_toggle.setToolTip("Xem phạm vi quan sát và giới hạn giải mã của phiên")
         self.audit_toggle.hide()
         self.audit_job = None
-        self.box.addWidget(self.audit_toggle)
+        sections = row(self.traffic_toggle, self.audit_toggle)
+        sections.addStretch()
+        session.addLayout(sections)
+        self.box.addWidget(self.overview)
         self.box.addWidget(self.audit)
+        self.box.setSpacing(10)
         self.panel = Card()
         self.box.addWidget(self.panel)
         self.tabs = QTabBar()
         self.tabs.setObjectName("networkTabs")
+        self.tabs.setDrawBase(False)
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setExpanding(False)
         self.tabs.setAccessibleName("Bảng dữ liệu trong phiên")
@@ -254,9 +289,9 @@ class Network(Page):
             self.tabs.setTabData(self.tabs.addTab(title), kind)
         self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.panel.box.addWidget(self.tabs)
-        self.query, self.ip, self.flow = edit("Tìm trong toàn phiên"), edit("Địa chỉ IP", 64), edit("Mã luồng", 64)
-        self.response = combo([("Hỏi và đáp", None), ("Truy vấn", "false"), ("Phản hồi", "true")])
-        self.panel.box.addLayout(row(self.query, self.ip, self.flow, self.response))
+        self.query, self.ip, self.flow = edit("Tìm trong phiên"), edit("Địa chỉ IP", 64), edit("Mã luồng", 64)
+        self.response = combo([("Hai chiều", None), ("Truy vấn", "false"), ("Phản hồi", "true")])
+        self.response.setAccessibleName("Chiều của gói DNS")
         self.filters = QWidget()
         filters = QVBoxLayout(self.filters)
         filters.setContentsMargins(0, 0, 0, 0)
@@ -266,16 +301,26 @@ class Network(Page):
         self.since, self.until = edit("Từ giờ máy (yyyy-mm-dd HH:mm:ss)"), edit("Đến giờ máy (yyyy-mm-dd HH:mm:ss)")
         filters.addLayout(row(self.category, self.source, self.severity))
         filters.addLayout(row(self.since, self.until))
-        self.panel.box.addWidget(self.filters)
+        self.more_filters = QWidget()
+        more = QVBoxLayout(self.more_filters)
+        more.setContentsMargins(0, 0, 0, 0)
+        more.setSpacing(8)
+        more.addLayout(row(self.ip, self.flow, self.response))
+        more.addWidget(self.filters)
+        self.filter_toggle = disclosure("Lọc thêm", self.more_filters)
+        self.filter_toggle.setToolTip("Lọc theo IP, luồng, chiều DNS, nhóm, nguồn, mức độ hoặc khoảng thời gian.")
+        self.panel.box.addLayout(row(self.query, self.filter_toggle))
+        self.panel.box.addWidget(self.more_filters)
         self.sort = combo([("Thời gian", "timestamp"), ("Dung lượng", "bytes"), ("Số gói", "packets"), ("Thời lượng", "duration")])
         self.desc = combo([("Tăng dần", "false"), ("Giảm dần", "true")])
-        self.panel.box.addLayout(row(self.sort, self.desc, button("Áp dụng", self.apply, "filter", "primary"),
-                                     button("Đặt lại", self.reset)))
         self.info = plain()
-        self.panel.box.addWidget(self.info)
         self.grid = None
-        self.footer = row(button("Chi tiết", self.inspect, "info"))
-        self.footer.addStretch()
+        detail = button("Chi tiết", self.inspect, "info")
+        detail.setToolTip("Có thể nhấp đúp vào một dòng để xem chi tiết và lọc gói liên quan.")
+        # One toolbar row keeps the packet table eight rows tall at 1366x768.
+        self.footer = row(self.sort, self.desc, button("Áp dụng", self.apply, "filter", "primary"),
+                          button("Đặt lại", self.reset), detail, self.info)
+        self.footer.setStretch(5, 1)
         self.previous, self.next = page_buttons(self.footer, self.turn)
         self.panel.box.addLayout(self.footer)
         for field in (self.query, self.ip, self.flow, self.since, self.until):
@@ -297,23 +342,28 @@ class Network(Page):
             self.panel.box.removeWidget(self.grid)
             self.grid.hide()
             self.grid.deleteLater()
-        self.grid = DataTable([(k, HEADERS[k]) for k in keys], "Chưa có bản ghi phù hợp.", height=340)
+        # ResultsTable scales these minima with the user's font and sizes whole rows above the pager.
+        widths = {
+            "number": 68, "timestamp": 162, "start": 162, "title": 224, "domain": 192, "basis": 224,
+            "src_ip": 146, "dst_ip": 146, "client": 146, "server": 146, "device": 152,
+            "src_mac": 152, "dst_mac": 152, "sender_mac": 152, "target_mac": 152,
+        }
+        self.grid = ResultsTable(
+            [(key, HEADERS[key], widths.get(key, 98), 1) for key in keys],
+            "Chưa có bản ghi phù hợp.", self.viewport(), color_by=None, local_search=False,
+        )
+        self.grid.table.setAccessibleDescription("Nhấp đúp vào một dòng để xem chi tiết và lọc gói liên quan.")
         self.grid.search.hide()
         self.grid.table.setSortingEnabled(False)
         header = self.grid.table.horizontalHeader()
         header.setToolTip("Dùng bộ lọc phía trên để sắp xếp toàn bộ dữ liệu.")
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        metrics = self.grid.table.fontMetrics()
-        for i, key in enumerate(keys):
-            preferred = 240 if key in ("title", "domain", "basis") else 170 if key in (
-                "src_ip", "dst_ip", "client", "server", "device", "src_mac", "dst_mac") else 110
-            if key in ("timestamp", "start"):
-                preferred = metrics.horizontalAdvance("00/00 00:00:00.000") + 26
-            self.grid.table.setColumnWidth(i, max(preferred, metrics.horizontalAdvance(HEADERS[key]) + 32))
         self.grid.table.doubleClicked.connect(lambda: self.inspect())
         self.panel.box.insertWidget(self.panel.box.count()-1, self.grid)
+        self.grid.keep_pager_visible(self.content, self.next)
         self.response.setVisible(self.kind == "dns")
         self.filters.setVisible(self.kind == "events")
+        self.more_filters.setVisible(self.filter_toggle.isChecked())
         grouped = self.kind in ("links", "devices")
         self.flow.setVisible(self.kind not in ("links", "devices", "arp"))
         self.flow.setEnabled(self.kind not in ("links", "devices", "arp"))
@@ -341,6 +391,22 @@ class Network(Page):
     def choose(self):
         self.job_id = self.jobs.currentData()
         self.reset()
+
+    def toggle_search(self, opened):
+        self.search_job.setVisible(opened)
+        if opened:
+            self.search_job.setFocus()
+        elif self.search_job.text():
+            # Clearing the search keeps the session the user already picked.
+            self.search_job.clear()
+            self.find()
+
+    def choose_other(self):
+        key = self.missing_choice.currentData()
+        if key:
+            with QSignalBlocker(self.jobs):
+                self.jobs.setCurrentIndex(self.jobs.findData(key))
+            self.choose()
 
     def report(self):
         if self.job_id and self.report_link.isEnabled():
@@ -417,6 +483,8 @@ class Network(Page):
         self.audit.hide()
         self.audit.clear()
         self.audit_toggle.hide()
+        self.totals.hide()
+        self.traffic_toggle.hide()
         self.overview.hide()
         self.traffic.show_data({}, self.kind == "dns")
         self.report_link.setEnabled(False)
@@ -483,7 +551,7 @@ class Network(Page):
             self.refresh()
             return
         self.job_id = current
-        choices = [(j["id"], (j.get("name") or j["filename"]) + " / " + j["id"][:8]) for j in jobs]
+        choices = [(j["id"], (j.get("name") or j["filename"]) + " · " + j["id"][:8]) for j in jobs]
         if current and not any(key == current for key, _ in choices):
             choices.insert(0, (current, "Phiên không còn lưu · " + current[:8]))
         if choices != getattr(self, "_choices", None) or self.jobs.currentData() != current:
@@ -503,7 +571,19 @@ class Network(Page):
                 "Không tìm thấy phiên phù hợp. Thử tên khác hoặc xóa nội dung tìm kiếm." if self.job_query else
                 "Chưa có phiên lưu lượng. Chọn tệp PCAP hoặc PCAPNG để xem gói tin, luồng và DNS."
             )
+            if current and jobs:
+                self.missing_text.setText("Phiên đã chọn không còn dữ liệu. Các phiên dưới đây vẫn mở được.")
+                with QSignalBlocker(self.missing_choice):
+                    self.missing_choice.clear()
+                    for item in jobs:
+                        title = item.get("name") or item.get("filename") or item["id"]
+                        self.missing_choice.addItem(f"{title} · {item['id'][:8]}", item["id"])
+                    self.missing_choice.setCurrentIndex(0)
+                self.missing.show()
+            else:
+                self.missing.hide()
             return
+        self.missing.hide()
         self.empty_actions.hide()
         self.updated_at = datetime.now().strftime("%H:%M:%S")
         job = next(j for j in jobs if j["id"] == current)
@@ -515,15 +595,17 @@ class Network(Page):
         self.analysis_link.setVisible(self.report_link.isEnabled() and snapshot.get("mode") in ("hybrid", "wireless"))
         data = snapshot.get("summary") or {}
         self.panel.setVisible(bool(current))
-        self.overview.setVisible(bool(data.get("packets")))
+        has_packets = bool(data.get("packets"))
+        self.totals.setVisible(has_packets)
+        self.traffic_toggle.setVisible(has_packets)
+        self.overview.setVisible(has_packets and self.traffic_toggle.isChecked())
         audit = data.get("wireless") or {}
         available = bool(audit and audit.get("status") != "not_applicable")
         self.audit_toggle.setVisible(available)
         if self.audit_job != current:
             self.audit_job = current
-            self.audit_toggle.setChecked(bool(available and (
-                (audit.get("scope") or {}).get("device") or snapshot.get("mode") == "wireless"
-            )))
+            # Details stay closed so the packet table keeps the window height.
+            self.audit_toggle.setChecked(False)
         self.audit.setVisible(available and self.audit_toggle.isChecked())
         audit_value = audit_text(audit)
         if self.audit.toPlainText() != audit_value:
@@ -532,23 +614,24 @@ class Network(Page):
             created = datetime.fromisoformat(job.get("created_at")).astimezone().strftime("%d/%m/%Y %H:%M:%S")
         except (TypeError, ValueError, OverflowError, OSError):
             created = "—"
+        start, end = clock(data.get("start")), clock(data.get("end"))
         scope = (f"{source} · {current[:8]} · {MODES.get(snapshot.get('mode'), 'Chưa rõ phương pháp')} · "
-                 f"{cell('status', snapshot.get('status'))} · Tạo phiên {created}\n"
-                 f"Giờ gói tại máy  {clock(data.get('start'))} – {clock(data.get('end'))} · "
-                 f"Đã lưu {number((snapshot.get('retained') or {}).get('packets'))} / {number(data.get('packets'))} gói")
+                 f"{cell('status', snapshot.get('status'))} · "
+                 f"Đã lưu {number((snapshot.get('retained') or {}).get('packets'))} / {number(data.get('packets'))} gói\n"
+                 f"Giờ gói tại máy  {start} – {end}  ·  Tạo phiên {created}")
         if snapshot.get("status") != "complete":
-            scope += " / Dữ liệu tạm, phiên chưa hoàn tất."
+            scope += "  ·  Dữ liệu tạm, phiên chưa hoàn tất."
         if not data.get("packets"):
-            scope += " / Chưa có thống kê gói trong phiên."
+            scope += "  ·  Chưa có thống kê gói trong phiên."
         if data.get("topology_limited") or data.get("cardinality_limited") or (data.get("dns") or {}).get("cardinality_limited"):
-            scope += " / Đã giới hạn thống kê địa chỉ."
+            scope += "  ·  Đã giới hạn thống kê địa chỉ."
         if snapshot.get("error"):
-            scope += " / " + snapshot["error"]["message"]
+            scope += "\n" + snapshot["error"]["message"]
         self.scope.setText(wrap_long_words(scope))
         dns = self.kind == "dns"
         self.traffic.show_data(data, dns)
         self.totals.setText(summary_text(data, dns))
-        self.stats.setText("DoH và DoT có thể không hiển thị truy vấn." if dns else totals(data))
+        self.stats.setText(totals(data, dns))
         self.grid.set([self.render(record) for record in rows["items"]])
         update_pager(self.previous, self.next, self.offset, self.page_size, rows["total"])
         extra = {
@@ -557,7 +640,7 @@ class Network(Page):
             "events":"Dấu hiệu cần kiểm tra. Mở chi tiết để đối chiếu bằng chứng và khuyến nghị.",
             "incidents":"Các sự kiện có liên hệ, chưa xác nhận tấn công.",
             "predictions":"Chỉ có kết quả khi mô hình mạng sẵn sàng và luồng đã đóng.",
-        }.get(self.kind, "Nhấp đúp một dòng để mở chi tiết và lọc gói liên quan.")
+        }.get(self.kind, "")
         if self.kind == "predictions":
             ai = data.get("ai") or {}
             extra = ai.get("message") or "Không có thông tin phiên bản AI mạng của phiên này."
@@ -567,8 +650,8 @@ class Network(Page):
             extra = ("Phiên Wi-Fi chỉ có khung 802.11, không quan sát được truy vấn DNS."
                      if snapshot.get("mode") == "wireless" else "Không quan sát được truy vấn DNS trong phiên.")
         first = self.offset + 1 if rows["items"] else 0
-        self.info.setText(f"{source} · {number(first)}–{number(self.offset + len(rows['items']))} / "
-                          f"{number(rows['total'])} kết quả trong phần đã lưu. {extra}")
+        span = f"{number(first)}–{number(self.offset + len(rows['items']))} / " if rows["items"] else ""
+        self.info.setText(f"{source} · {span}{number(rows['total'])} kết quả đã lưu" + ("  ·  " + extra if extra else ""))
 
     @staticmethod
     def render(record):

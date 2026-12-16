@@ -8,7 +8,7 @@ import sqlite3
 import struct
 import sys
 import time
-from threading import Timer
+from threading import Event, Timer
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -149,6 +149,75 @@ class MultilayerAPI(LocalAPICase):
                     self.assertEqual(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0, table)
                 self.assertFalse(conn.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_continuous_live_waits_for_stop_and_outlasts_recording(self):
+        ready, release, stopped = Event(), Event(), Event()
+        packet = wifi()
+        class Pipe(io.BytesIO):
+            def read(self, size=-1):
+                ready.set()
+                release.wait(15)
+                data = super().read(size)
+                if not data:
+                    stopped.wait(45)
+                return data
+
+        with self.backend(stream_queue_items=4096, stream_batch_rows=256, stream_max_seconds=1,
+                          max_detections_per_job=20, live_no_traffic_seconds=.05) as rt:
+            rt.streaming.diagnostics = Mock(spec=["capabilities"])
+            rt.streaming.diagnostics.capabilities.return_value = dict(
+                name="offline", tools={"dumpcap":"fixture-only"}, current_mode="monitor", blockers=[])
+            pipe = Pipe(packet[:24] + packet[24:] * 2001)
+            popen = Mock(return_value=SimpleNamespace(stdout=pipe, stderr=io.BytesIO(),
+                terminate=stopped.set, poll=lambda: 0 if stopped.is_set() else None, wait=lambda **kw: 0))
+            rt.streaming.pump_factory = lambda *a, **kw: DumpcapPump(*a, popen=popen, **kw)
+            acquire = rt.storage.acquire
+            def small_archive(name, *args, **kwargs):
+                if name == "pending.pcap":
+                    kwargs["reserve_bytes"] = len(packet)
+                return acquire(name, *args, **kwargs)
+            rt.storage.acquire = small_archive
+            try:
+                cfg = dict(authorized=True, interface_id="c"*24, network_bssid=BSSID,
+                           monitor_mode_ack=True, record_capture=True)
+                key = self.request("/capture/start", cfg, expected=202)["id"]
+                self.assertTrue(ready.wait(10))
+                self.assertNotIn("-a", popen.call_args.args[0])
+                time.sleep(1.1)
+                self.assertTrue(self.request("/capture/status")["active"])
+                release.set()
+                deadline = time.monotonic() + 35
+                while time.monotonic() < deadline:
+                    state = self.request("/capture/status")
+                    if not state["active"] or state["processed_samples"] >= 2001:
+                        break
+                    time.sleep(.1)
+                self.assertTrue(state["active"], state.get("error"))
+                self.assertEqual(state["processed_samples"], 2001)
+                self.assertIn("PCAP", state["recording_note"])
+                self.request("/capture/stop", {"session_id": key}, expected=202)
+                summary = self.wait_job(key)
+                self.assertEqual(summary["stop_reason"], "user_stop")
+                self.assertEqual(summary["recorded_packets"], 1)
+                self.assertEqual(summary["samples"], 2001)
+                self.assertTrue(summary["recording_full"])
+                self.assertEqual(summary["retained_vectors"], 20)
+                self.assertEqual(len(rt.db.read("analysis_vectors", {"job_id": key, "after": 0, "limit": 100})), 20)
+                self.assertTrue(self.export(key))
+            finally:
+                release.set()
+                stopped.set()
+
+    def test_monitor_visibility(self):
+        from backend.app.services.streaming import visibility_note
+        self.assertNotIn("mã hóa", visibility_note({"wireless": {"protected": 0}}))
+        self.assertIn("Chưa đọc được gói IP", visibility_note({}))
+        network = {"wireless": {"protected": 3, "already_readable": 1},
+                   "source_ips": 2, "layers": {"UDP": 4, "DNS": 2}}
+        self.assertIn("2 khung dữ liệu được mã hóa", visibility_note(network))
+        self.assertIn("DNS 2", visibility_note(network))
+        network["wireless"]["already_readable"] = 3
+        self.assertNotIn("mã hóa", visibility_note(network))
+
     def test_managed_and_raw_live_from_memory_pipe(self):
         # Exercise the real Dumpcap PCAP reader, queue, chunks, recording and DB.
         # Only Popen and OS capability detection are replaced. Nothing is sent.
@@ -170,8 +239,12 @@ class MultilayerAPI(LocalAPICase):
                     blockers=[] if raw else [{"code":"monitor_unsupported", "message":"No monitor"}],
                     network_blockers=[])
                 options = dict(cfg, network_bssid=BSSID, analysis_mode="auto", monitor_mode_ack=True) if raw else cfg
-                key = self.request("/capture/start", options, expected=202)["id"]
-                summary = self.wait_job(key)
+                if raw:
+                    options.update(usb_monitor_only=True, monitor_mode=True)
+                with patch("backend.app.core.wifi_connection.linux_radios",
+                           return_value={"offline": {"usb": True, "mode": "monitor"}}):
+                    key = self.request("/capture/start", options, expected=202)["id"]
+                    summary = self.wait_job(key)
                 self.assertIn("recording_id", summary)
                 self.assertEqual(summary["capture_evidence"]["queue"]["dropped_packets"], 0)
                 self.assertEqual(summary["analysis_mode"], "wireless" if raw else "network")

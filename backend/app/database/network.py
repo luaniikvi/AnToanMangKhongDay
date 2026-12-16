@@ -27,13 +27,14 @@ def vector_payload(result):
     return base64.b64encode(zlib.compress(result.vectors, 1)).decode("ascii")
 
 
-def save_vectors(conn, job, rows, payload):
-    if not payload or not rows:
+def save_vectors(conn, job, rows, payload, *, limit=None):
+    if not payload or not rows or limit == 0:
         return
     data = zlib.decompress(base64.b64decode(payload))
     width = VECTOR.size - 4
     if len(data) != len(rows) * width:
         raise ServiceError("vector_count", "Số vector AWID không khớp với số mẫu.", 500)
+    rows = rows[:limit]
     block = b"".join(VECTOR.pack(row["source_row"], data[i*width:(i+1)*width])
                      for i, row in enumerate(rows))
     conn.execute("INSERT INTO awid_vectors VALUES (?,?,?)", (job, rows[-1]["source_row"], zlib.compress(block, 3)))

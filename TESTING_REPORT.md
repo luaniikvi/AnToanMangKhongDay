@@ -1,6 +1,36 @@
 # Kiểm thử và đối chiếu yêu cầu WiFi Sentinel AI 0.8.0
 
-## Nâng cấp chín trang desktop ngày 16/12/2026
+## Tinh gọn chín trang Qt ngày 16/12/2026 · Mốc `b9c583d`
+
+Kali Linux trên VMware, môi trường `.venv` có sẵn, dữ liệu thử tách khỏi lịch sử người dùng. [Bảng đối chiếu từng trang](DESKTOP_HANDOVER.md) và [PDF 12 trang](work/unslop-review-d470_f3h/doi-chieu-giao-dien.pdf) ghi rõ phần đã thử. Mục 188 bài bên dưới là lần kiểm thử của đợt trước.
+
+| Hạng mục | Trạng thái và bằng chứng |
+|---|---|
+| Nền trước chỉnh sửa | ĐẠT · [32/32 bài desktop](work/unslop-review-d470_f3h/baseline-tests.log) trong 21,790 giây |
+| Hồi quy sau chỉnh sửa | ĐẠT · [137/137 bài liên quan](work/unslop-review-d470_f3h/final-tests.log) trong 71,334 giây. Bộ này rộng hơn lượt nền, gồm Qt, CSV, phát lại, truy vấn theo phiên và xuất báo cáo |
+| Bố cục Qt ngoài màn hình | ĐẠT · 216 lượt ở mỗi mức [100%](work/unslop-review-d470_f3h/geom-100.json), [125%](work/unslop-review-d470_f3h/geom-125.json), [150%](work/unslop-review-d470_f3h/geom-150.json). Cả 648 lượt đều giữ đúng cỡ cửa sổ, không cuộn ngang toàn trang và không thiếu bề rộng chữ trên nút đang hiện theo QFontMetrics |
+| Bảng có dữ liệu và giải thích | ĐẠT · [Kết quả Qt](work/unslop-review-d470_f3h/after/check.log) với tệp thử. Cửa sổ 1366 × 768 hiện 5 dòng CSV. Lịch sử 1000 × 680, chữ 16 px hiện cả nguồn, nhãn, điểm và chất lượng. Một lần mở giải thích mất 127 ms. RSS đỉnh của lượt này 412,68 MiB |
+| Trình khởi chạy trên X11 | ĐẠT · [Một lần mở với kho trống](work/unslop-review-d470_f3h/x11.log), 27 lượt điều hướng qua 9 trang, hai chủ đề, đóng dịch vụ và các luồng do ứng dụng tạo. Không bắt đầu giám sát |
+| Mô hình | ĐẠT · Hai SHA-256 sau khi thử trùng [mốc trước sửa](work/desktop-20261216/hashes-A) và giá trị ở bảng bàn giao. Không huấn luyện hay thay tệp |
+| Phạm vi còn lại | BỊ CHẶN kiểm tra Windows và ổ D: trên máy này. CHƯA KIỂM THỬ thu vật lý, tải kéo dài và kho vận hành cá nhân. Chờ dữ liệu độc lập |
+
+**Phạm vi đo.** Mỗi mức tỉ lệ Qt có hai chủ đề, thanh bên mở và thu gọn, chín trang và sáu cấu hình. Các cấu hình gồm 1000 × 680 với chữ 12, 14, 16 px, 1366 × 768 với 14 px, 1920 × 1080 với 16 px và 1918 × 920 với 14 px. Mức RSS lớn nhất trong ba lượt là 434,96 MiB. Bảng nhiều cột vẫn có thể cuộn bên trong. Kiểm tra hình học dùng kho trống, ảnh có dữ liệu được chụp ở lượt khác.
+
+Màn hình X11 là 1918 × 959, cửa sổ 1908 × 888. Từ khi bắt đầu phép đo tới khi dịch vụ và giao diện sẵn sàng mất 6,587 giây. Trung vị điều hướng 59,8 ms với bộ hẹn giờ kiểm tra mỗi 60 ms. RSS đỉnh 426,49 MiB, CPU tiến trình 10,137 giây trong 10,919 giây có cả khởi động và chụp ảnh. SQLite lúc sẵn sàng 233.472 byte. Lượt ngắn này chưa đủ để đánh giá tải vận hành dài hạn hoặc tổng dung lượng triển khai.
+
+Lệnh chạy lại nhóm kiểm thử sau khi tạo thư mục tạm riêng dưới `work/` và đóng các phiên thử dùng chung thư mục đó
+
+```bash
+QT_QPA_PLATFORM=offscreen TMPDIR="$PWD/work/server-temp" OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+  .venv/bin/python -B -m unittest -v \
+  tests.test_desktop_inspection tests.test_desktop_journeys tests.test_desktop_monitor \
+  tests.test_desktop_reports tests.test_desktop_review tests.test_results_layout \
+  tests.test_monitoring_layout tests.test_network_ui tests.test_ui_roundtrip.RoundTrip.test_qt \
+  tests.test_wifi_mode tests.test_wifi_networks tests.test_file_preview tests.test_csv_roundtrip \
+  tests.test_csv_formats tests.test_network_reports tests.test_multilayer_api
+```
+
+## Đợt nâng cấp trước ngày 16/12/2026 · Mốc `1f55f0b`
 
 **ĐẠT** [188/188 bài sau tích hợp](work/desktop-20261216/acceptance.log) trong 103,065 giây, không bỏ qua, mã thoát 0. [Lượt nền cùng checkout](work/desktop-20261216/before.log) đạt 156/156 trong 65,900 giây. Các kết quả ghi bên dưới mục này thuộc đợt kiểm tra trước.
 

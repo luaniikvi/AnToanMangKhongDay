@@ -118,6 +118,7 @@ class ReportCreate(Body):
 
 
 class CaptureStart(Body):
+    usb_monitor_only: StrictBool = False
     analysis_mode: Literal["auto", "network", "wireless"] = "auto"
     interface_id: Annotated[str, Field(pattern=r'^[0-9a-f]{24}$')]
     network_bssid: Annotated[str, Field(pattern=r'^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')] | None = None
@@ -126,10 +127,12 @@ class CaptureStart(Body):
     monitor_mode: StrictBool = True
     record_capture: StrictBool = False
     frequency_mhz: Annotated[StrictInt, Field(ge=2300, le=7125)] | None = None
-    duration_seconds: Annotated[StrictInt, Field(ge=1, le=600)] = 60
+    duration_seconds: Annotated[StrictInt, Field(ge=1, le=600)] | None = None
 
     @model_validator(mode='after')
     def explicit_start_scope(self):
+        if self.usb_monitor_only and (self.analysis_mode != "auto" or not self.monitor_mode):
+            raise ValueError("USB Monitor yêu cầu phân tích tự động và chế độ Monitor.")
         if not self.authorized:
             raise ValueError('Cần xác nhận quyền giám sát.')
         if self.analysis_mode == "network":

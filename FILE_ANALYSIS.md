@@ -2,11 +2,11 @@
 
 ## Thao tác
 
-Trên desktop, trang **Phân tích tệp** chia thành **Chọn dữ liệu → Kiểm tra tương thích → Đọc kết quả**. Có thể chọn nhiều tệp. Đọc lý do từ chối của từng tệp, kiểm tra số tệp hợp lệ trên nút bắt đầu và xem nhánh phân tích trước khi chạy. Sau khi hoàn tất, chọn một dòng rồi mở **Giải thích dự đoán**. Esc đưa về dòng vừa xem. Khi có nhãn, liên kết trong ma trận **Sai số AI** lọc đồng thời nhãn thật và dự đoán. Bộ lọc **AI đánh dấu** bao gồm ba lớp bất thường và có thể giao với nhóm điểm thấp.
+Trên desktop, trang **Phân tích tệp** chia thành **Chọn dữ liệu → Kiểm tra tương thích → Đọc kết quả**. Có thể chọn nhiều tệp. Đọc lý do từ chối của từng tệp, kiểm tra số tệp hợp lệ trên nút bắt đầu và xem nhánh phân tích trước khi chạy. Sau khi hoàn tất, chọn một dòng rồi mở **Giải thích dự đoán**. Esc đưa về dòng vừa xem. Nút **Lưu ý** trong phần kết quả mở nội dung đối chiếu và giới hạn của phiên. Với bản ghi kết hợp, **Khung Wi-Fi** và **Lưu lượng mạng** cùng mở dữ liệu của phiên này. Khi có nhãn, liên kết trong ma trận **Sai số AI** lọc đồng thời nhãn thật và dự đoán. Bộ lọc **AI đánh dấu** bao gồm ba lớp bất thường và có thể giao với nhóm điểm thấp.
 
 Từ hộp thoại có TreeSHAP, chọn **Đưa mẫu vào báo cáo**. Một bản tóm tắt chỉ kèm tối đa một ví dụ đúng phiên. CSV báo cáo chỉ dùng để đọc. CSV dữ liệu phân tích chứa đúng 75 cột theo thứ tự mô hình, có thể nhập lại khi còn vector hợp lệ.
 
-Trong **Phân tích tệp**, chọn hoặc kéo thả tệp, xem **Kiểm tra tương thích**, mở **Xem chi tiết đặc trưng** nếu cần rồi bấm **Bắt đầu phân tích**. Nhấn **Hủy** hoặc đổi lựa chọn để bỏ lần kiểm tra cũ. Desktop và web dùng chung API, mô hình và kho kết quả của dịch vụ đang chạy.
+Trong **Phân tích tệp**, chọn hoặc kéo thả tệp, xem **Kiểm tra tương thích**, mở **Chi tiết kiểm tra và lưu ý** để xem phạm vi đã đọc hoặc **Bảng đặc trưng** để đối chiếu trường đầu vào rồi bấm **Bắt đầu phân tích**. Nhấn **Hủy tác vụ** hoặc đổi lựa chọn để bỏ lần kiểm tra cũ. Desktop và web dùng chung API, mô hình và kho kết quả của dịch vụ đang chạy.
 
 | Trạng thái | Cách đọc và xử lý |
 |---|---|

@@ -4,7 +4,7 @@ from datetime import datetime
 from html import escape
 
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QCheckBox, QLineEdit
+from PySide6.QtWidgets import QCheckBox, QLineEdit, QWidget
 
 from backend.app.services.report_summary import report_identity
 from .api import UploadProgress
@@ -28,76 +28,109 @@ class Reports(PaginatedPage):
         self.report_rows = []
         self.capabilities = {}
         self.loaded_jobs = False
-        form = Card("Chọn phiên đã hoàn tất")
+        form = Card("Phiên đã hoàn tất")
         self.query = QLineEdit()
         self.query.setMaxLength(128)
-        self.query.setPlaceholderText("Tìm tên phiên, tệp, Wi-Fi hoặc mã phiên…")
+        self.query.setPlaceholderText("Tên phiên, tệp, Wi-Fi hoặc mã phiên")
         self.query.setAccessibleName("Tìm phiên để xuất báo cáo")
         self.query.setClearButtonEnabled(True)
         self.query.textChanged.connect(self.search_changed)
         self.search_timer = self.debounce(self.query, self.refresh)
         self.job = constrained(combo([]))
         self.job.setAccessibleName("Phiên đã hoàn tất")
-        form.box.addLayout(row(self.query, self.job))
+        self.job.setPlaceholderText("Phiên đã hoàn tất")
+        self.search_button = button("Tìm phiên", None, "filter")
+        self.search_button.setCheckable(True)
+        self.search_button.toggled.connect(self.toggle_search)
+        self.query.hide()
+        selector = row(self.query, self.job, self.search_button)
+        selector.setStretch(0, 2)
+        selector.setStretch(1, 3)
+        form.box.addLayout(selector)
+        self.preview = plain("", None)
+        form.box.addWidget(self.preview)
         self.scope = combo([
             ("Tóm tắt AI", "ai_summary"), ("Tóm tắt kết quả", "summary"),
             ("Chi tiết kỹ thuật", "retained_detections"), ("Cảnh báo chi tiết", "threat_events"),
         ])
-        self.format = combo([("CSV báo cáo", "csv"), ("PDF phân tích", "pdf"), ("Excel (XLSX)", "xlsx"),
-                             ("CSV dữ liệu phân tích", "analysis")])
+        self.format = combo([("CSV báo cáo", "csv"), ("PDF (A4)", "pdf"), ("Excel (XLSX)", "xlsx"),
+                             ("CSV 75 đặc trưng · nhập lại", "analysis")])
         options = row()
         field(options, "Nội dung", self.scope)
         field(options, "Định dạng", self.format)
-        form.box.addLayout(options)
+        self.options = QWidget()
+        options.setContentsMargins(0, 0, 0, 0)
+        self.options.setLayout(options)
+        form.box.addWidget(self.options)
         self.redact = QCheckBox("Ẩn tên tệp và định danh mạng trên bản trình chiếu")
         self.redact.setToolTip("Chỉ áp dụng lên bản tóm tắt. Giữ mã phiên và thời gian để đối chiếu.")
         self.example = QCheckBox()
         form.box.addWidget(self.redact)
         form.box.addWidget(self.example)
-        form.box.addWidget(text("Xem trước phạm vi xuất", "section"))
-        self.preview = plain("", None)
         self.reimport = plain()
         self.capability = plain("", "warn")
-        for label in (self.preview, self.reimport, self.capability):
-            form.box.addWidget(label)
         self.create_button = button("Tạo báo cáo", self.create, "reports", "primary")
         self.cancel_button = button("Hủy xuất", self.cancel)
-        actions = row()
-        actions.addStretch()
+        self.analysis_button = button("Phân tích tệp", lambda: self.app.navigate("analysis"), "analysis")
+        actions = row(self.reimport, self.capability)
+        actions.setStretch(0, 1)
+        actions.setStretch(1, 1)
         actions.addWidget(self.cancel_button)
         actions.addWidget(self.create_button)
+        actions.addWidget(self.analysis_button)
         form.box.addLayout(actions)
-        self.box.addWidget(form)
-        listing = Card("Báo cáo đã tạo")
+        self.form = form
+        self.new_button = button("Tạo báo cáo", self.open_form, "reports", "primary")
+        self.close_form_button = button("Đóng", self.close_form)
+        listing = Card()
+        listing_head = row(text("Báo cáo đã tạo", "section"))
+        listing_head.addStretch()
+        listing_head.addWidget(self.new_button)
+        listing.box.addLayout(listing_head)
         self.table = ResultsTable(
             [
-                ("filename", "Tên báo cáo", 222, 12),
-                ("ssid", "Tên Wi-Fi", 128, 6),
-                ("format", "Định dạng", 95, 1),
-                ("report_content", "Nội dung", 181, 4),
-                ("status", "Trạng thái", 110, 2),
-                ("created_date", "Ngày tạo", 104, 1),
-                ("created_time", "Giờ tạo", 86, 1),
+                ("filename", "Tên báo cáo", 240, 12),
+                ("ssid", "Tên Wi-Fi", 120, 6),
+                ("format", "Định dạng", 88, 1),
+                ("report_content", "Nội dung", 170, 4),
+                ("status", "Trạng thái", 104, 2),
+                ("created_date", "Tạo lúc", 138, 2),
+                ("download", "Tải", 66, 1),
             ],
             "Chưa có báo cáo.", self.viewport(), color_by="status", visible_rows=12,
         )
-        self.table.search.setPlaceholderText("Tìm trong trang báo cáo đang xem…")
+        # Keep the status beside the filename even when the table needs horizontal scrolling.
+        self.table.table.horizontalHeader().moveSection(4, 1)
+        self.table.search.setPlaceholderText("Tìm trong trang báo cáo đang xem")
+        self.empty_reports = plain("Đang đọc danh sách báo cáo…")
+        listing.box.addWidget(self.empty_reports)
         listing.box.addWidget(self.table)
-        self.download_button = button("Lưu tệp về máy", self.download, "download", "primary")
+        self.table.hide()
+        self.download_button = button("Lưu tệp về máy", self.download, "download")
         self.editor = TableEditor(self.table, self.delete, normal_controls=(self.download_button,))
         self.editor.edit.clicked.connect(self.update_actions)
         self.editor.cancel.clicked.connect(self.update_actions)
         actions = row(self.download_button, self.editor)
         actions.addStretch()
         self.pager(actions, self.page)
-        listing.box.addLayout(actions)
+        self.list_actions = QWidget()
+        actions.setContentsMargins(0, 0, 0, 0)
+        self.list_actions.setLayout(actions)
+        self.list_actions.hide()
+        listing.box.addWidget(self.list_actions)
         self.table.table.selectionModel().selectionChanged.connect(self.update_actions)
+        self.table.table.clicked.connect(self.row_action)
         self.format.currentIndexChanged.connect(self.format_changed)
         self.scope.currentIndexChanged.connect(self.format_changed)
         self.job.currentIndexChanged.connect(self.change_job)
         self.redact.toggled.connect(self.update_actions)
         self.format_changed()
         self.box.addWidget(listing)
+        close_row = row(self.close_form_button)
+        close_row.addStretch()
+        form.box.addLayout(close_row)
+        self.box.addWidget(form)
+        self.form.hide()
         self.finish()
 
     def discard_sessions(self, keys):
@@ -112,10 +145,27 @@ class Reports(PaginatedPage):
             self.editor.set_editing(False)
         self.refresh()
 
+    def open_form(self):
+        self.form.show()
+        if self.job.currentData():
+            self.job.setFocus()
+
+    def close_form(self):
+        self.form.hide()
+
+    def row_action(self, index):
+        if self.table.columns[index.column()][0] != "download":
+            return
+        self.table.table.selectRow(index.row())
+        if self.table.current().get("status") == "ready":
+            self.download()
+
     def select_job(self, key, detection_id=None):
+        self.form.show()
         with QSignalBlocker(self.query):
             self.query.clear()
         self.search_timer.stop()
+        self.search_button.setChecked(False)
         self.pending_job, self.detection_id = key, detection_id
         self.example.setChecked(detection_id is not None)
         if detection_id is not None:
@@ -130,12 +180,25 @@ class Reports(PaginatedPage):
         self.verticalScrollBar().setValue(0)
         self.refresh()
 
+    def toggle_search(self, opened):
+        self.search_button.setText("Đóng tìm kiếm" if opened else "Tìm phiên")
+        self.query.setVisible(opened)
+        if opened:
+            self.query.setFocus()
+        elif self.query.text():
+            # Clearing the search must keep the session and its chosen example.
+            with QSignalBlocker(self.query):
+                self.query.clear()
+            self.search_timer.stop()
+            self.refresh()
+
     def search_changed(self):
         self.pending_job = self.detection_id = None
         self.loaded_jobs = False
         with QSignalBlocker(self.job):
             self.job.clear()
         self.jobs.clear()
+        self.job.setPlaceholderText("Đang tìm phiên…")
         self.update_actions()
 
     def change_job(self):
@@ -188,7 +251,7 @@ class Reports(PaginatedPage):
                 self.job.clear()
                 for key, item in rows.items():
                     name = item.get("name") or item["filename"]
-                    self.job.addItem(f"{MODES.get(item.get('mode'), '—')} · {name} · {key[:8]}", key)
+                    self.job.addItem(f"{key[:8]}   ·   {name}", key)
             self.job.setCurrentIndex(self.job.findData(self.pending_job) if self.pending_job else -1)
         for fmt in ("pdf", "xlsx"):
             self.format.model().item(self.format.findData(fmt)).setEnabled(bool(capabilities.get(fmt)))
@@ -203,7 +266,21 @@ class Reports(PaginatedPage):
         rows = self.report_rows
         if self.export_attempt:
             rows = [self.export_attempt, *rows]
-        self.table.set([{**item, **report_identity(item)} for item in rows])
+        display = []
+        for item in rows:
+            row = {**item, **report_identity(item)}
+            try:
+                stamp = datetime.fromisoformat(row["created_at"]).astimezone()
+                row["created_date"] = stamp.strftime("%d/%m/%Y %H:%M")
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                row["created_date"] = "—"
+            row["download"] = "Tải" if row.get("status") == "ready" else "—"
+            display.append(row)
+        self.table.set(display)
+        self.empty_reports.setText("Chưa có báo cáo.")
+        self.empty_reports.setVisible(not rows)
+        self.table.setVisible(bool(rows))
+        self.list_actions.setVisible(bool(rows))
         self.update_actions()
 
     def update_actions(self):
@@ -217,12 +294,14 @@ class Reports(PaginatedPage):
         self.scope.setItemText(0, "Tóm tắt mạng" if network else "Tóm tắt AI")
         fmt = self.format.currentData()
         summary = self.scope.currentData() == "ai_summary"
-        self.redact.setVisible(summary)
+        self.redact.setVisible(summary and bool(key))
         self.example.setVisible(summary and self.detection_id is not None and key == self.pending_job)
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy and not self.transfer.cancelled.is_set())
-        for widget in (self.job, self.query, self.format, self.redact, self.example):
+        for widget in (self.job, self.query, self.search_button, self.redact, self.example):
             widget.setEnabled(not busy)
+        self.options.setVisible(bool(key))
+        self.format.setEnabled(not busy)
         self.scope.setEnabled(fmt != "analysis" and not busy)
         problem = ""
         if fmt == "analysis" and key:
@@ -236,12 +315,14 @@ class Reports(PaginatedPage):
         self.capability.setVisible(bool(problem))
         self.reimport.setVisible(not problem)
         self.reimport.setText({
-            "analysis": "CSV nhập lại gồm 75 đặc trưng theo đúng thứ tự. Không kèm nhãn hoặc thông tin mạng.",
-            "csv": "CSV báo cáo dùng để đọc, không thể nhập lại làm dữ liệu AI.",
+            "analysis": "CSV nhập lại giữ thứ tự 75 đặc trưng, không kèm nhãn hay định danh mạng.",
+            "csv": "CSV dùng để đọc thống kê mạng." if network else
+                   "CSV báo cáo chỉ để đọc. Phiên này không còn dữ liệu để nhập lại." if not job.get("has_vectors", True) else
+                   "CSV chỉ để đọc. Để nhập lại, chọn CSV 75 đặc trưng.",
             "xlsx": "Bảng Excel giữ số liệu và các nhóm đã chọn.",
             "pdf": "PDF khổ A4. Bản tóm tắt chỉ gồm số liệu và ví dụ đã chọn." if summary else
                    f'PDF khổ A4, tối đa {self.capabilities.get("pdf_event_limit", "—")} cảnh báo.',
-        }[fmt])
+        }[fmt] if key else "")
         if job:
             stamp = job.get("session_at") or job.get("created_at")
             when = datetime.fromisoformat(stamp).astimezone().strftime("%d/%m/%Y %H:%M:%S") if stamp else "—"
@@ -253,17 +334,30 @@ class Reports(PaginatedPage):
                 if total is None and job.get("kind") == "csv":
                     total = job.get("samples")
                 pieces.append(f'Chi tiết Wi-Fi còn lưu {number(job.get("retained_rows"))}/{number(total)}')
-            self.preview.setText(f'{MODES.get(job.get("mode"), "—")} · {when} · {key}\n' + "   ·   ".join(pieces))
-            self.job.setToolTip(escape(job.get("name") or job["filename"]) + " · " + key)
+            context = [MODES.get(job.get("mode"), "—"), when]
+            self.preview.setText("   ·   ".join(context + pieces))
+            name = job.get("name") or job["filename"]
+            self.job.setToolTip(escape(name) + " · " + key)
+            self.job.setAccessibleDescription(name + " · " + key)
+            self.preview.setToolTip(key)
         else:
             self.job.setToolTip("")
+            self.job.setAccessibleDescription("")
+            self.preview.setToolTip("")
             self.preview.setText(
                 "Đang đọc danh sách phiên…" if not self.loaded_jobs else
                 "Không tìm thấy phiên đã chọn trong các phiên hoàn tất. Hãy chọn lại." if self.pending_job else
-                "Chọn một phiên để xem nguồn, thời gian và số dòng còn lưu." if self.jobs else
+                "Chọn phiên để xem số dòng còn lưu." if self.jobs else
                 "Không tìm thấy phiên theo bộ lọc." if self.query.text() else
-                "Chưa có phiên hoàn tất. Hãy phân tích một tệp trước khi xuất báo cáo."
+                "Chưa có phiên hoàn tất. Hãy phân tích một tệp để tạo báo cáo."
             )
+        first_run = (self.loaded_jobs and not self.jobs and not self.pending_job
+                     and not self.search_button.isChecked() and not self.query.text() and not busy)
+        show_picker = not first_run and (self.loaded_jobs or self.search_button.isChecked() or bool(key))
+        self.job.setVisible(show_picker)
+        self.search_button.setVisible(show_picker)
+        self.analysis_button.setVisible(first_run)
+        self.create_button.setVisible(bool(key))
         self.create_button.setEnabled(bool(key) and not problem and not busy and not self.editor.editing)
 
     def cancel(self):
@@ -298,6 +392,7 @@ class Reports(PaginatedPage):
             self.report_rows = [report, *previous][:self.app.page_size]
             self.offset = 0
             self.table.search.clear()
+            self.form.hide()
             self.show_reports()
             self.app.notify("Đã tạo báo cáo. Chọn báo cáo trong danh sách để lưu tệp về máy.")
             self.refresh()

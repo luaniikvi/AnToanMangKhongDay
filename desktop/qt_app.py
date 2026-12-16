@@ -159,7 +159,7 @@ class SentinelWindow(QMainWindow):
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         self.side = QVBoxLayout(self.sidebar)
-        self.side.setContentsMargins(14, 16, 14, 16)
+        self.side.setContentsMargins(12, 16, 12, 16)
         self.side.setSpacing(4)
         layout.addWidget(self.sidebar)
         brand = QHBoxLayout()
@@ -186,7 +186,7 @@ class SentinelWindow(QMainWindow):
             nav = button(title, lambda name=key: self.navigate(name), key)
             nav.setProperty("nav", True)
             nav.setCheckable(True)
-            nav.setIconSize(QSize(19, 19))
+            nav.setIconSize(QSize(18, 18))
             nav.setToolTip(title)
             nav.setAccessibleName(title)
             self.nav[key] = nav
@@ -200,10 +200,10 @@ class SentinelWindow(QMainWindow):
         layout.addLayout(right, 1)
         header = QFrame()
         header.setObjectName("topbar")
-        header.setFixedHeight(54)
+        header.setFixedHeight(52)
         bar = QHBoxLayout(header)
         bar.setContentsMargins(20, 0, 20, 0)
-        bar.setSpacing(10)
+        bar.setSpacing(12)
         self.breadcrumb = text("", "title")
         bar.addWidget(self.breadcrumb)
         bar.addStretch()
@@ -306,7 +306,7 @@ class SentinelWindow(QMainWindow):
                 control.setIcon(
                     icon(
                         glyph,
-                        c["on"]
+                        "#ffffff" if control.property("variant") == "stop" else c["on"]
                         if control.property("variant") == "primary"
                         else c["bad"]
                         if control.property("variant") == "danger"
@@ -341,6 +341,7 @@ class SentinelWindow(QMainWindow):
             )
             part.replace(self.appearance_path)
             self.saved_appearance = name, size
+            self.pages["settings"].appearance_changed()
             return True
         except OSError as exc:
             self.error(exc)
@@ -404,6 +405,8 @@ class SentinelWindow(QMainWindow):
             self.nav[previous].setIcon(icon(previous, self.colors["muted"]))
             self.nav[key].setIcon(icon(key, self.colors["accent"]))
         self.nav[key].setChecked(True)
+        if key != previous and self.nav[previous].hasFocus():
+            self.nav[key].setFocus(Qt.FocusReason.OtherFocusReason)
         self.refresh()
 
     def notify(self, message, error=False):

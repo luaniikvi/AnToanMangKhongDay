@@ -347,7 +347,9 @@ class Store:
             count = conn.execute("SELECT count(*) FROM detections").fetchone()[0]
             available = max(0, min(self.config.max_detections_per_job - row["retained_rows"], self.config.history_max_rows - count))
             from .network import save_vectors
-            save_vectors(conn, data["id"], incoming, data.get("vectors"))
+            # Continuous captures keep feature vectors only for retained detail rows.
+            limit = available if (data.get("summary") or {}).get("continuous_live") else None
+            save_vectors(conn, data["id"], incoming, data.get("vectors"), limit=limit)
             records = incoming[:available]
             if len(records) > 512: raise ServiceError("database_request_limit", "At most 512 records per transaction", 413)
             conn.executemany("""INSERT INTO detections(job_id,source_row,source_timestamp,timestamp,mode,class_id,

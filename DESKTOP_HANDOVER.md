@@ -1,12 +1,38 @@
 # Bàn giao WiFi Sentinel AI trên desktop · 16/12/2026
 
+## Tinh gọn giao diện từ mốc `b9c583d`
+
+[Xem 12 trang ảnh trước và sau](work/unslop-review-d470_f3h/doi-chieu-giao-dien.pdf) · [Kết quả kiểm thử](TESTING_REPORT.md) · [Cách chạy và phím tắt](HUONG_DAN_CHAY.md) · [Kịch bản bảo vệ](DEMO_GUIDE.md)
+
+Đã sửa trực tiếp giao diện Qt của cả chín trang. Giữ các trình khởi chạy, API, dữ liệu, chính sách cảnh báo, mô hình và định dạng xuất. Để nhận biết bản đã sửa, mở **Cài đặt** và tìm ba thẻ, hoặc mở **Lịch sử dự đoán** và nhấn **Ctrl+F**. Mã đang nằm trong thư mục làm việc trên Kali. Tệp PDF và nhật ký ở thư mục `work/` chỉ có trên máy này.
+
+| Trang | Điểm vướng trước khi sửa | Thao tác và dữ liệu sau khi sửa | Tệp trong `desktop/` | Bằng chứng Qt và giới hạn |
+|---|---|---|---|---|
+| Tổng quan | Biểu đồ cao che phần phiên gần đây | Thu gọn chỉ số, giữ chú giải và đường vào danh sách AI đánh dấu | `qt_pages.py`, `design.py` | ĐẠT · PDF tr. 1. Kiểm tra cả bộ đếm tổng hợp và dòng còn lưu |
+| Phân tích tệp | Vùng chọn và các nút chiếm chỗ của kết quả | Chọn hoặc thả tệp cùng chỗ. Có thể mở chi tiết kiểm tra, lọc và giải thích ngay ở bảng | `inspection.py`, `sample_view.py` | ĐẠT · tr. 2–4. Tệp hỗn hợp và CSV 5 dòng trong kho thử |
+| Giám sát mạng | Các lựa chọn ít dùng và biểu đồ trống chiếm nhiều chỗ | Tách Thu trực tiếp và Phát lại, thu gọn phần chưa dùng, giữ xác nhận và điều khiển phiên | `wireless.py` | ĐẠT phần mềm · tr. 5–6. CHƯA KIỂM THỬ thu vật lý |
+| Lưu lượng mạng | Phải cuộn qua biểu đồ mới thấy DNS | Bảng của phiên đang chọn hiện trước. Mở Biểu đồ và thống kê khi cần. Giữ chín thẻ | `network.py` | ĐẠT · tr. 7. Thấy 2/2 dòng DNS thử. Bảng rộng vẫn cuộn riêng |
+| Lịch sử dự đoán | Tên dài đẩy nhãn và điểm ra ngoài khung | Đặt dòng, nhãn, điểm, chất lượng và nguồn trước tên. Đổi bộ lọc áp dụng ngay. Giữ xem theo phiên và đề nghị kiểm tra | `qt_pages.py`, `design.py` | ĐẠT · tr. 8. Kiểm tra 1000 × 680, chữ 16 px và hai phạm vi tìm kiếm |
+| Cảnh báo | Lời ghi tự động nằm trong ô ghi chú | Chọn dòng để xử lý. Tách nội dung tự động và bản nháp cá nhân. Giữ mở bằng chứng và đổi trạng thái | `qt_pages.py` | ĐẠT · tr. 9. Đổi dòng nhanh và lỗi lưu trong kho thử |
+| Báo cáo | Nhiều nút hiện trước khi có tệp | Đưa phạm vi cạnh phiên, trạng thái cạnh tên báo cáo và hiện thao tác theo lựa chọn. Giữ các định dạng xuất | `reports.py` | ĐẠT · tr. 10. Kiểm tra phiên mất, giới hạn và xuất kèm ví dụ |
+| Mô hình AI | Khó đối chiếu tên lớp và mã trong đoạn văn | Tách mã, tên tiếng Việt và nhãn kỹ thuật. Giữ đánh giá, tra cứu và trạng thái TCP/IP riêng | `model_view.py` | ĐẠT giao diện · tr. 11. Chờ dữ liệu độc lập |
+| Cài đặt | Nhiều biểu mẫu và nút lưu cùng xuất hiện | Chia ba thẻ, hiện lưu và hủy theo thay đổi. Giữ xem trước, các quy tắc và chẩn đoán | `settings.py`, `net_settings.py` | ĐẠT · tr. 12. Lưu, hủy và mở lại kho thử |
+
+**Thành phần chung.** `design.py` và `qt_app.py` giảm nền màu trên từng hàng, nhấn dòng đang chọn, thu gọn thanh đầu và chuyển tiêu điểm theo điều hướng. Tìm kiếm phía trên ở Lịch sử và Cảnh báo áp dụng trên kho theo điều kiện đã chọn. **Ctrl+F** giới hạn trong trang hiện tại.
+
+**Giải thích và chuyển trang.** Trên trang 4 của PDF, hai ảnh đều thuộc bản đã chỉnh. Bên trái là bảng CSV, bên phải là hộp thoại của dòng được chọn. Điểm từng lớp và đóng góp TreeSHAP dùng thang riêng. Kiểm thử đối chiếu cùng mẫu từ kết quả, Lịch sử và Cảnh báo, mở đúng phiên mạng rồi quay lại, xuất tóm tắt của phiên đã chọn. Điểm phân loại chưa hiệu chỉnh.
+
+Ảnh chụp từ Qt ngoài màn hình trên Kali với dữ liệu thử cách ly, đã che định danh trong bản PDF. Xem [nhật ký X11](work/unslop-review-d470_f3h/x11.log) để phân biệt lần chạy trình khởi chạy trên màn hình VMware. Chưa kiểm tra Windows, Live vật lý hoặc tải dài hạn trong đợt này. Hai SHA-256 vẫn trùng bảng bên dưới.
+
+## Hồ sơ nâng cấp trước khi tinh gọn · Mốc `1f55f0b`
+
 Bản làm việc trên Kali VMware cải tiến cả chín màn hình PySide6. Hành trình ngoại tuyến đã chạy qua kiểm tra tệp, suy luận bằng hai tệp mô hình của dự án, giải thích một dòng và đọc lại bản tóm tắt đúng phiên. Đã thử Replay bằng dữ liệu kiểm thử riêng. **Live trên thiết bị vật lý, Windows và hiệu quả phát hiện trên dữ liệu độc lập vẫn chưa được xác minh.**
 
 - [Hướng dẫn chạy](HUONG_DAN_CHAY.md) · [Kịch bản bảo vệ khoảng bốn phút](DEMO_GUIDE.md) · [Nhật ký theo nhóm](PROGRESS.md) · [Bảng kế hoạch và nguồn dữ liệu](PROJECT_PLAN.md)
 - [Kiểm thử toàn bộ sau thay đổi](work/desktop-20261216/acceptance.log) · [Ảnh giải thích mẫu kiểm thử](work/desktop-20261216/xai-contract.png) · [Đo và đọc lại PDF](work/desktop-20261216/pdf-measure.log)
 - Ảnh và nhật ký nằm trên máy cục bộ trong `work/desktop-20261216/`. Các liên kết này, `PROGRESS.md` và `PROJECT_PLAN.md` có thể không có trong bản sao Git vì quy tắc bỏ qua hiện hành.
 
-## Đúng bản và đúng kho dữ liệu
+## Đúng bản và đúng kho dữ liệu ở đợt trước
 
 Thư mục gốc là `/home/kali/Projects/AnToanMangKhongDay`, nhánh `main`, mốc `1f55f0b`. Đã loại thư mục lồng khỏi phạm vi. Lúc khảo sát không có tiến trình Sentinel hoặc Uvicorn đang dùng kho để đối chiếu phiên bản. Bản chạy X11 trong lần kiểm tra này dùng trực tiếp `scripts/desktop.py` và mã đã sửa trong thư mục đó. Có thể nhận biết bằng nút **Phân tích tệp mới**, nhóm **Kiểm tra kết quả** bên trái và ba thẻ nội dung của **Mô hình AI**. Chỉ xem mã commit chưa đủ để nhận ra các sửa đổi cục bộ.
 

@@ -16,7 +16,7 @@ from backend.app.core.frame_view import FIELDS
 from file_manager import ID_TO_LABEL
 
 from .design import Bar, DataTable, button, combo, text
-from .presentation import PLAIN_LABELS, cell, number, sample_summary
+from .presentation import PLAIN_LABELS, cell, comparison_label, number, sample_summary
 from .qt_base import dialog_footer, row, size_dialog
 
 
@@ -135,7 +135,7 @@ class SampleDialog(QDialog):
         size_dialog(self, 960, 696)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(20, 16, 20, 16)
-        self.body.setSpacing(10)
+        self.body.setSpacing(8)
         self.verdict = text("Đang đọc mẫu và kiểm tra phiên bản mô hình…", "section", True)
         self.identity = text("", "muted", True)
         self.body.addWidget(self.verdict)
@@ -164,47 +164,49 @@ class SampleDialog(QDialog):
         key = r.get("predicted_label")
         mode = cell("mode", r.get("mode"))
         self.setWindowTitle(f"Giải thích dự đoán · {mode} · Dòng / khung {r['source_row']}")
-        result = sample_summary(r) if r.get("expected_class_id") is not None else (
-            f"AI chọn {PLAIN_LABELS[key].lower()} ({key.title()})" if key else "Không đủ dữ liệu để phân loại"
-        )
+        result = f"Dự đoán · {PLAIN_LABELS[key]} ({key.title()})" if key else "Không đủ dữ liệu để phân loại"
+        if key and r.get("expected_class_id") is not None:
+            result += " · " + comparison_label(r)
         self.verdict.setText(result)
+        self.verdict.setToolTip(sample_summary(r))
         quality = {"low_confidence": "Điểm thấp · giữ nguyên nhãn",
                    "insufficient_data": "Không đủ dữ liệu"}.get(r.get("status"), cell("status", r.get("status")))
         self.identity.setText(
-            f"{mode}   ·   Phiên {r['job_id']}   ·   Dòng / khung {number(r['source_row'])}   ·   Mẫu #{r['id']}\n"
-            f"{observation_time(r)}   ·   {number(r.get('available_features'))}/{MODEL_FEATURE_COUNT} đặc trưng"
-            f"   ·   {quality}"
+            f"{mode} · Phiên {r['job_id'][:8]} · Dòng / khung {number(r['source_row'])} · Mẫu #{r['id']} · {quality}\n"
+            f"{observation_time(r)} · {number(r.get('available_features'))}/{MODEL_FEATURE_COUNT} đặc trưng"
         )
+        self.identity.setToolTip(f"Phiên {r['job_id']}")
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         overview = QWidget()
         scroll.setWidget(overview)
         intro = QVBoxLayout(overview)
         intro.setContentsMargins(4, 12, 12, 4)
-        intro.setSpacing(10)
-        self.tabs.addTab(scroll, "Đọc nhanh")
+        intro.setSpacing(8)
+        self.tabs.addTab(scroll, "Dự đoán")
         self.scores = stored_scores(r)
         if self.scores:
-            intro.addWidget(text("Điểm phân loại chưa hiệu chỉnh · thang 0–1", "section", True))
+            intro.addWidget(text("Điểm phân loại · thang 0–1", "section", True))
             bars = QGridLayout()
             bars.setHorizontalSpacing(16)
-            bars.setVerticalSpacing(5)
+            bars.setVerticalSpacing(4)
             for i, (name, score) in enumerate(self.scores):
                 caption = f"{PLAIN_LABELS[name]} ({name.title()})"
                 value = f"{score:.6f}" if not 0 < score < 1e-6 else f"{score:.3g}"
-                bars.addWidget(text(caption, "good" if name == key and key == "normal" else None, True), i, 0)
+                bars.addWidget(text(caption, "good" if name == key and key == "normal" else None), i, 0)
                 bars.addWidget(Measure(score, f"{caption} · {value}", highlighted=name == key), i, 1)
-                bars.addWidget(text(value), i, 2)
+                bars.addWidget(text(value), i, 2, Qt.AlignmentFlag.AlignRight)
             bars.setColumnStretch(1, 1)
             intro.addLayout(bars)
-            intro.addWidget(text("Điểm này không cho biết xác suất bị xâm nhập. Cần đối chiếu thêm bằng chứng.", "muted", True))
+            intro.addWidget(text("Điểm chưa hiệu chỉnh, không cho biết xác suất bị xâm nhập.", "muted", True))
         expected = ID_TO_LABEL.get(r.get("expected_class_id"))
         intro.addWidget(text(f"Nhãn gốc · {PLAIN_LABELS[expected]} ({expected.title()})" if expected
                              else "Chưa có nhãn gốc để kiểm chứng", "muted", True))
         self.factors = []
         if self.xai and key in self.xai["classes"]:
             self.factors = strongest(self.xai, key)
-            intro.addWidget(text(f"Vì sao AI chọn {key.title()}?  ·  TreeSHAP", "section", True))
+            intro.addSpacing(4)
+            intro.addWidget(text(f"Đóng góp vào điểm thô của lớp {key.title()} · TreeSHAP", "section", True))
             if self.factors:
                 factors = QGridLayout()
                 factors.setHorizontalSpacing(16)
@@ -219,15 +221,15 @@ class SampleDialog(QDialog):
                     name.setToolTip(feature["field"])
                     factors.addWidget(name, i, 0)
                     factors.addWidget(Measure(value / peak, delta, signed=True), i, 1)
-                    factors.addWidget(text(delta, "warn" if value < 0 else None), i, 2)
+                    factors.addWidget(text(delta, "warn" if value < 0 else None), i, 2, Qt.AlignmentFlag.AlignRight)
                 factors.setColumnStretch(0, 3)
                 factors.setColumnStretch(1, 2)
                 intro.addLayout(factors)
             else:
                 intro.addWidget(text("Không có đóng góp khác 0 cho lớp được chọn.", "muted", True))
             intro.addWidget(text(
-                "Vạch giữa là 0. Các thanh biểu diễn thay đổi điểm thô của lớp, trước khi quy đổi thành điểm phân loại. "
-                "TreeSHAP mô tả phép tính của mô hình, chưa xác định nguyên nhân của sự kiện.",
+                "Vạch giữa là 0. Điểm thô được tính trước khi quy đổi sang thang 0–1. "
+                "TreeSHAP giải thích dự đoán, chưa xác định nguyên nhân sự kiện.",
                 "muted", True))
             self.add_technical(key)
             self.to_report = button("Đưa mẫu vào báo cáo", self.report, "reports")
@@ -242,7 +244,8 @@ class SampleDialog(QDialog):
         metadata = QPlainTextEdit()
         metadata.setReadOnly(True)
         metadata.setPlainText(
-            (f"SHA-256 mô hình của phiên\n{version}" if version else "Không có thông tin phiên bản")
+            f"Phiên {r['job_id']}\n\n"
+            + (f"SHA-256 mô hình của phiên\n{version}" if version else "Không có thông tin phiên bản")
             + "\n\nSHA-256 lược đồ đầu vào\n" + (r.get("feature_schema_checksum") or "Không có thông tin phiên bản"))
         self.tabs.addTab(metadata, "Phiên bản")
 
@@ -281,7 +284,8 @@ class SampleDialog(QDialog):
         box = QVBoxLayout(panel)
         self.category = combo([(k.title(), k) for k in ID_TO_LABEL.values() if k in self.xai["classes"]])
         self.category.setCurrentIndex(self.category.findData(key))
-        self.top = combo([(f"Top {n}", n) for n in (5, 10, 20)])
+        self.top = combo([(f"{n} trường", n) for n in (5, 10, 20)])
+        self.top.setAccessibleName("Số trường có đóng góp lớn nhất")
         self.total = text("", "muted", True)
         box.addLayout(row(self.category, self.top, self.total))
         self.chart = DataTable([

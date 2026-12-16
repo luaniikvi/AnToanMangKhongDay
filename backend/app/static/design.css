@@ -227,6 +227,10 @@ main{max-width:1600px;padding:32px 36px}
 .button{transition:background-color var(--dur-short),color var(--dur-short),border-color var(--dur-short),transform var(--dur-micro)}
 .button:active:not(:disabled){transform:translateY(1px)}
 .button.ghost:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.button.live-stop{position:fixed;bottom:24px;right:24px;z-index:30;background:#c2263d;color:white;border:2px solid #c2263d;min-height:46px;padding:10px 20px;font-weight:700;box-shadow:0 3px 12px #0003}
+.button.live-stop[hidden]{display:none}
+.button.live-stop:hover:not(:disabled){background:#ad1830;border-color:#ad1830;color:white}
+.button.live-stop:focus-visible{outline:3px solid var(--text);outline-offset:3px}
 .button.danger{background:var(--red-soft);border-color:var(--red-edge);color:var(--red)}
 .button.danger:hover:not(:disabled){background:var(--red-wash);border-color:var(--red);color:var(--red)}
 .icon-button:hover:not(:disabled){background:var(--hover);color:var(--text)}

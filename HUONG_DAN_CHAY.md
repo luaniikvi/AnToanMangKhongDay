@@ -6,7 +6,7 @@ Dùng Python 3.13, các thư viện trong `requirements.txt` và hai artifact AW
 
 ### Mở đúng bản desktop đã kiểm tra
 
-Từ thư mục gốc chứa `scripts/desktop.py` và `desktop/sample_view.py`, dùng môi trường sẵn có. Bản nâng cấp có **Phân tích tệp mới** ở Tổng quan và **Đánh giá theo bộ dữ liệu** trong Mô hình AI. Mã Git nền là `1f55f0b`. Các sửa đổi hiện nằm trong thư mục làm việc, nên chỉ đối chiếu mã Git chưa đủ. Xem [bảng kiểm và SHA-256](DESKTOP_HANDOVER.md).
+Từ thư mục gốc chứa `scripts/desktop.py` và `desktop/sample_view.py`, dùng môi trường sẵn có. Bản chỉnh giao diện dựa trên `b9c583d` có mục **Thời gian và lọc trong trang** ở Lịch sử dự đoán và ba thẻ trong Cài đặt. Các sửa đổi hiện nằm trong thư mục làm việc, nên chỉ đối chiếu mã Git chưa đủ. Xem [bảng kiểm và SHA-256](DESKTOP_HANDOVER.md).
 
 Trên Kali đã xác minh trình khởi chạy với kho tạm riêng, cùng dạng lệnh sau. Dùng một tên thư mục mới dưới `work/` nếu cần tách các lần demo.
 
@@ -16,7 +16,9 @@ Trên Kali đã xác minh trình khởi chạy với kho tạm riêng, cùng d�
 
 Để mở lịch sử cũ, đóng dịch vụ đang dùng kho đó rồi bỏ đối số `--runtime-dir` nếu dữ liệu nằm ở `runtime/` mặc định. Không chạy hai dịch vụ cùng kho. Vào **Lịch sử dự đoán → Xem theo phiên** hoặc chọn mã phiên trên **Lưu lượng mạng**. Khi mở một tệp mới, kiểm tra nguồn, định dạng và nhánh phân tích trước khi bấm bắt đầu. Chuyển trang Giám sát không khởi động một phiên.
 
-Phím **Ctrl+R** làm mới, **Ctrl+=** và **Ctrl+-** đổi cỡ chữ. Tab và Shift+Tab chuyển tiêu điểm. Enter trên dòng lịch sử mở chi tiết, Esc đóng hộp thoại. Vào **Cài đặt** để xem trước, hủy hoặc lưu riêng giao diện, xử lý AI và quy tắc mạng. Lưu cấu hình xử lý sau khi tác vụ đã kết thúc.
+Phím **Ctrl+R** làm mới, **Ctrl+=** và **Ctrl+-** đổi cỡ chữ. Tab và Shift+Tab chuyển tiêu điểm. Enter trên dòng lịch sử mở chi tiết, Esc đóng hộp thoại. Trong Lịch sử dự đoán và Cảnh báo, **Ctrl+F** mở tìm kiếm trong trang đang xem. Ô tìm phía trên tra toàn bộ kho theo bộ lọc.
+
+Trong **Cài đặt**, chọn **Giao diện và xử lý AI**, **Quy tắc mạng** hoặc **Tài nguyên và chẩn đoán**. Nút lưu và hủy hiện khi chỉnh nhóm tương ứng. Bấm **Xem trước** để thử chủ đề và cỡ chữ trước khi lưu. Lưu cấu hình xử lý sau khi tác vụ đã kết thúc.
 
 Với môi trường mới, tạo môi trường ảo theo mục [Linux trong README](README.md#linux). Xác nhận TShark đọc được và kiểm tra Dumpcap nếu cần Live. Đọc tệp ngoại tuyến không cần quyền thu trực tiếp.
 
@@ -166,12 +168,14 @@ Lệnh này cần `data/AWID-CLS-R-Trn.csv` và `data/AWID-CLS-R-Tst.csv` và m�
 
 ## Phân tích và xuất lại
 
-Chọn hoặc kéo thả tệp, đọc trạng thái, số mẫu đã kiểm tra và bảng **Xem chi tiết đặc trưng**. Bấm **Bắt đầu phân tích** khi nút khả dụng. Nếu nhiều tệp được chọn, mỗi tệp tạo một phiên riêng. Nếu tệp có lỗi phải bỏ tệp đó hoặc chọn lại. **Hủy** trong lúc kiểm tra sẽ bỏ bản tạm. Tệp gốc vẫn còn trên máy.
+Chọn hoặc kéo thả tệp, đọc trạng thái, số mẫu đã kiểm tra và bảng **Bảng đặc trưng**. Bấm **Bắt đầu phân tích** khi nút khả dụng. Nếu nhiều tệp được chọn, mỗi tệp tạo một phiên riêng. Nếu một tệp có lỗi, xem lý do trong bộ chọn tệp. Nút bắt đầu cho biết số tệp hợp lệ có thể chạy riêng. **Hủy tác vụ** trong lúc kiểm tra sẽ bỏ bản tạm. Tệp gốc vẫn còn trên máy.
 
 Giới hạn CSV mặc định là 384 MiB mỗi tệp. Muốn thay đổi, đặt biến môi trường trước khi mở ứng dụng, chẳng hạn `export WIFI_SENTINEL_CSV_MIB=400` trên Kali hoặc `$env:WIFI_SENTINEL_CSV_MIB = '400'` trên PowerShell. Phạm vi là 1–512 MiB. Kiểm tra mức thực tế trong **Cài đặt**. [Quy tắc nhập tệp](FILE_ANALYSIS.md) giải thích trường thiếu, nhãn, lỗi cấu trúc và phạm vi kết quả.
 
 1. Mở **Phân tích tệp**, chọn PCAP, PCAPNG hoặc CSV tương thích. Để tự nhận diện nếu chưa biết kiểu liên kết. Khi dùng TK thử nghiệm trên Linux, chọn đúng một capture, nhập BSSID và MAC thiết bị được phép rồi xác nhận. Không đưa khóa vào dòng lệnh.
 2. Mở **Lưu lượng mạng** để xem gói, luồng, DNS, thiết bị và bằng chứng. Trong **Cài đặt**, chỉ khai báo mạng nội bộ, gateway và DNS tin cậy khi biết rõ. Thay đổi áp dụng cho phiên sau.
 3. Chọn phiên đã hoàn tất ở **Báo cáo**. Dùng **CSV dữ liệu phân tích** để xuất lại 75 đặc trưng AWID. Tải tệp rồi mở nguyên trạng trong **Phân tích tệp**. Dùng **CSV báo cáo**, PDF hoặc Excel để trình bày kết quả.
-4. Khi chạy Live, chọn **TCP/IP và DNS** cho Ethernet, Managed hoặc interface ảo được phép. Chỉ chọn Wi-Fi raw khi đủ khả năng thu 802.11. Kiểm tra đúng thiết bị, quyền giám sát và giới hạn thời lượng. Không bật lưu PCAP nếu không cần giữ bản gốc.
-5. Để thử nghiệm không cần thiết bị, xem [DEMO_GUIDE.md](DEMO_GUIDE.md). Xem [TESTING_REPORT.md](TESTING_REPORT.md) để biết hạng mục đã chạy và giới hạn trên từng nền tảng.
+4. Trong **Giám sát mạng** trên Kali, đọc danh sách thiết bị, chọn USB Wi-Fi và mạng được phép giám sát. Bấm **Chuyển sang Monitor** nếu cần. Có thể nhập BSSID thủ công nếu USB đã ở Monitor. Xác nhận quyền và bấm **Bắt đầu giám sát**. Không cần kết nối Wi-Fi hay nhập mật khẩu. Phiên Live chờ cả khi chưa có gói và tiếp tục đến khi bạn bấm nút đỏ **Dừng giám sát**. Trên desktop, nút nằm ở đầu trang và luôn hiện khi cuộn. Trên web, nút nằm ở góc dưới bên phải.
+
+   Khi bật lưu PCAP, Sentinel ghi các gói đầu tiên vừa giới hạn tệp (mặc định 64 MiB) và thông báo khi tệp đầy. Phiên vẫn phân tích các gói tiếp theo. Số liệu tổng hợp bao quát các gói đã xử lý. Lịch sử chi tiết và tệp CSV đặc trưng của phiên liên tục chỉ gồm phần được lưu.
+5. Mở **Xem gói, luồng và DNS**. Sentinel tự phân tích TCP/IP và DNS khi đọc được gói IP. Khung được mã hóa có thể che nội dung. Không thấy gói IP hoặc cảnh báo chưa đủ để kết luận mạng an toàn. Để thử nghiệm không cần thiết bị, xem [DEMO_GUIDE.md](DEMO_GUIDE.md).

@@ -252,25 +252,36 @@ class InspectorTests(unittest.TestCase):
         job["summary"]["metrics"] = labels.to_dict()
         self.assertEqual(evaluation_html(job, LIGHT).count(">—</td>"), 9)
 
-    def test_managed_capture_never_sends_monitor_or_target(self):
+    def test_usb_monitor_auto_capture(self):
         page = self.page(Monitoring)
-        page.interface.addItem("Test interface", {"id":"a"*24})
-        page.analysis_mode.setCurrentIndex(1)
+        card = dict(name="usb0", id="a"*24, description="USB")
+        devices = [dict(name="eth0", id="b"*24, description="LAN"), card]
+        page.discovery(({"items": devices}, {"items": [], "radios": {"usb0": dict(usb=True, mode="managed")}}))
+        self.assertEqual(page.interface.count(), 2)
+        self.assertEqual(page.interface.currentData(), card)
         page.bssid.setText("02:00:00:00:12:34")
         page.frequency.setText("2412")
         page.authorized.setChecked(True)
+        page.ack.setChecked(True)
         page.request = lambda key, fn, callback: fn()
         page.start_live()
+        page.app.api.request.assert_not_called()
+        page.radios["usb0"]["mode"] = "monitor"
+        page.start_live()
         body = page.app.api.request.call_args.args[-1]
-        self.assertEqual(body["analysis_mode"], "network")
-        self.assertFalse(body["monitor_mode"] or body["monitor_mode_ack"])
-        self.assertIsNone(body["network_bssid"])
-        self.assertIsNone(body["frequency_mhz"])
+        self.assertEqual(body["analysis_mode"], "auto")
+        self.assertTrue(body["usb_monitor_only"])
+        self.assertIsNone(body["duration_seconds"])
+        self.assertTrue(body["monitor_mode"] and body["monitor_mode_ack"])
+        self.assertEqual(body["network_bssid"], "02:00:00:00:12:34")
+        self.assertEqual(body["frequency_mhz"], 2412)
 
     def test_report_reimport_layout(self):
         page = self.page(Reports)
         page.job_choices = [("x","example",1,None)]
         page.job.addItem("example","x")
+        # The combo keeps a placeholder until a real session is selected, as it does in received().
+        page.job.setCurrentIndex(page.job.findData("x"))
         page.format.setCurrentIndex(page.format.findData("analysis"))
         page.create()
         page.app.work.call_args.args[1]()

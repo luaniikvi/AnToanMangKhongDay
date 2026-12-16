@@ -1,7 +1,7 @@
 """Edit detector settings with explicit controls and server-side validation."""
 
 from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QLineEdit, QSpinBox, QWidget
-from .design import Card, button, text
+from .design import Card, button, field
 from .network import plain
 from .qt_base import disclosure, row
 
@@ -15,33 +15,37 @@ RULES = {"arp_changes":"Đổi MAC", "arp_replies":"Phản hồi ARP", "gratuito
 
 class DetectorSettings(Card):
     def __init__(self, page):
-        super().__init__("Quy tắc mạng")
+        super().__init__("Phạm vi mạng")
         self.page = page
         self.data = None
         self.inputs = {}
-        self.box.addWidget(plain("Phân cách các địa chỉ bằng dấu phẩy. Để trống nếu chưa xác định phạm vi. Áp dụng cho phiên mới."))
+        self.box.addWidget(plain("Mỗi ô nhận tối đa 12 địa chỉ, ngăn cách bằng dấu phẩy. Có thể để trống."))
+        addresses = row()
         for key, title in ADDRESSES.items():
-            self.box.addWidget(text(title, "muted"))
             control = QLineEdit()
-            control.setAccessibleName(title)
+            control.textChanged.connect(self.update_actions)
             self.inputs[key] = control
-            self.box.addWidget(control)
+            field(self.box if key == "local_networks" else addresses, title, control)
+        self.box.addLayout(addresses)
         self.options = QWidget()
         self.grid = QGridLayout(self.options)
         self.box.addWidget(disclosure("Giới hạn và ngưỡng phát hiện", self.options))
         self.box.addWidget(self.options)
-        self.save_button = button("Lưu quy tắc", self.save, "check")
-        self.save_button.setEnabled(False)
-        self.undo = button("Hủy thay đổi", lambda: self.received(self.data))
-        self.undo.setEnabled(False)
-        self.box.addLayout(row(self.undo, self.save_button))
+        self.save_button = button("Lưu quy tắc", self.save, "check", "primary")
+        self.undo = button("Hủy thay đổi", lambda: self.received(self.data), variant="ghost")
+        self.state = plain("Đang đọc quy tắc…")
+        actions = row(self.state, self.undo, self.save_button)
+        actions.setStretch(0, 1)
+        self.box.addLayout(actions)
+        self.update_actions()
+        self.setEnabled(False)
 
     def load(self):
         if self.data is None:
             self.page.request("detector-settings", lambda: self.page.app.api.get("/api/network/config"), self.received)
 
     def received(self, data):
-        self.data = data
+        self.data = None
         for key in ADDRESSES:
             self.inputs[key].setText(", ".join(data.get(key) or []))
         names = {**NUMBERS, **{k:RULES.get(k, k) for k in data.get("thresholds", {})}}
@@ -53,19 +57,30 @@ class DetectorSettings(Card):
                 time_value = key in ("window", "dns_timeout", "flow_timeout", "cooldown")
                 control = QDoubleSpinBox() if time_value else QSpinBox()
                 control.setAccessibleName(title)
+                control.valueChanged.connect(self.update_actions)
                 maximum = 300 if key in ("window", "dns_timeout") else 3600 if time_value else 50000 if key == "max_flows" else 10**9
                 control.setRange(1, maximum)
                 self.grid.addWidget(plain(title), i//2, 2*(i%2))
                 self.grid.addWidget(control, i//2, 2*(i%2)+1)
                 self.inputs[key] = control
             self.inputs[key].setValue(value)
-        self.undo.setEnabled(True)
-        self.save_button.setEnabled(not self.page.busy_jobs())
+        self.data = data
+        self.setEnabled(True)
+        self.update_actions()
 
-    def save(self):
-        if self.data is None or self.page.busy_jobs():
-            self.page.app.notify("Chờ tác vụ hoàn tất rồi lưu quy tắc.", True)
-            return
+    def update_actions(self):
+        loaded = self.data is not None
+        changed = loaded and self.payload() != self.data
+        busy = self.page.busy_jobs()
+        self.save_button.setVisible(changed)
+        self.save_button.setEnabled(loaded and not busy)
+        self.undo.setVisible(changed)
+        self.state.setText("Mất kết nối. Chưa thể lưu quy tắc." if self.page.app.disconnected else
+                           "Đang đọc quy tắc…" if not loaded else
+                           "Chờ tác vụ kết thúc rồi lưu quy tắc." if busy else
+                           "Các quy tắc đã lưu áp dụng cho phiên mới.")
+
+    def payload(self):
         body = {**self.data, "thresholds":dict(self.data.get("thresholds") or {})}
         for key, item in self.inputs.items():
             if key in ADDRESSES:
@@ -74,6 +89,13 @@ class DetectorSettings(Card):
                 body[key] = item.value()
             else:
                 body["thresholds"][key] = item.value()
+        return body
+
+    def save(self):
+        if self.data is None or self.page.busy_jobs():
+            self.page.app.notify("Chờ tác vụ hoàn tất rồi lưu quy tắc.", True)
+            return
+        body = self.payload()
         self.setEnabled(False)
         def failed(exc):
             self.setEnabled(True)

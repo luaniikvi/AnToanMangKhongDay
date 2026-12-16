@@ -124,6 +124,80 @@ class ResultsLayoutTests(unittest.TestCase):
             self.assertFalse(page.next.isEnabled())
             self.assertEqual(page.previous.y() - page.table.geometry().bottom() - 1, 10)
 
+    def test_first_columns_and_distinct_search_scopes(self):
+        from PySide6.QtTest import QTest
+
+        for kind, primary in (
+            (History, {"source_row", "predicted_label", "prediction_score", "status", "mode"}),
+            (Alerts, {"title", "severity", "status", "sample_count", "evidence_status"}),
+        ):
+            page = self.make_page(kind)
+            grid = page.table
+            self.assertFalse(grid.search.isVisible())
+            self.assertFalse(page.review.isVisible())
+            page.setStyleSheet(stylesheet(LIGHT, 16))
+            page.resize(760, 628)
+            page.activateWindow()
+            page.query.setFocus()
+            self.settle()
+            for i, (key, *_) in enumerate(grid.columns):
+                if key in primary:
+                    self.assertLessEqual(grid.table.columnViewportPosition(i) + grid.table.columnWidth(i),
+                                         grid.table.viewport().width(), key)
+            QTest.keyClick(page.query, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+            self.settle()
+            self.assertTrue(grid.search.hasFocus())
+            grid.search.setText("file_12.pcapng")
+            self.assertEqual(grid.proxy.rowCount(), 1)
+            self.assertIn("1 dòng", page.range_note.text())
+            self.assertIn("100 kết quả", page.range_note.text())
+            page.filter_toggle.click()
+            # The chip now reports how many secondary filters are active instead of a generic label.
+            self.assertIn("Lọc thêm (1)", page.filter_toggle.text())
+            page.reset_filters()
+            self.assertEqual(grid.proxy.rowCount(), 50)
+            self.assertFalse(page.more_filters.isVisible())
+            page.mode.setCurrentIndex(2)
+            page.mode.activated.emit(2)
+            self.assertEqual(page.filters["mode"], "replay")
+            self.assertEqual(page.offset, 0)
+
+    def test_explanation_and_review_follow_the_selected_sample(self):
+        page = self.make_page(History)
+        data = records(2, total=2)
+        data["items"][0].update(status="predicted", class_id=1, predicted_label="flooding")
+        page.received(data)
+        self.assertFalse(page.explain_button.isEnabled())
+        page.table.table.selectRow(0)
+        self.assertTrue(page.explain_button.isEnabled())
+        page.review_toggle.click()
+        self.assertTrue(page.review_fields.isVisible())
+        page.review_title.setText("Dòng thứ nhất")
+        page.table.table.selectRow(1)
+        self.assertTrue(page.review_fields.isHidden())
+        self.assertFalse(page.review_button.isEnabled())
+        self.assertFalse(page.review_title.text())
+        page.table.table.clearSelection()
+        self.assertTrue(page.review.isHidden())
+        self.assertFalse(page.explain_button.isEnabled())
+
+    def test_default_policy_notice_is_not_an_editable_user_note(self):
+        from backend.app.services.report_summary import AUTO_NOTE
+
+        page = self.make_page(Alerts)
+        item = dict(records(1)["items"][0], origin="automatic_policy", note=AUTO_NOTE)
+        page.selected(item)
+        self.assertTrue(page.review.isVisible())
+        self.assertEqual(page.note.text(), "")
+        self.assertIn("Nhóm tự động", page.description.text())
+        page.save()
+        page.app.work.call_args.args[1]()
+        self.assertNotIn("note", page.app.api.request.call_args.args[-1])
+        page.selected(dict(item, id="another", note="Đã hỏi người trực"))
+        self.assertEqual(page.note.text(), "Đã hỏi người trực")
+        page.selected(dict(item, id="manual", origin="manual_review"))
+        self.assertEqual(page.note.text(), AUTO_NOTE)
+
     def test_alignment_and_continuous_divider_under_selected_badges(self):
         for kind in (Alerts, History):
             page = self.make_page(kind)
@@ -194,6 +268,12 @@ class ResultsLayoutTests(unittest.TestCase):
         counts = dict.fromkeys(CLASSES, 123456789)
         points = [dict(samples=n, timestamp=item["session_at"]) for n, item in enumerate(recent["items"], 1)]
         page.received((dict(completed_sessions=8, class_counts=counts, timeline=points), recent, recent))
+        # Charts start collapsed so the counters and newest sessions fit; open them
+        # here because this test measures chart geometry.
+        # Chart bar and card are siblings now, so the measurement opens both.
+        page.chart_bar_widget.show()
+        page.charts.show()
+        page.graphs.show()
         self.assertIsNone(page.graphs.findChild(QTabBar))
         self.assertIsNone(page.graphs.findChild(PacketRateChart))
         self.assertEqual(page.timeline.values, list(range(1, 9)))
@@ -208,11 +288,13 @@ class ResultsLayoutTests(unittest.TestCase):
             else:
                 self.assertGreaterEqual(page.timeline.height(), 220)
             self.assertEqual(page.timeline.width(), page.timeline.parentWidget().box.contentsRect().width())
-            for grid in (page.jobs, page.alerts):
-                self.assertEqual(grid.proxy.rowCount(), 6)
-                self.assertEqual(grid.table.viewport().height(), grid.table.rowHeight(0) * 6)
-                self.assertTrue(grid.search.isVisible())
-                self.assertEqual(grid.model.rows[0]["ssid"], "UTE_WIFI")
+            self.assertEqual(page.jobs.proxy.rowCount(), 6)
+            self.assertEqual(page.jobs.table.viewport().height(), page.jobs.table.rowHeight(0) * 6)
+            self.assertTrue(page.jobs.search.isVisible())
+            self.assertEqual(page.jobs.model.rows[0]["ssid"], "UTE_WIFI")
+            # Alerts collapse to one summary strip so the session table fits without scrolling.
+            self.assertTrue(page.alert_card.isVisible())
+            self.assertIn("cảnh báo", page.alert_text.text())
             chart = page.classes
             chart.grab()
             self.assertEqual(len(chart.segments), 4)

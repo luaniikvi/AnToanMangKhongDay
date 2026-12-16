@@ -4,13 +4,16 @@ import json
 import math
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QScrollArea, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint, QTimer, Qt
+from PySide6.QtWidgets import (
+    QDialog, QGridLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
+)
 from backend.app.config import PROJECT_ROOT
 from file_manager import ID_TO_LABEL
 
-from .design import Card, ContentTab, DataTable, Details, FittedImage, button, text
+from .design import Card, ContentTab, DataTable, FittedImage, button, text
 from .presentation import CLASSES, PLAIN_LABELS, number
-from .qt_base import Page, dialog_footer, size_dialog, technical
+from .qt_base import Page, dialog_footer, disclosure, row, size_dialog, technical
 
 
 def read_benchmark(info, root=PROJECT_ROOT, *, cached_split=False):
@@ -113,26 +116,45 @@ class Model(Page):
         super().__init__(app, "model", "Mô hình AI", "Nguồn số liệu, phạm vi đánh giá và ánh xạ đầu vào.")
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(True)
+        self.tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.box.addWidget(self.tabs)
+        self.box.setStretchFactor(self.tabs, 1)
         summary, evaluation, schema = ContentTab(), ContentTab(), ContentTab()
         self.tabs.addTab(summary, "Mô hình đang dùng")
         self.tabs.addTab(evaluation, "Đánh giá theo bộ dữ liệu")
-        self.tabs.addTab(schema, "Đặc trưng và thông tin kỹ thuật")
-        wifi = Card("LightGBM Wi-Fi · AWID 2")
+        self.tabs.addTab(schema, "Đặc trưng và kỹ thuật")
+        wifi = Card()
         self.status = text("Đang đọc trạng thái AI Wi-Fi…", "muted", True)
-        wifi.box.addWidget(self.status)
-        wifi.box.addWidget(text("Dữ liệu tương thích  →  Trích xuất và chuẩn hóa  →  LightGBM  →  Dự đoán  →  Giải thích", "section", True))
-        self.inputs = text("", "muted", True)
+        title = row(text("LightGBM Wi-Fi · AWID 2", "section"))
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        title.addWidget(self.status, 1)
+        wifi.box.addLayout(title)
+        self.inputs = text("", wrap=True)
         wifi.box.addWidget(self.inputs)
-        self.categories = text("", wrap=True)
+        self.categories = QWidget()
+        self.class_grid = QGridLayout(self.categories)
+        self.class_grid.setContentsMargins(0, 4, 0, 4)
+        self.class_grid.setHorizontalSpacing(32)
+        self.class_grid.setVerticalSpacing(8)
+        self.class_grid.setColumnStretch(3, 1)
         wifi.box.addWidget(self.categories)
-        wifi.box.addWidget(text("Điểm phân loại chưa hiệu chỉnh. TreeSHAP giải thích điểm thô của một mẫu, không xác nhận sự cố.", "muted", True))
-        summary.box.addWidget(wifi)
+        self.categories.hide()
+        wifi.box.addWidget(text("Điểm phân loại chưa hiệu chỉnh. TreeSHAP giải thích điểm thô của từng mẫu, không xác nhận sự cố.", "muted", True))
+        process = text("Dữ liệu tương thích → Trích xuất và chuẩn hóa → LightGBM → Dự đoán → Giải thích\n"
+                       "Mỗi mẫu có thể chỉ quan sát được một phần số trường đầu vào.", "muted", True)
+        wifi.box.addWidget(disclosure("Cách mô hình phân loại", process))
+        wifi.box.addWidget(process)
         network = Card("Mô hình mạng · luồng TCP/IP")
         self.network_state = text("Đang đọc trạng thái…", wrap=True)
         network.box.addWidget(self.network_state)
         self.network_meta = technical(network.box, "Đặc trưng và thông số AI mạng", 250)
-        summary.box.addWidget(network)
+        self.status_row = QWidget()
+        self.status_grid = QGridLayout(self.status_row)
+        self.status_grid.setContentsMargins(0, 0, 0, 0)
+        self.status_grid.setSpacing(12)
+        self.status_cards = (wifi, network)
+        self.arrange_status(1)
+        summary.box.addWidget(self.status_row)
         training = Card("Huấn luyện · số liệu lịch sử")
         self.training = text("Đang đọc metadata…", wrap=True)
         training.box.addWidget(self.training)
@@ -147,36 +169,76 @@ class Model(Page):
                 pane.box.addWidget(button("Mở ảnh ở kích thước gốc", lambda img=image, label=title: self.enlarge(img, label), "expand"))
             figures.addTab(pane, title)
         training.box.addWidget(text("Ảnh lưu khi huấn luyện. Độ quan trọng toàn mô hình khác với đóng góp TreeSHAP cho một dự đoán.", "muted", True))
+        sources = Card("Nguồn đánh giá")
+        self.eval_sources = text("Đang đọc nguồn đánh giá…", "muted", True)
+        self.eval_sources.setTextFormat(Qt.TextFormat.PlainText)
+        sources.box.addWidget(self.eval_sources)
+        evaluation.box.addWidget(sources)
         evaluation.box.addWidget(training)
         self.awid = EvaluationCard("AWID Test · bản sao dùng để đánh giá")
         self.holdout = EvaluationCard("AWID 2 · tập kiểm thử tách khi tiền xử lý", cached_split=True)
         evaluation.box.addWidget(self.awid)
         evaluation.box.addWidget(self.holdout)
-        evaluation.box.addWidget(text(
+        measures = text(
             "Precision đo tỷ lệ đúng trong các mẫu dự đoán cùng lớp. Recall đo tỷ lệ tìm đúng trong các mẫu thực của lớp. "
-            "Macro-F1 lấy trung bình F1 của bốn lớp. Ma trận có hàng là nhãn thật, cột là dự đoán. "
-            "Mã băm khớp chưa chứng minh bộ dữ liệu độc lập với tập huấn luyện.", "muted", True))
+            "Macro-F1 là trung bình F1 của bốn lớp. Ma trận có hàng là nhãn thật, cột là dự đoán. "
+            "Mã băm khớp chưa chứng minh dữ liệu độc lập với tập huấn luyện.", "muted", True)
+        evaluation.box.addWidget(disclosure("Cách đọc các chỉ số và ma trận", measures))
+        evaluation.box.addWidget(measures)
         other = Card("Tệp có nhãn và đánh giá độc lập")
         other.box.addWidget(text("Để đối chiếu tệp có nhãn, chọn phiên rồi mở Sai số AI. Chờ dữ liệu độc lập. Không suy rộng số đo AWID sang mạng thực tế.", "muted", True))
         other.box.addWidget(button("Chọn phiên đã phân tích", lambda: app.pages["history"].sessions(True), "history"))
         evaluation.box.addWidget(other)
         features = Card("Ánh xạ AWID 2 đã đối chiếu")
         self.query = QLineEdit()
-        self.query.setPlaceholderText("Tìm cột mô hình, chỉ số AWID, tên trường hoặc trường TShark…")
+        self.query.setPlaceholderText("Tìm theo cột mô hình, chỉ số AWID, tên trường hoặc TShark")
+        self.query.setAccessibleName("Tìm đặc trưng")
+        self.query.setClearButtonEnabled(True)
         features.box.addWidget(self.query)
         self.count = text("Đang đọc ánh xạ…", "muted", True)
         features.box.addWidget(self.count)
         self.table = DataTable([("feature", "Cột mô hình"), ("awid_index", "AWID (từ 0)"),
                                 ("awid_field", "Tên trường AWID"), ("tshark_field", "Trường TShark")],
-                               empty="Không có đặc trưng phù hợp.", height=345)
+                               empty="Không có đặc trưng phù hợp.", height=180)
+        self.table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.table.search.hide()
-        features.box.addWidget(self.table)
+        features.box.addWidget(self.table, 1)
         self.features = []
         self.query.textChanged.connect(self.filter)
         self.detail = technical(features.box, "Metadata và SHA-256", 300)
-        schema.box.addWidget(features)
+        schema.box.addWidget(features, 1)
         self.finish()
+        self.feature_card = features
+        self.tabs.currentChanged.connect(self.fit_features)
         self.mapping_loaded = False
+
+    def arrange_status(self, columns):
+        for card in self.status_cards:
+            self.status_grid.removeWidget(card)
+        for index, card in enumerate(self.status_cards):
+            self.status_grid.addWidget(card, index // columns, index % columns)
+        for column in range(2):
+            self.status_grid.setColumnStretch(column, 1 if column < columns else 0)
+
+    def fit_features(self, *_):
+        # Size the table to the room that is actually left below it; a layout
+        # stretch alone left the table short while the page still had space.
+        if self.tabs.currentIndex() != 2 or not self.table.isVisible():
+            return
+        top = self.table.mapTo(self.viewport(), QPoint(0, 0)).y()
+        if top <= 0:
+            return
+        # Leave room for the collapsed metadata row, its spacing and the page margin.
+        reserved = self.detail.parentWidget().sizeHint().height() + 48
+        available = self.viewport().height() - top - reserved
+        self.table.setMinimumHeight(max(160, available))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "status_grid"):
+            self.arrange_status(2 if self.viewport().width() >= 980 else 1)
+        if hasattr(self, "table"):
+            QTimer.singleShot(0, self.fit_features)
 
     def enlarge(self, image, title):
         dialog = QDialog(self)
@@ -213,6 +275,7 @@ class Model(Page):
 
     def info_failed(self, err):
         self.status.setText(f"Chưa xác nhận mô hình Wi-Fi đã nạp. {err}")
+        self.eval_sources.setText("Chưa đọc được thông tin mô hình. Không có nguồn đánh giá nào được xác nhận.")
         self.training.setText("Chưa đọc được metadata. Vẫn có thể mở ảnh đã lưu.")
         for section in (self.awid, self.holdout):
             section.status.setText("Chưa có thông tin mô hình để kiểm tra nguồn báo cáo.")
@@ -235,12 +298,22 @@ class Model(Page):
         checksum = (info.get("checksums") or {}).get("wifi_ids_lgbm.pkl")
         version = f"SHA-256 {checksum[:12]}…" if checksum else "Không có thông tin phiên bản"
         state = "Đã nạp" if self.loaded else "Chưa nạp"
-        self.status.setText(f"{state} · {info.get('algorithm') or '—'} · {version}")
+        self.status.setText(f"{state} · {version}")
+        self.status.setToolTip(info.get("algorithm") or "")
         classes = info.get("classes") or []
         self.inputs.setText(f"{number((info.get('schema') or {}).get('count'))} trường đầu vào  ·  {len(classes) or '—'} lớp  ·  "
-                            f"{number(info.get('runtime_cpu_threads'))} luồng CPU\n"
-                            "Số trường đầu vào là kích thước vector. Mỗi mẫu có thể chỉ quan sát được một phần.")
-        self.categories.setText("\n".join(f"{entry['class_id']}   {PLAIN_LABELS.get(entry['label'], '—')} ({entry['label'].title()})" for entry in classes))
+                            f"{number(info.get('runtime_cpu_threads'))} luồng CPU")
+        while self.class_grid.count():
+            self.class_grid.takeAt(0).widget().deleteLater()
+        self.categories.setVisible(bool(classes))
+        if classes:
+            for column, title in enumerate(("Mã lớp", "Nhóm dự đoán", "Nhãn kỹ thuật")):
+                self.class_grid.addWidget(text(title, "muted"), 0, column)
+            for index, entry in enumerate(classes, 1):
+                label = entry["label"]
+                self.class_grid.addWidget(text(entry["class_id"], "muted"), index, 0)
+                self.class_grid.addWidget(text(PLAIN_LABELS.get(label, "—")), index, 1)
+                self.class_grid.addWidget(text(label.title()), index, 2)
         self.detail.set(info)
         recorded = info.get("recorded_training_metadata") or {}
         def score(key):
@@ -250,3 +323,9 @@ class Model(Page):
                               f"Accuracy {score('last_accuracy')} · Macro-F1 {score('last_macro_f1')} · Metadata không ghi số mẫu đánh giá.")
         self.awid.display(benchmark)
         self.holdout.display(holdout)
+        self.eval_sources.setText("\n".join((
+            "Huấn luyện · số liệu lịch sử trong metadata, không phải kiểm chứng độc lập.",
+            "AWID Test · " + ("có báo cáo khớp SHA-256 của cả hai tệp." if benchmark else "chưa có báo cáo hợp lệ."),
+            "AWID 2 giữ lại · " + ("có báo cáo khớp SHA-256 của cả hai tệp." if holdout else "chưa có báo cáo hợp lệ."),
+            "Dữ liệu độc lập · Chờ dữ liệu độc lập.",
+        )))

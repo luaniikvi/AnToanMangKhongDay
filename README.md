@@ -12,7 +12,9 @@ Trên desktop, bắt đầu ở **Tổng quan**. Bấm **AI đánh dấu** để
 
 Trên Windows dùng `start.bat`. Trên Kali dùng `.venv/bin/python -B scripts/desktop.py` hoặc `.venv/bin/python -B scripts/serve.py --open-browser`. Chỉ chạy một dịch vụ cho mỗi thư mục dữ liệu. Xem [cài đặt](HUONG_DAN_CHAY.md) và [kịch bản trình diễn ngoại tuyến](DEMO_GUIDE.md).
 
-Mở **Phân tích tệp**, chọn hoặc kéo thả CSV, PCAP hay PCAPNG. Xem **Kiểm tra tương thích** và **Xem chi tiết đặc trưng** rồi bấm **Bắt đầu phân tích**. Ứng dụng tự nhận diện CSV và sắp đúng 75 đầu vào. Xem [quy tắc nhập và giới hạn](FILE_ANALYSIS.md). Chọn phiên trong **Lưu lượng mạng** để tra gói, luồng, DNS, ARP, thiết bị, liên kết, cảnh báo và nhóm sự kiện. Mở **Bảo mật Wi-Fi và phạm vi giải mã** để xem SSID, BSSID, AKM, cipher, PMF và khuyến nghị. Chỉ dùng khóa TK hợp lệ của đúng cặp AP và thiết bị thử nghiệm cho một tệp ngoại tuyến trên Linux.
+Mở **Phân tích tệp**, chọn hoặc kéo thả CSV, PCAP hay PCAPNG. Xem **Kiểm tra tương thích** và **Bảng đặc trưng** rồi bấm **Bắt đầu phân tích**. Ứng dụng tự nhận diện CSV và sắp đúng 75 đầu vào. Xem [quy tắc nhập và giới hạn](FILE_ANALYSIS.md). Chọn phiên trong **Lưu lượng mạng** để tra gói, luồng, DNS, ARP, thiết bị, liên kết, cảnh báo và nhóm sự kiện. Mở **Bảo mật Wi-Fi** để xem SSID, BSSID, AKM, cipher, PMF và khuyến nghị. Chỉ dùng khóa TK hợp lệ của đúng cặp AP và thiết bị thử nghiệm cho một tệp ngoại tuyến trên Linux.
+
+Trong **Lịch sử dự đoán** và **Cảnh báo**, ô tìm kiếm đầu trang áp dụng cho toàn bộ kết quả còn lưu. Chọn nguồn, nhãn hoặc trạng thái để lọc ngay. Mở **Thời gian và lọc trong trang** để giới hạn ngày giờ. Nhấn **Ctrl+F** để tìm riêng trong các dòng đã tải. Khi thu gọn, dòng **Lọc thêm · đang dùng** cho biết vẫn có điều kiện bổ sung.
 
 Để trình chiếu, chọn **Đưa mẫu vào báo cáo** trong hộp thoại giải thích, đối chiếu phiên và nguồn tại **Báo cáo**, rồi chọn **Tóm tắt AI**. Tùy chọn ẩn tên tệp và định danh mạng giữ lại mã phiên và thời gian. Phiên chỉ có TCP/IP dùng **Tóm tắt mạng**.
 

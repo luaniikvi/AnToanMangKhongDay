@@ -35,6 +35,19 @@ from .capture_diagnostics import CaptureDiagnostics
 from .errors import ServiceError
 
 
+def visibility_note(network):
+    wifi = network.get("wireless", {})
+    hidden = wifi.get("protected", 0) - wifi.get("already_readable", 0) - wifi.get("decrypted", 0)
+    layers = network.get("layers", {})
+    if network.get("source_ips") or network.get("destination_ips"):
+        note = f"Đã đọc IP · TCP {layers.get('TCP', 0)} · UDP {layers.get('UDP', 0)} · DNS {layers.get('DNS', 0)} gói."
+    else:
+        note = "Chưa đọc được gói IP để phân tích TCP/UDP và DNS."
+    if hidden > 0:
+        note += f" Có {hidden} khung dữ liệu được mã hóa chưa đọc được nội dung."
+    return note
+
+
 def initial(mode):
     return {'mode': mode, 'implemented': True, 'status': 'idle', 'active': False, 'session_id': None,
             'capture_verified': False, 'packet_rate': None, 'processed_samples': 0, 'last_prediction': None,
@@ -177,6 +190,12 @@ class Streaming:
                                            sink=NetworkSink(self.db, key, self._cancel))
             if mode == 'live':
                 capability = self.diagnostics.capabilities(options['interface_id'], refresh=True, cancel=self._stop)
+                if options.get("usb_monitor_only"):
+                    from ..core.wifi_connection import linux_radios
+                    from .capture_diagnostics import command
+                    radio = linux_radios(command).get(capability["name"], {})
+                    if not radio.get("usb") or radio.get("mode") != "monitor":
+                        raise ServiceError("usb_monitor_required", "Hãy đọc lại thiết bị và chọn USB Wi-Fi ở Monitor.", 409)
                 if self._session.mode == "network":
                     capability = {**capability, "blockers":capability.get("network_blockers", capability["blockers"])}
                 summary['capture_start_diagnostics'] = capability
@@ -199,6 +218,10 @@ class Streaming:
             if self._cancel.is_set(): raise AnalysisError('cancelled', 'Replay/Live was stopped before complete analysis')
             self._session.flush(final=True)
             summary.update(self._session.snapshot())
+            if summary.get('continuous_live'):
+                summary['retained_vectors'] = self._retained
+            if not summary['samples'] and summary.get('stop_reason') == 'user_stop':
+                raise AnalysisError('cancelled', 'Đã dừng trước khi nhận được gói đầu tiên.')
             if not summary['samples']: raise AnalysisError('no_observed_traffic' if mode == 'live' else 'empty_capture', 'No verified packets observed; channel/driver/hardware cause is not assumed')
             status = 'complete'
         except Exception as exc:
@@ -280,18 +303,38 @@ class Streaming:
         last_rate_at = started; last_count = 0
         packets = []; pending_bytes = 24; batch_at = started
         ended_by_limit = False
+        duration = options.get('duration_seconds')
+        summary['continuous_live'] = duration is None
+        recorded_packets = 0
+        recording_full = False
+
+        def record(block):
+            # DumpcapPump supplies a header, then one complete PCAP record at a time.
+            nonlocal recorded_packets, recording_full
+            if recording_full:
+                return
+            if archive.written + len(block) > archive.reserved:
+                recording_full = True
+                self._update('live', recording_note='Tệp PCAP đã đầy. Giám sát vẫn tiếp tục, các gói sau không được lưu vào tệp.')
+                return
+            is_packet = archive.written > 0
+            self.storage.append(archive, block)
+            recorded_packets += int(is_packet)
+
         request_monitor = options['monitor_mode'] and capability.get('current_mode') != 'monitor'
         try:
             if options['record_capture']:
                 archive = self.storage.acquire('pending.pcap', 'pcap', None)
             args = [capability['tools']['dumpcap'], '-i', capability['name'], '-F', 'pcap', '-q', '-s', '262144', '-B', '4',
-                    '-a', 'duration:'+str(options['duration_seconds']), '-w', '-']
+                    '-w', '-']
+            if duration is not None:
+                args.extend(['-a', 'duration:'+str(duration)])
             if self._session.mode != "network":
                 args.extend(["-f", "wlan host " + options["network_bssid"]])
             else:
                 args.append("-p")  # Managed capture does not request promiscuous mode.
             if request_monitor: args.insert(3, '-I')
-            pump = self.pump_factory(args, self.config, on_record=(lambda block: self.storage.append(archive, block)) if archive else None)
+            pump = self.pump_factory(args, self.config, on_record=record if archive else None)
             if self._stop.is_set(): raise AnalysisError('cancelled', 'Stopped before activating the capture adapter')
             pump.start()
             summary['capture_started_at'] = datetime.now().astimezone().isoformat(timespec='milliseconds')
@@ -299,7 +342,7 @@ class Streaming:
             with self._lock: self._pump = pump
             summary['live_capture_performed'] = True
             while True:
-                if self._stop.is_set() or time.monotonic()-started >= options['duration_seconds']:
+                if self._stop.is_set() or (duration is not None and time.monotonic()-started >= duration):
                     ended_by_limit = not self._stop.is_set()
                     pump.stop()
                 try:
@@ -320,7 +363,7 @@ class Streaming:
                                  rate_sampled_at=now(), dropped_packets=evidence['queue']['dropped_packets'], queue=evidence['queue'])
                     last_rate_at, last_count = now_mono, pump.captured
                     self._publish('live')
-                if not pump.captured and now_mono-started >= self.config.live_no_traffic_seconds:
+                if duration is not None and not pump.captured and now_mono-started >= self.config.live_no_traffic_seconds:
                     raise AnalysisError('no_observed_traffic', 'No frames observed within the startup timeout. Wrong channel, quiet traffic and hardware/driver causes remain unconfirmed.')
                 if pump.done.is_set() and pump.queue.stats()['items'] == 0: break
             if packets: self._live_batch(key, pump.header, packets, options, summary)
@@ -339,14 +382,17 @@ class Streaming:
                 raise AnalysisError('capture_process_failed', 'Dumpcap failed: '+pump.evidence()['stderr'])
             summary['capture_evidence'] = pump.evidence()
             summary['stop_reason'] = 'user_stop' if self._stop.is_set() else 'duration_limit' if ended_by_limit else 'capture_process_eof'
-            if archive and summary['samples'] and not self._cancel.is_set():
+            if archive:
+                summary.update(recorded_packets=recorded_packets, recording_full=recording_full)
+            if archive and recorded_packets and summary['samples'] and not self._cancel.is_set():
                 self.storage.finish(archive)
                 recording = self.recordings.register(archive, 'application_live_capture', {'capture_job_id': key,
                     'capture_started_at': summary['capture_started_at'],
                     'network_scope_bssid': options['network_bssid'],
                     'network_observation': summary.get('network_observation'),
-                    'capture_path_verified': True, 'decoded_samples': summary['samples'], 'capture_packets': pump.captured,
-                    'decoded_80211_verified': summary.get('wireless_samples') == pump.captured and pump.queue.stats()['dropped_packets'] == 0,
+                    'capture_path_verified': True, 'decoded_samples': None if recording_full else summary['samples'],
+                    'capture_packets': recorded_packets, 'recording_full': recording_full,
+                    'decoded_80211_verified': not recording_full and summary.get('wireless_samples') == pump.captured and pump.queue.stats()['dropped_packets'] == 0,
                     'queue_dropped_packets': pump.queue.stats()['dropped_packets']})
                 summary['source'] = recording['filename']
                 summary['recording_id'] = recording['id']
@@ -410,7 +456,8 @@ class Streaming:
                     selected = packets[offset:offset+n]
                     self._infer('live', key, chunk.frame, chunk.source_rows, chunk.source_timestamps, summary,
                                 observed_at=[p.arrived for p in selected], frames=chunk.frames)
-                    self._update('live', capture_verified=True, status='running' if not self._stop.is_set() else 'stopping')
+                    self._update('live', visibility_note=visibility_note(summary['network']),
+                                 capture_verified=True, status='running' if not self._stop.is_set() else 'stopping')
                     offset += n
         finally: self.storage.discard(lease)
 

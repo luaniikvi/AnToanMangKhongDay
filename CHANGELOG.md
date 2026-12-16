@@ -1,5 +1,15 @@
 # Thay đổi phiên bản 0.8.0
 
+## Tinh gọn chín màn hình Qt · 16/12/2026
+
+Đợt chỉnh giao diện trên nền `b9c583d` giữ nguyên trình khởi chạy, API, cách suy luận và định dạng xuất.
+
+- Thu gọn các chỉ số và biểu đồ Tổng quan. Nền bảng chỉ nhấn mạnh dòng được chọn. Màu của nhãn biểu thị trạng thái.
+- Gộp chọn tệp và kéo thả. Chuyển các lưu ý dài vào phần mở rộng, đặt nút giải thích ngay cạnh bảng, căn thẳng cột điểm và đóng góp TreeSHAP.
+- Rút gọn biểu mẫu Giám sát và Phát lại. Trang Lưu lượng mạng mở thẳng bảng, có thể bật biểu đồ của cùng phiên.
+- Lọc Lịch sử và Cảnh báo ngay khi chọn điều kiện. **Ctrl+F** chỉ tìm trong trang. Ẩn biểu mẫu xử lý khi chưa chọn dòng và tách thông báo tự động khỏi ghi chú người dùng.
+- Hiển thị mã và nhãn lớp theo cột. Báo cáo thu gọn các thao tác chưa dùng. Cài đặt tách ba thẻ và chỉ hiện nút lưu, hủy khi có thay đổi.
+
 ## Nâng cấp desktop trong thư mục làm việc ngày 16/12/2026
 
 Mốc đối chiếu của đợt này là `1f55f0b`. Giữ nguyên số phiên bản và hai pickle. [Bảng bàn giao](DESKTOP_HANDOVER.md) liệt kê các tệp theo từng trang và bằng chứng cục bộ.
