@@ -14,6 +14,7 @@ import threading
 import time
 
 from .analysis_errors import AnalysisError
+from .capture_file import SUPPORTED_LINK_TYPES
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +101,7 @@ class DumpcapPump:
             endian, divisor = magics[header[:4]]
             major, minor, _, _, snaplen, link = struct.unpack(endian+'HHiIII', header[4:])
             if (major, minor) != (2, 4) or not 1 <= snaplen <= 262144: raise AnalysisError('capture_format', 'Invalid capture header')
-            if link & 0xffff not in (105, 127): raise AnalysisError('wrong_link_type', f'Capture emitted link type {link & 0xffff}, not 802.11/Radiotap; Ethernet is refused')
+            if link & 0xffff not in SUPPORTED_LINK_TYPES: raise AnalysisError('wrong_link_type', f'Capture emitted link type {link & 0xffff} outside the supported link types')
             self.header = header
             if self.on_record: self.on_record(header)
             while not self.stop_requested.is_set():

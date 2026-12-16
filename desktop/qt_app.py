@@ -343,6 +343,10 @@ class SentinelWindow(QMainWindow):
         self.pages["alerts"].discard_sessions(keys)
         self.pages["reports"].discard_sessions(keys)
         self.pages["live"].refresh()
+        network = self.pages["network"]
+        if network.job_id in keys:
+            network.job_id = None
+            network.reset()
 
     def navigate(self, key):
         previous = self.page
@@ -416,7 +420,7 @@ class SentinelWindow(QMainWindow):
         style = "color:" + self.colors["good" if healthy else "warn"]
         if self.connection.styleSheet() != style:
             self.connection.setStyleSheet(style)
-        self.ai.setText("AI sẵn sàng" if value.get("model_loaded") else "AI chưa sẵn sàng")
+        self.ai.setText("AI Wi-Fi sẵn sàng" if value.get("model_loaded") else "AI Wi-Fi chưa sẵn sàng")
         if self.page == "settings":
             self.pages["settings"].update_health()
 

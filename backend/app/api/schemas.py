@@ -96,10 +96,12 @@ class ReportCreate(Body):
     job_id: UUID
     scope: ReportScope = "retained_detections"
     format: ReportFormat = 'csv'
-    layout: Literal['technical','summary'] = 'technical'
+    layout: Literal['technical','summary','analysis'] = 'technical'
 
     @model_validator(mode='after')
     def pdf_summary(self):
+        if self.layout == 'analysis' and (self.format != 'csv' or self.scope != 'retained_detections'):
+            raise ValueError('CSV dữ liệu phân tích yêu cầu CSV và phạm vi mẫu phân tích.')
         if self.layout == 'summary' and (self.format == 'pdf' or self.scope != 'retained_detections'):
             raise ValueError('Readable summary requires CSV or XLSX and retained_detections scope')
         if self.format == 'pdf' and self.scope != 'threat_events':
@@ -108,10 +110,11 @@ class ReportCreate(Body):
 
 
 class CaptureStart(Body):
+    analysis_mode: Literal["auto", "network", "wireless"] = "auto"
     interface_id: Annotated[str, Field(pattern=r'^[0-9a-f]{24}$')]
-    network_bssid: Annotated[str, Field(pattern=r'^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')]
+    network_bssid: Annotated[str, Field(pattern=r'^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')] | None = None
     authorized: StrictBool
-    monitor_mode_ack: StrictBool
+    monitor_mode_ack: StrictBool = False
     monitor_mode: StrictBool = True
     record_capture: StrictBool = False
     frequency_mhz: Annotated[StrictInt, Field(ge=2300, le=7125)] | None = None
@@ -119,7 +122,13 @@ class CaptureStart(Body):
 
     @model_validator(mode='after')
     def explicit_start_scope(self):
-        if not self.authorized or not self.monitor_mode_ack:
+        if not self.authorized:
+            raise ValueError('Cần xác nhận quyền giám sát.')
+        if self.analysis_mode == "network":
+            if self.monitor_mode or self.network_bssid or self.frequency_mhz:
+                raise ValueError('Chế độ mạng yêu cầu monitor_mode=false, không đặt BSSID hoặc tần số.')
+            return self
+        if not self.network_bssid or not self.monitor_mode_ack:
             raise ValueError('Start requires authorization for the network and acknowledgement that monitor mode may disconnect this adapter')
         if int(self.network_bssid[:2], 16) & 1:
             raise ValueError('Use a specific unicast network BSSID, not broadcast/multicast')

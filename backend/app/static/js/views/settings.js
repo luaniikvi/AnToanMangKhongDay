@@ -1,3 +1,4 @@
+import {detectorForm} from './detectors.js';
 import {put} from '../api.js';
 import {el, pageHeader, button, panel, field, select, notice, detail, bytes, number, showError, toast} from '../ui.js';
 
@@ -39,6 +40,7 @@ export function mount(app, root, ctx) {
     resources.append(el('div', {class: 'settings-info'}, detail('CSV tối đa / file', bytes(limits.csv_upload_bytes)), detail('Capture tối đa / file', bytes(limits.capture_upload_bytes)),
       detail('Chi tiết giữ lại / phiên', number(limits.retained_detections_per_job)), detail('Số phiên tối đa', number(limits.history_jobs)), detail('Tuổi lưu mục tiêu', number(limits.history_days) + ' ngày'), detail('Worker / CPU inference', `${limits.analysis_workers} / ${limits.inference_cpu_threads}`)));
     content.replaceChildren(el('div', {class: 'grid-2'}, panel('Tùy chọn vận hành', 'Thiết lập có hiệu lực từ các phiên mới', el('div', {class: 'panel-body'}, form)), panel('Tài nguyên & giới hạn', 'Giới hạn backend · chỉ đọc', resources)));
+    content.append(detectorForm(await ctx.get('/api/network/config'),ctx));
     initialized = true;
   };
 }

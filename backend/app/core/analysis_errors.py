@@ -3,6 +3,9 @@
 from .errors import InputValidationError
 
 
+UNSUPPORTED_FILE = "Định dạng không được hỗ trợ. Vui lòng chọn file CSV, PCAP hoặc PCAPNG."
+
+
 class AnalysisError(InputValidationError):
     """Invalid input, cancellation, incompatibility or a bounded resource limit."""
 

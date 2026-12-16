@@ -3,6 +3,8 @@
 import http.client
 import json
 import os
+import re
+import socket
 import tempfile
 import threading
 import uuid
@@ -16,6 +18,35 @@ class ApiError(Exception):
     def __init__(self, message, code="desktop_request", status=None):
         super().__init__(message)
         self.code, self.status = code, status
+
+
+class UploadProgress:
+    """Link the Qt cancel button to the current upload and response wait."""
+
+    def __init__(self):
+        self.sent = 0
+        self.size = 0
+        self.cancelled = threading.Event()
+        self.connection = None
+
+    def cancel(self):
+        self.cancelled.set()
+        sock = getattr(self.connection, "sock", None)
+        if sock:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # The worker may already have closed the connection.
+
+    def blocks(self, handle, size):
+        while self.sent < size:
+            if self.cancelled.is_set():
+                raise ApiError("Đã hủy tải file.", "cancelled")
+            data = handle.read(min(256 * 1024, size - self.sent))
+            if not data:
+                raise ApiError("File đã thay đổi trong khi tải. Vui lòng chọn lại.", "input_changed")
+            yield data
+            self.sent += len(data)
 
 
 class LocalClient:
@@ -47,21 +78,36 @@ class LocalClient:
             raise ApiError(detail, error.get("code", "desktop_request"), status)
         return value
 
-    def request(self, method, path, body=None, *, params=None, upload=None, max_upload=None):
+    def request(self, method, path, body=None, *, params=None, upload=None, max_upload=None,
+                session_token=None, transfer=None):
         path = self._path(path, params)
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=240 if upload is not None or (method == "POST" and path in ("/api/reports", "/api/analysis/jobs/delete")) else 30)
         handle = None
         try:
             headers = {"Accept": "application/json"}
+            if session_token:
+                endpoint = path.split("?")[0]
+                if method != "POST" or not (
+                    (upload is not None and endpoint == "/api/analyze/pcap")
+                    or re.fullmatch(r"/api/analysis/preview/[0-9a-f]{32}/start", endpoint)
+                ):
+                    raise ValueError("Khóa phiên chỉ dùng cho bản ghi Wi-Fi.")
+                headers["X-Session-Token"] = session_token
             if upload is not None:
                 source = Path(upload)
                 size = source.stat().st_size
                 if not source.is_file() or size <= 0:
-                    raise ValueError("Chọn file có dữ liệu")
+                    raise ValueError("File trống hoặc không còn tồn tại. Hãy chọn file có dữ liệu.")
                 if max_upload is not None and size > max_upload:
-                    raise ValueError("File vượt giới hạn dung lượng của ứng dụng")
+                    raise ValueError(f"File vượt giới hạn {max_upload / MIB:g} MiB. Hãy chọn file nhỏ hơn.")
                 handle = source.open("rb")
                 data = handle
+                if transfer is not None:
+                    transfer.connection = conn
+                    transfer.size = size
+                    if transfer.cancelled.is_set():
+                        raise ApiError("Đã hủy tải file.", "cancelled")
+                    data = transfer.blocks(handle, size)
                 headers.update({"Content-Type": "application/octet-stream", "Content-Length": str(size)})
             else:
                 data = None if body is None else json.dumps(body, allow_nan=False).encode("utf-8")
@@ -74,6 +120,8 @@ class LocalClient:
                 raise ApiError("Phản hồi vượt giới hạn; thu hẹp bộ lọc hoặc số dòng")
             return self._decode(raw, response.status)
         finally:
+            if transfer is not None:
+                transfer.connection = None
             if handle:
                 handle.close()
             conn.close()

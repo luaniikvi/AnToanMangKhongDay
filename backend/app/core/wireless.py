@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import math
-from .frame_view import MAC
+from .frame_view import MAC, saved_frame
 
 # Keep optional review code dormant in the AI-focused desktop and local API.
 ENABLE_AP_REVIEW = False
@@ -61,7 +61,7 @@ def overview(cache, job, records, alert_times, profiles, query='', kind=None, of
     query = query.casefold()
     for record in records:
         source = record['source_row']
-        _, f = cache.get(job, source)
+        f = cache.get(job, source)[1] or saved_frame(record)
         if not f:
             continue
         observed += 1

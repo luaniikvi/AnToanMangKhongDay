@@ -13,14 +13,20 @@ import anyio
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from file_manager import MODEL_PATH
 from .api.guard import LocalGuard
+from .api.network import router as network_router
+from .core.session_key import SessionKeys
+from .core.network_ai import get_network_model
 from .api.presentation import router as presentation_router
 from .core import wireless as wireless_views
 from .api.schemas import DeleteSessions, AlertCreate, AlertStatus, AlertUpdate, AlertOrigin, EvidenceStatus, CaptureStart, JobStatus, Mode, PredictionStatus, ReplayStart, ReportCreate, ReportFormat, ReportScope, Settings, Severity, StreamStop
 from .core.analysis_errors import AnalysisError
+from .core.errors import PredictionError
 from .core.evaluation import cached_evaluation
 from .core.inference import get_inference_engine
 from .database.store import Store
@@ -28,13 +34,17 @@ from .server_config import ServerConfig
 from .services.errors import ServiceError
 from .services.events import EventHub, wire
 from .services.jobs import JobManager
+from .services.previews import Previews
+from .core.file_preview import inspect_upload
+from .core.analysis_types import check_cancel
+from .core.file_analysis import _input_hash
 from .services.process_lock import ProcessLock
 from .services.reports import Reports
 from .services.report_summary import report_identity
 from .services.pdf_report import capabilities as report_capabilities
 from .services.defense import catalogue as playbook_catalogue, playbook, recommendations
 from .core.threat_policy import policy_info
-from .services.storage import SessionDeletion, Storage
+from .services.storage import SessionDeletion, Storage, validate_filename
 from .services.recordings import Recordings
 from .services.streaming import Streaming
 
@@ -61,6 +71,8 @@ class Runtime:
     def __init__(self, config, engine):
         self.config, self.engine = config, engine
         self.db = Store(config)
+        self.keys = SessionKeys()
+        self.previews = Previews(self)
         self.storage = None
         self.jobs = None
         self.events = EventHub(config)
@@ -121,6 +133,7 @@ class Runtime:
             while True:
                 await asyncio.sleep(30)
                 try:
+                    await self.previews.expire()
                     await self.work(self.deletion.retry_cleanup)
                     result = await self.work(self.db.write, "maintenance")
                     if result["pruned_jobs"]:
@@ -180,11 +193,17 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
             runtime.streaming = Streaming(config, runtime.engine, runtime.db, runtime.storage, runtime.jobs, runtime.recordings, runtime.events)
             info = await runtime.work(runtime.engine.model_info)
             await runtime.work(runtime.db.write, "model", {"checksum": info["checksums"]["wifi_ids_lgbm.pkl"], "info": info})
+            network_info = await runtime.work(lambda: get_network_model().status())
+            if network_info.get("ready"):
+                await runtime.work(runtime.db.write, "model", {"checksum": network_info["model_checksum"],
+                    "info": {k:v for k,v in network_info.items() if k != "evaluation"}})
             runtime.events.start()
             runtime.maintenance_task = asyncio.create_task(runtime.maintenance(), name="database-maintenance")
             app.state.runtime = runtime
             yield
         finally:
+            runtime.keys.close()
+            await runtime.previews.expire(all_entries=True)
             if runtime.maintenance_task is not None:
                 runtime.maintenance_task.cancel()
                 await runtime.maintenance_task
@@ -203,13 +222,14 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
                         if acquired: await runtime.work(lock.close)
 
     # No CDN-backed Swagger/ReDoc UI in this local-first API-only phase.
-    app = FastAPI(title="WiFi Sentinel AI", version="0.7.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="WiFi Sentinel AI", version="0.8.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(CORSMiddleware, allow_origins=list(config.origins), allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Content-Type"], expose_headers=["Content-Disposition"])
     app.add_middleware(LocalGuard, config=config)
     static_root = Path(__file__).with_name("static")
     app.mount("/static", StaticFiles(directory=static_root), name="static")
     app.include_router(presentation_router)
+    app.include_router(network_router)
 
     @app.exception_handler(ServiceError)
     async def service_error(request, exc):
@@ -221,6 +241,8 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
+        if request.url.path == "/api/network/keys":
+            return JSONResponse({"error":{"code":"key_format","message":"Kiểm tra phạm vi và định dạng khóa phiên TK."}}, status_code=422)
         details = [{"loc": list(error["loc"]), "message": error["msg"][:256], "type": error["type"]} for error in exc.errors()[:10]]
         return JSONResponse({"error": {"code": "validation_error", "message": "Request validation failed", "details": details}}, status_code=422)
 
@@ -267,34 +289,81 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         return {"source": "saved_training_metadata", "recorded": info["recorded_training_metadata"],
                 "independent_evaluation_performed": False, "current_network_accuracy": None}
 
-    async def upload(request, filename, kind, layout, *, recording=False):
-        rt = runtime(request)
+    async def receive_file(request, rt, filename, kind, state=None):
         content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
         if content_type not in {"application/octet-stream", "application/vnd.tcpdump.pcap", "application/x-pcapng", "text/csv"}:
-            raise ServiceError("content_type", "Send the raw file body, not JSON or multipart/form-data", 415)
+            # A dropped PDF/ZIP should have the same extension diagnostic with or without a MIME hint.
+            validate_filename(filename, kind)
+            raise ServiceError("content_type", "Gửi trực tiếp nội dung tệp CSV, PCAP hoặc PCAPNG.", 415)
         if request.headers.get("content-encoding", "identity") != "identity":
-            raise ServiceError("content_encoding", "Compressed upload bodies are not accepted", 415)
+            raise ServiceError("content_encoding", "Không nhận nội dung tải lên đã nén. Hãy chọn tệp gốc.", 415)
         declared = int(request.headers["content-length"]) if "content-length" in request.headers else None
-        slot = rt.jobs.reserve()
-        lease = None
+        lease = await rt.work(rt.storage.acquire, filename, kind, declared)
+        stop = asyncio.create_task(state.stopped.wait()) if state else None
         try:
-            lease = await rt.work(rt.storage.acquire, filename, kind, declared)
             stream = request.stream()
             try:
                 async with asyncio.timeout(config.upload_timeout_seconds):
                     while True:
                         try:
-                            chunk = await asyncio.wait_for(anext(stream), timeout=config.upload_idle_seconds)
+                            if stop is None:
+                                chunk = await asyncio.wait_for(anext(stream), timeout=config.upload_idle_seconds)
+                            else:
+                                read = asyncio.create_task(anext(stream))
+                                try:
+                                    done, _ = await asyncio.wait((read, stop), timeout=config.upload_idle_seconds,
+                                                                 return_when=asyncio.FIRST_COMPLETED)
+                                    check_cancel(state.cancel)
+                                    if not done:
+                                        raise asyncio.TimeoutError
+                                    chunk = read.result()
+                                finally:
+                                    read.cancel()
+                                    await asyncio.gather(read, return_exceptions=True)
                         except StopAsyncIteration:
                             break
-                        if chunk: await rt.work(rt.storage.append, lease, chunk)
+                        if chunk:
+                            await rt.work(rt.storage.append, lease, chunk)
             except asyncio.TimeoutError as exc:
-                raise ServiceError("upload_timeout", "Upload exceeded the idle/total timeout; temporary copy discarded", 408) from exc
+                raise ServiceError("upload_timeout", "Tải tệp quá thời gian cho phép. Bản tạm đã được hủy.", 408) from exc
+            except ClientDisconnect as exc:
+                raise ServiceError("upload_disconnected", "Kết nối tải tệp đã đóng.", 400) from exc
             finally:
                 await stream.aclose()
             await rt.work(rt.storage.finish, lease)
+            return lease
+        except BaseException:
+            await rt.work(rt.storage.discard, lease)
+            raise
+        finally:
+            if stop:
+                stop.cancel()
+
+    async def upload(request, filename, kind, layout, *, recording=False, analysis_mode="auto", preview_id=None):
+        rt = runtime(request)
+        slot = rt.jobs.reserve()
+        lease = session_key = None
+        try:
+            if preview_id is None:
+                lease = await receive_file(request, rt, filename, kind)
+            else:
+                state = await rt.previews.claim(preview_id)
+                lease, analysis_mode = state.lease, state.mode
+                kind = "csv" if lease.kind == "csv" else "pcap"
+                try:
+                    checksum = await rt.work(_input_hash, lease.path, state.cancel, lease.written)
+                except (AnalysisError, OSError):
+                    checksum = None
+                if not checksum or checksum != lease.expected_sha256:
+                    raise ServiceError("input_changed", "Tệp đã thay đổi sau khi kiểm tra. Hãy chọn lại tệp.", 409)
             # Once handoff begins, finish it even if the HTTP caller disconnects.
-            task = asyncio.create_task(rt.work(rt.recordings.register, lease) if recording else rt.work(rt.jobs.submit, slot, lease, layout))
+            token = request.headers.get("x-session-token")
+            if token is not None:
+                if recording or kind != "pcap" or analysis_mode != "auto":
+                    raise ServiceError("key_scope", "Khóa chỉ áp dụng cho một tệp capture ngoại tuyến ở chế độ tự động.", 422)
+                session_key = rt.keys.claim(token)
+            task = asyncio.create_task(rt.work(rt.recordings.register, lease) if recording else
+                                       rt.work(rt.jobs.submit, slot, lease, layout, analysis_mode, session_key))
             try:
                 key = await asyncio.shield(task)
             except asyncio.CancelledError:
@@ -307,20 +376,63 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
             return {"id": key, "session_id": key, "mode": "offline", "job_url": f"/api/analysis/jobs/{key}"}
         finally:
             if lease is None or not lease.transferred:
+                if session_key: session_key.close()
                 if lease is not None: await rt.work(rt.storage.discard, lease)
                 rt.jobs.release(slot)
             elif recording: rt.jobs.release(slot)
 
     binary_body = {"requestBody": {"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}}
 
+    @app.post("/api/analysis/preview/{key}", openapi_extra=binary_body)
+    async def preview_file(request: Request, key: UUID, filename: Annotated[str, Query(min_length=1, max_length=200)],
+                           analysis_mode: Literal["auto", "network", "wireless"] = "auto"):
+        rt = runtime(request)
+        kind = "csv" if Path(filename).suffix.lower() == ".csv" else "pcap"
+        state = rt.previews.begin(key.hex, "auto" if kind == "csv" else analysis_mode)
+        try:
+            state.lease = await receive_file(request, rt, filename, kind, state)
+            check_cancel(state.cancel)
+            work = asyncio.create_task(rt.work(inspect_upload, state.lease, rt.engine, config, state.mode, state.cancel))
+            try:
+                while not work.done():
+                    await asyncio.wait((work,), timeout=.2)
+                    if await request.is_disconnected():
+                        state.cancel.set()
+                result = work.result()
+            finally:
+                if not work.done():
+                    state.cancel.set()
+                    await asyncio.gather(work, return_exceptions=True)
+            check_cancel(state.cancel)
+            if result["can_start"]:
+                state.lease.expected_sha256 = result["sha256"]
+                state.deadline = time.monotonic() + rt.previews.ttl
+            return dict(result, id=key.hex, expires_in=rt.previews.ttl if state.deadline else None)
+        finally:
+            if state.deadline is None:
+                if rt.previews.entries.get(key.hex) is state:
+                    rt.previews.entries.pop(key.hex)
+                if state.lease:
+                    await rt.work(rt.storage.discard, state.lease)
+
+    @app.delete("/api/analysis/preview/{key}")
+    async def cancel_preview(request: Request, key: UUID):
+        await runtime(request).previews.discard(key.hex)
+        return {"id": key.hex, "status": "cancelled"}
+
+    @app.post("/api/analysis/preview/{key}/start", status_code=202)
+    async def start_preview(request: Request, key: UUID):
+        return await upload(request, None, None, "auto", preview_id=key.hex)
+
     @app.post("/api/analyze/csv", status_code=202, openapi_extra=binary_body)
     async def analyze_csv(request: Request, filename: Annotated[str, Query(min_length=1, max_length=200)],
-                          csv_layout: Literal["awid", "features"] = "awid"):
-        return await upload(request, filename, "csv", csv_layout)
+                          csv_layout: Literal["awid", "features", "auto"] = "auto"):
+        return await upload(request, filename, "csv", "auto")
 
     @app.post("/api/analyze/pcap", status_code=202, openapi_extra=binary_body)
-    async def analyze_pcap(request: Request, filename: Annotated[str, Query(min_length=1, max_length=200)]):
-        return await upload(request, filename, "pcap", "awid")
+    async def analyze_pcap(request: Request, filename: Annotated[str, Query(min_length=1, max_length=200)],
+                           analysis_mode: Literal["auto","network","wireless"] = "auto"):
+        return await upload(request, filename, "pcap", "awid", analysis_mode=analysis_mode)
 
     @app.post('/api/replay/sources', status_code=201, openapi_extra=binary_body)
     async def add_recorded_source(request: Request, filename: Annotated[str, Query(min_length=1, max_length=200)]):
@@ -427,13 +539,23 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         if row['results_provisional']:
             raise ServiceError('not_final', 'Chờ phiên phân tích hoàn tất.', 409)
         vector, frame = rt.jobs.evidence.get(row['job_id'], row['source_row'])
+        if not frame:
+            frame = await rt.work(rt.db.read, "wireless_observation", {"id": key})
+        if (row["feature_schema_checksum"] != rt.engine.schema.checksum or
+                row["model_checksum"] != rt.engine.model_info()["checksums"].get(Path(MODEL_PATH).name)):
+            return dict(detection=row, frame=frame, explanation=None,
+                        notice="Mô hình hoặc lược đồ đã thay đổi từ khi phân tích phiên.")
+        if vector is None:
+            saved = await rt.work(rt.db.read, "analysis_vectors", {
+                "job_id": row["job_id"], "after": row["source_row"] - 1, "limit": 1})
+            if saved and saved[0][0] == row["source_row"]:
+                vector = saved[0][1]
         result = {'detection': row, 'frame': frame, 'explanation': None}
         if vector is None:
             result['notice'] = 'Không còn đầu vào trong bộ nhớ. Hãy phân tích lại file để xem XAI.'
         elif row['class_id'] is None:
             result['notice'] = 'Không đủ dữ liệu để phân loại.'
         else:
-            from .core.errors import PredictionError
             try:
                 result['explanation'] = await rt.work(rt.engine.explain, vector, row['class_probabilities'])
             except PredictionError as exc:
@@ -479,7 +601,11 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
     @app.get('/api/model/evaluation')
     async def model_evaluation(request: Request, sample: Annotated[int | None, Query(ge=1000, le=575_000)] = 120_000):
         rt = runtime(request)
-        return await rt.work(cached_evaluation, rt.engine, sample=sample)
+        try:
+            return await rt.work(cached_evaluation, rt.engine, sample=sample)
+        except PredictionError as exc:
+            raise ServiceError("evaluation_unavailable",
+                               "Chưa thể đánh giá AWID. Kiểm tra tập kiểm thử đã tiền xử lý và thứ tự 75 đặc trưng.", 409) from exc
 
     @app.get('/api/analysis/jobs/{key}/explanations')
     async def job_explanations(request: Request, key: UUID):

@@ -1,5 +1,8 @@
 """Read-only projections of measured fields. Never used for prediction."""
+import base64
+import json
 import re
+import zlib
 from .awid_mapping import schema_document
 
 # Optional columns. No change to required fields or their scalar conversion.
@@ -63,6 +66,20 @@ def csv_frames(frame, count):
             positions[field] = columns.index(source)
     return tuple(project(dict(zip(positions, row)),capture=False)
                  for row in frame.iloc[:count,list(positions.values())].itertuples(index=False,name=None))
+
+
+def pack_frames(frames):
+    """Only the allowlisted projection, never the original capture or payload."""
+    return [base64.b64encode(zlib.compress(json.dumps(frame, ensure_ascii=False,
+            separators=(",", ":")).encode(), 1)).decode("ascii") if frame else None for frame in frames]
+
+
+def saved_frame(row):
+    if "metadata" not in row.keys() or not row["metadata"]:
+        return {}
+    decoder = zlib.decompressobj()
+    data = decoder.decompress(row["metadata"], 16384)
+    return json.loads(data) if decoder.eof else {}
 
 
 def network_fields(frame):

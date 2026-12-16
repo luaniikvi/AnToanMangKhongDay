@@ -20,6 +20,7 @@ export class Charts {
     Object.assign(chart.options.plugins.tooltip, tooltipColors(css));
     for (const axis of Object.values(chart.options.scales || {})) { if (axis.ticks) axis.ticks.color = muted; if (axis.grid && axis.grid.display !== false) axis.grid.color = border; }
     for (const dataset of chart.data.datasets) {
+      if (chart.config.type === 'bar') dataset.backgroundColor = css.getPropertyValue('--cyan').trim();
       if (chart.config.type === 'line') { dataset.borderColor = css.getPropertyValue('--cyan').trim(); dataset.backgroundColor = css.getPropertyValue('--cyan-soft').trim(); }
       if (chart.config.type === 'doughnut') dataset.backgroundColor = ['--green','--orange','--purple','--red'].map(token => css.getPropertyValue(token).trim());
     }

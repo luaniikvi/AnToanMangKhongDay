@@ -9,6 +9,7 @@ import shutil
 import threading
 import uuid
 
+from ..core.analysis_errors import UNSUPPORTED_FILE
 from ..server_config import ServerConfig
 from .errors import ServiceError
 from .path_safety import linked
@@ -34,7 +35,7 @@ def validate_filename(filename: str, kind: str):
         raise ServiceError("filename", "Use a plain file name without paths or control characters", 422)
     suffix = Path(filename).suffix.lower()
     if suffix not in ({".csv"} if kind == "csv" else {".pcap", ".pcapng"}):
-        raise ServiceError("file_type", "File extension is incompatible with this analysis endpoint", 415)
+        raise ServiceError("file_type", UNSUPPORTED_FILE, 415)
     return "csv" if kind == "csv" else suffix[1:]
 
 
@@ -49,6 +50,7 @@ class UploadLease:
     file: object
     written: int = 0
     transferred: bool = False
+    expected_sha256: str | None = None
 
 
 def publish_capture(source, target):
@@ -85,6 +87,7 @@ class Storage:
         self._lock = threading.RLock()
         self._leases = {}
         self._pins = {}
+        self._downloads = threading.Condition(self._lock)
         for path in (self.uploads, self.captures, self.reports):
             if linked(path): raise ServiceError("storage_path", "Managed storage cannot be a symlink or junction", 503)
             path.mkdir(parents=True, exist_ok=True)
@@ -95,8 +98,10 @@ class Storage:
     def acquire(self, filename: str, kind: str, declared: int | None, *, reserve_bytes=None):
         kind = validate_filename(filename, kind)
         limit = self.config.csv_upload_bytes if kind == "csv" else self.config.capture_upload_bytes
-        if declared is not None and (declared <= 0 or declared > limit):
-            raise ServiceError("upload_limit", f"Upload must contain 1–{limit} bytes", 413)
+        if declared == 0:
+            raise ServiceError("empty_input", "Tệp trống. Hãy chọn tệp có dữ liệu.", 422)
+        if declared is not None and (declared < 0 or declared > limit):
+            raise ServiceError("upload_limit", f"Tệp phải có từ 1 đến {limit} byte. Hãy chọn tệp nhỏ hơn.", 413)
         root = self.uploads if kind == "csv" else self.captures
         budget = self.config.csv_storage_bytes if kind == "csv" else self.config.capture_storage_bytes
         reserve = limit if declared is None else declared
@@ -107,7 +112,7 @@ class Storage:
         with self._lock:
             pending = sum(max(0, item.reserved - item.written) for item in self._leases.values() if item.path.parent == root)
             if file_bytes(root) + pending + reserve > budget:
-                raise ServiceError("upload_quota", "Upload storage is full, including active files and byte reservations", 507)
+                raise ServiceError("upload_quota", "Không đủ chỗ cho bản tạm. Hãy bỏ bớt tệp đang chờ hoặc đợi phiên khác kết thúc.", 507)
             if shutil.disk_usage(root).free < reserve + 1024 * 1024:
                 raise ServiceError("disk_full", "Not enough free disk space for this upload reservation", 507)
             key = uuid.uuid4().hex
@@ -208,10 +213,21 @@ class Storage:
     def unpin(self, path):
         with self._lock:
             count = self._pins.get(path, 0)
-            if count <= 1: self._pins.pop(path, None)
-            else: self._pins[path] = count - 1
+            if count <= 1:
+                self._pins.pop(path, None)
+                self._downloads.notify_all()
+            else:
+                self._pins[path] = count - 1
+
+    def settle_downloads(self, path=None):
+        # The client may receive the last byte just before FileResponse closes
+        # its handle. Wait only before preparing the deletion journal. Existing
+        # pin checks still refuse to remove a file that is being transferred.
+        with self._downloads:
+            self._downloads.wait_for(lambda: not (self._pins if path is None else self._pins.get(path)), timeout=.25)
 
     def remove_report(self, path):
+        self.settle_downloads(path)
         with self._lock:
             if path.parent != self.reports or not re.fullmatch(r"\.sentinel-report-[0-9a-f]{32}\.(csv|pdf|xlsx)", path.name) or linked(path) or linked(path.parent):
                 raise ServiceError("storage_path", "Refusing to remove an unowned report file", 500)
@@ -299,6 +315,7 @@ class SessionDeletion:
         if not self.reports._lock.acquire(blocking=False):
             raise ServiceError("report_busy", "Đang xử lý báo cáo. Hãy thử xóa lại sau.", 409)
         try:
+            self.storage.settle_downloads()
             with self.recordings._lock, self.storage._lock:
                 self.recover()
                 token = uuid.uuid4().hex

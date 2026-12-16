@@ -6,6 +6,7 @@ transaction's WAL plus SHM, including when an external reader pins that WAL.
 Read connections never outlive one short paginated query.
 """
 
+import base64
 from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 import json
@@ -44,7 +45,7 @@ def job_record(row, private=False):
     value["results_provisional"] = value["status"] != "complete"
     value["retention"] = {"policy": "first_n_records", "retained_rows": value["retained_rows"],
                           "total_samples": value["summary"].get("samples"),
-                          "omitted_rows": max(0, value["summary"].get("samples", 0) - value["retained_rows"])}
+                          "omitted_rows": max(0, value["summary"].get("wireless_samples", value["summary"].get("samples", 0)) - value["retained_rows"])}
     return value
 
 
@@ -142,7 +143,7 @@ class Store:
         application = conn.execute("PRAGMA application_id").fetchone()[0]
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         existing = conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
-        if existing and (application != APP_ID or version not in (1, 2, 3, 4)):
+        if existing and (application != APP_ID or version not in (1, 2, 3, 4, 5)):
             conn.close()
             raise ServiceError("database_schema", "Refusing an unknown database/schema; existing data is not overwritten", 503)
         if not existing:
@@ -277,6 +278,21 @@ class Store:
         return removed
 
     def _operation(self, conn, op, data):
+        if op == "rename":
+            changed = conn.execute("UPDATE analysis_sessions SET name=? WHERE id=? AND finished_at IS NOT NULL",
+                                   (data["name"], data["id"]))
+            if not changed.rowcount:
+                raise ServiceError("session_state", "Chỉ đổi tên phiên đã kết thúc.", 409)
+            return data
+        if op == "network_config":
+            conn.execute("INSERT OR REPLACE INTO network_config VALUES (1,?)", (encode(data),))
+            return data
+        if op == "network_batch":
+            from .network import insert_rows
+            if not conn.execute("SELECT 1 FROM analysis_jobs WHERE id=? AND status='running'", (data["id"],)).fetchone():
+                raise ServiceError("job_state", "Phiên đã kết thúc.", 409)
+            insert_rows(conn, data["id"], data["kind"], data["start"], data["rows"], encode)
+            return True
         if op == 'approved_aps':
             conn.execute('INSERT OR REPLACE INTO approved_aps VALUES (1,?)', (encode(data),))
             return data
@@ -294,6 +310,8 @@ class Store:
             error = encode({"code": "server_interrupted", "message": "Server stopped before this job completed; no automatic restart"})
             conn.execute("UPDATE alerts SET evidence_status='invalidated',invalidation_reason='server_interrupted',updated_at=? WHERE job_id IN (SELECT id FROM analysis_jobs WHERE status IN ('queued','running'))", (timestamp,))
             conn.execute("DELETE FROM threat_state")
+            for table in ("awid_vectors", "network_records"):
+                conn.execute(f"DELETE FROM {table} WHERE job_id IN (SELECT id FROM analysis_jobs WHERE status IN ('queued','running'))")
             conn.execute("DELETE FROM detections WHERE job_id IN (SELECT id FROM analysis_jobs WHERE status IN ('queued','running'))")
             conn.execute("UPDATE analysis_jobs SET status='failed',finished_at=?,error_json=?,retained_rows=0 WHERE status IN ('queued','running')", (timestamp, error))
             conn.execute("UPDATE analysis_sessions SET finished_at=? WHERE finished_at IS NULL", (timestamp,))
@@ -328,6 +346,8 @@ class Store:
             self._prune(conn, needed_rows=min(len(incoming), self.config.max_detections_per_job - row["retained_rows"]))
             count = conn.execute("SELECT count(*) FROM detections").fetchone()[0]
             available = max(0, min(self.config.max_detections_per_job - row["retained_rows"], self.config.history_max_rows - count))
+            from .network import save_vectors
+            save_vectors(conn, data["id"], incoming, data.get("vectors"))
             records = incoming[:available]
             if len(records) > 512: raise ServiceError("database_request_limit", "At most 512 records per transaction", 413)
             conn.executemany("""INSERT INTO detections(job_id,source_row,source_timestamp,timestamp,mode,class_id,
@@ -343,6 +363,13 @@ class Store:
             for record, (bssid, ssid, _) in zip(incoming, networks):
                 record["bssid"], record["ssid"] = bssid, ssid
             save_networks(conn, data["id"], records, networks)
+            frames = data.get("frames") or []
+            if frames and len(frames) != len(incoming):
+                raise ServiceError("frame_alignment", "Số khung và số vector không khớp.", 422)
+            conn.executemany("""INSERT INTO wireless_observations(detection_id,metadata)
+                                SELECT id,? FROM detections WHERE job_id=? AND source_row=?""",
+                             ((base64.b64decode(frame), data["id"], rec["source_row"])
+                              for rec, frame in zip(records, frames) if frame))
             scope = (data.get('summary') or {}).get('network_observation')
             if scope and not row['retained_rows']:
                 save_networks(conn, data["id"], [], [(scope['bssid'], scope['ssid'], True)])
@@ -351,7 +378,7 @@ class Store:
             if data.get('summary') is not None:
                 conn.execute('UPDATE analysis_jobs SET summary_json=? WHERE id=?', (encode(data['summary']), data['id']))
             if op == 'append_batch':
-                changes = apply_policy(conn, row, incoming, data, now(), encode)
+                changes = apply_policy(conn, row, incoming, data, now(), encode) if incoming else {"count":0}
                 return {'retained_rows': len(records), 'alert_changes': changes}
             return len(records)
         if op == "finish":
@@ -370,7 +397,13 @@ class Store:
                 conn.execute('DELETE FROM threat_state WHERE job_id=?', (data['id'],))
             conn.execute('UPDATE alerts SET evidence_status=?,invalidation_reason=?,updated_at=? WHERE job_id=? AND origin=\'automatic_policy\'',
                          ('valid' if status == 'complete' else 'invalidated', None if status == 'complete' else (error or {}).get('code', status), now(), data['id']))
+            if status == "complete" and summary.get("network"):
+                from .network import finalize
+                finalize(conn, data["id"], summary["network"], encode)
             if status != "complete":
+                conn.execute("DELETE FROM network_records WHERE job_id=?", (data["id"],))
+                conn.execute("DELETE FROM awid_vectors WHERE job_id=?", (data["id"],))
+                summary.pop("network", None)
                 conn.execute("DELETE FROM detections WHERE job_id=?", (data["id"],))
                 conn.execute("UPDATE analysis_jobs SET retained_rows=0 WHERE id=?", (data["id"],))
                 summary["retained_detections"] = 0

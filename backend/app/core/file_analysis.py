@@ -9,9 +9,9 @@ from pathlib import Path
 
 from file_manager import ID_TO_LABEL
 
-from .analysis_errors import AnalysisError
+from .analysis_errors import AnalysisError, UNSUPPORTED_FILE
 from .analysis_types import AnalysisChunk, AnalysisConfig, check_cancel, input_path
-from .awid_mapping import feature_mapping, mapping_checksum
+from .awid_mapping import mapping_checksum
 from .capture_file import inspect_capture
 from .csv_analysis import iter_csv_chunks
 from .errors import InputValidationError
@@ -19,7 +19,8 @@ from .evaluation import per_class
 from .explanations import MAX_EXPLAINED_ROWS, explain_predictions
 from .explanations import VERSION as EXPLANATION_VERSION
 from .inference import InferenceEngine, get_inference_engine
-from .pcap_analysis import iter_pcap_chunks
+from .pcap_analysis import iter_pcap_chunks, mapping_for
+from .multilayer import CaptureSession
 from .tshark import TShark
 
 EXPLAIN_SCORE = 0.80
@@ -45,6 +46,15 @@ def _input_hash(path: Path, cancel, expected_bytes: int):
     return digest.hexdigest()
 
 
+def inspect_offline_capture(path, kind, config, cancel):
+    """Enforce file-analysis extensions independently of the Live/Replay readers."""
+    info = inspect_capture(path, config, cancel)
+    if info.format != kind:
+        raise AnalysisError("capture_extension",
+                            f"Chữ ký {info.format.upper()} không khớp đuôi .{kind}. Hãy mở bản gốc đúng định dạng.")
+    return info
+
+
 class LabelMetrics:
     """Fixed 4x4 state, no retained per-record results or inferred ground truth."""
 
@@ -63,7 +73,10 @@ class LabelMetrics:
     def to_dict(self):
         if not self.labeled:
             return None
-        classes = per_class(self.matrix, include_counts=False)
+        classes = per_class(self.matrix)
+        for row in classes:
+            row.update(false_positive=row["predicted"] - row["true_positive"],
+                       false_negative=row["support"] - row["true_positive"])
         correct = sum(self.matrix[key][key] for key in range(4))
         return {
             "correct": correct,
@@ -108,15 +121,13 @@ class FileAnalyzer:
             self._tool = TShark(self.tshark_path, self.config)
         return self._tool
 
-    def run(self, path: str | Path, *, kind: str | None = None, cancel: threading.Event | None = None):
+    def run(self, path: str | Path, *, kind: str | None = None, cancel: threading.Event | None = None,
+            session: CaptureSession | None = None):
         suffix = Path(path).suffix.lower()
         selected = kind or {".csv": "csv", ".pcap": "pcap", ".pcapng": "pcapng"}.get(suffix)
         if selected not in {"csv", "pcap", "pcapng"}:
-            raise AnalysisError(
-                "file_type",
-                "Choose a CSV, PCAP or PCAPNG input; other datasets are not automatically compatible",
-            )
-        return AnalysisRun(self, input_path(path, selected, self.config), selected, cancel)
+            raise AnalysisError("file_type", UNSUPPORTED_FILE)
+        return AnalysisRun(self, input_path(path, selected, self.config), selected, cancel, session)
 
 
 class AnalysisRun:
@@ -126,8 +137,10 @@ class AnalysisRun:
     callers must not present an incomplete file as a successful analysis.
     """
 
-    def __init__(self, analyzer: FileAnalyzer, path: Path, kind: str, cancel):
+    def __init__(self, analyzer: FileAnalyzer, path: Path, kind: str, cancel, session=None):
+        self.session = (session or CaptureSession()) if kind != "csv" else None
         self.analyzer, self.path, self.kind, self.cancel = analyzer, path, kind, cancel
+        self.expected_sha256 = None
         self._used = False
         self._metrics = LabelMetrics()
         self._samples = []
@@ -230,15 +243,14 @@ class AnalysisRun:
         """Capture structure + tool/schema checks; CSV validation completes while reading."""
         check_cancel(self.cancel)
         schema = self.analyzer.engine.schema
-        mapping = feature_mapping(schema)
         if self.kind == "csv":
             return {
                 "status": "requires_full_csv_validation",
-                "layout": self.analyzer.config.csv_layout,
+                "layout": "auto",
                 "note": "Width/header/numeric/label checks run on every record. Positional files must come from AWID 2, not arbitrary flow CSVs.",
             }
-        info = inspect_capture(self.path, self.analyzer.config, self.cancel)
-        evidence = self.analyzer.tool.probe(mapping, self.cancel)
+        info = inspect_offline_capture(self.path, self.kind, self.analyzer.config, self.cancel)
+        evidence = self.analyzer.tool.probe(mapping_for(info, schema, self.session.mode), self.cancel)
         return {"status": "structure_and_tool_verified", "capture": info.to_dict(), "tshark": evidence}
 
     def iter_chunks(self):
@@ -254,12 +266,15 @@ class AnalysisRun:
             original = _fingerprint(self.path)
             check_cancel(self.cancel)
             self._summary["source_sha256"] = _input_hash(self.path, self.cancel, original[0])
+            if self.expected_sha256 and self._summary["source_sha256"] != self.expected_sha256:
+                raise AnalysisError("input_changed", "Tệp đã thay đổi sau khi kiểm tra. Hãy chọn lại tệp.")
             compatibility = self.inspect()
             self._summary["compatibility"].update(compatibility)
             schema = self.analyzer.engine.schema
             self._summary["feature_schema_checksum"] = schema.checksum
             if self.kind == "csv":
-                iterator = iter_csv_chunks(self.path, schema, self.analyzer.config, self.cancel)
+                csv_info = {}
+                iterator = iter_csv_chunks(self.path, schema, self.analyzer.config, self.cancel, info=csv_info)
                 total_packets = None
             else:
                 capture = compatibility["capture"]
@@ -269,23 +284,27 @@ class AnalysisRun:
                 info = CaptureInfo(**capture)
                 total_packets = info.packets
                 iterator = iter_pcap_chunks(
-                    self.path, schema, self.analyzer.config, self.analyzer.tool, info, self.cancel
+                    self.path, schema, self.analyzer.config, self.analyzer.tool, info, self.cancel,
+                    session=self.session,
                 )
-                if info.truncated_packets:
-                    raise AnalysisError(
-                        "truncated_frames",
-                        f"Capture has {info.truncated_packets} snaplen-truncated frames; feature completeness cannot be verified",
-                    )
                 if 105 in info.link_types:
                     self._summary["compatibility"]["warnings"].append(
                         "Raw 802.11 lacks Radiotap; genuinely unavailable radio fields remain NaN."
                     )
             for block in iterator:
                 check_cancel(self.cancel)
+                if self.session:
+                    self._summary.update(self.session.snapshot())
+                    if not block.source_rows:
+                        done = self._summary["samples"]
+                        yield AnalysisChunk(None, (), (), (), dict(status="running", mode="offline",
+                            processed_samples=done, total_samples=total_packets, fraction=done/total_packets,
+                            processed_bytes=block.bytes_processed, source_bytes=original[0]))
+                        continue
                 try:
                     inference = (
-                        self.analyzer.engine.predict_features(block.frame, mode="offline")
-                        if block.prepared
+                        self.analyzer.engine.predict_features(block.prepared_frame, mode="offline")
+                        if block.prepared_frame is not None
                         else self.analyzer.engine.predict_raw(block.frame, mode="offline")
                     )
                 except InputValidationError as exc:
@@ -295,7 +314,13 @@ class AnalysisRun:
                     ) from exc
                 summary = self._summary
                 summary["model_checksum"] = inference.model_checksum
-                summary["samples"] += inference.total_samples
+                if not self.session:
+                    summary["samples"] += inference.total_samples
+                    summary["wireless_samples"] = summary["samples"]
+                    summary["analysis_mode"] = "wireless"
+                    summary["compatibility"].update(layout=csv_info["layout"], has_labels=csv_info["has_labels"],
+                        has_header=csv_info["has_header"], mapped_count=len(csv_info["sources"]),
+                        missing_features=csv_info["missing_features"], column_count=csv_info["column_count"])
                 summary["predicted_samples"] += inference.predicted_samples
                 summary["inference_time_ms"] += inference.inference_time_ms
                 for prediction, expected in zip(inference.predictions, block.expected_labels):
@@ -346,6 +371,12 @@ class AnalysisRun:
                 raise AnalysisError(
                     "input_changed", "Input file changed during analysis; discard provisional results"
                 )
+            if self.session:
+                self.session.flush(final=True)
+                self._summary.update(self.session.snapshot())
+                if not self.session.wireless:
+                    self._summary["compatibility"].update(schema=None, warnings=[], awid="not_applied")
+                    self._summary.pop("feature_schema_checksum", None)
             self._summary["status"] = "complete"
             self._summary["compatibility"]["status"] = "validated_input_contract"
             self._summary["explanations"] = self._samples

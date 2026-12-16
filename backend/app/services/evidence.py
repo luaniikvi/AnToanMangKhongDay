@@ -1,4 +1,4 @@
-"""Process-local sample evidence. Never persist feature vectors or packet payloads."""
+"""Process-local hot cache. The archive stores vectors and projected frame metadata, never payloads."""
 
 import json
 from collections import OrderedDict
@@ -22,7 +22,8 @@ class EvidenceCache:
             return
         for i, record in enumerate(records[:retained]):
             meta = frames[i] if frames else {}
-            if "frame.number" in meta:
+            # A technical CSV's original frame number need not equal its physical CSV line.
+            if "frame.number" in meta and record.get("mode") != "offline":
                 meta = {**meta, "frame.number": record["source_row"]}
             data = (
                 vectors[i * VECTOR_BYTES : (i + 1) * VECTOR_BYTES]

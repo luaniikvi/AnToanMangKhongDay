@@ -1,10 +1,11 @@
 ﻿import {el, icon, pageHeader, button, panel, stat, badge, notice, table, number, percent, detail} from '../ui.js';
 
 export function mount(app, root, ctx) {
+  const network = el('div'), saved = el('div');
   const content = el('div'); let loaded = false; let loadedSettings = '';
   const settingKey = value => JSON.stringify([value?.batch_size, value?.confidence_threshold]);
   const reload = button('Tải lại số liệu', 'refresh', () => { loaded = false; app.refresh(); });
-  root.append(pageHeader('Mô hình AI', 'Nguồn gốc model, đánh giá trên tập giữ lại và playbook phòng thủ.', [reload]), content);
+  root.append(pageHeader('Mô hình AI', 'Nguồn gốc model, đánh giá trên tập giữ lại và playbook phòng thủ.', [reload]), network, content, saved);
 
   const metricsBlock = evaluation => {
     const matrix = evaluation.confusion_matrix_true_rows_predicted_columns;
@@ -32,12 +33,39 @@ export function mount(app, root, ctx) {
 
   return async () => {
     if (loaded && loadedSettings === settingKey(app.settings)) return;
-    const [info, current, evaluation, playbooks] = await Promise.all([
+    const [net, info, current, evaluation, playbooks, insight] = await Promise.all([
+      ctx.get('/api/network/model'),
       ctx.get('/api/model/info'), ctx.get('/api/settings'),
-      ctx.get('/api/model/evaluation?sample=120000', null, 90000), ctx.get('/api/playbooks')]);
+      ctx.get('/api/model/evaluation?sample=120000', null, 90000).catch(error=>({error})), ctx.get('/api/playbooks'),ctx.get('/api/model/insights')]);
+    const figures = insight.visuals.filter(v=>v.available).map(v=>el('details',{class:'section-gap'},
+      el('summary',{},v.title),el('img',{src:v.url,alt:v.title,loading:'lazy',class:'model-figure'})));
+    const features = table(['Đặc trưng','Vị trí AWID','Thông tin AWID','Trường TShark'],
+      insight.features.map(f=>[f.feature,f.awid_index,f.awid_field,f.tshark_field]));
+    saved.replaceChildren(panel('Tài liệu huấn luyện Wi-Fi','Dữ liệu từ mô hình đã lưu. Chưa xác minh trên mạng đang giám sát.',
+      el('div',{class:'panel-body'},...figures,el('details',{class:'section-gap'},el('summary',{},'Lược đồ đầu vào AWID 2'),features))));
+    const model = el('div',{class:'panel-body'},notice(net.message,net.ready?'':'warn'),
+      detail('Tập dữ liệu',net.dataset),detail('Phiên bản',net.version),detail('Đặc trưng đầu vào',number(net.features.length)),
+      el('details',{},el('summary',{},'Lược đồ và SHA-256'),el('pre',{class:'diagnostic-output'},net.features.join('\n')+'\n'+net.schema_checksum)));
+    if (net.evaluation) {
+      const m = net.evaluation;
+      model.append(el('div',{class:'net-totals'},...['accuracy','macro_f1','weighted_f1','balanced_accuracy','false_positive_rate','false_negative_rate'].map(k=>
+        el('div',{},el('span',{},k),el('strong',{},percent(m[k],2))))),
+        el('h3',{class:'section-gap'},'Ma trận nhầm lẫn'),table(['Thật / Dự đoán',...net.classes],m.confusion_matrix.map((r,i)=>[net.classes[i],...r.map(number)])),
+        el('details',{},el('summary',{},'Độ quan trọng đặc trưng'),table(['Đặc trưng','Giá trị'],Object.entries(m.feature_importance||{}).map(([k,v])=>[k,number(v)]))),
+        el('details',{},el('summary',{},'Số liệu đánh giá'),el('pre',{class:'diagnostic-output'},JSON.stringify(m,null,2))));
+    }
+    model.append(...(net.limitations||[]).map(t=>el('p',{class:'subtext'},t)));
+    network.replaceChildren(panel('Mô hình mạng / '+net.algorithm,'Phân loại luồng TCP/IP',model));
+    if (evaluation.error) {
+      content.replaceChildren(panel('Mô hình Wi-Fi / '+info.algorithm,info.dataset,
+        el('div',{class:'panel-body'},detail('Đầu vào',number(info.schema.count)+' đặc trưng'),
+          notice('Chưa có kết quả đối chứng mới. Xem dữ liệu huấn luyện đã lưu bên dưới.','warn','Đánh giá trên tập giữ lại chưa sẵn sàng'),
+          el('details',{},el('summary',{},'Metadata Wi-Fi'),el('pre',{class:'diagnostic-output'},JSON.stringify(info,null,2))))));
+      loaded=true; loadedSettings=settingKey(current.settings); return;
+    }
     const metadata = info.recorded_training_metadata || {};
     const header = el('section', {class: 'panel model-hero'}, el('div', {class: 'model-hero-icon'}, icon('model')),
-      el('div', {}, el('h2', {}, info.algorithm), el('p', {}, info.dataset),
+      el('div', {}, el('h2', {}, 'Wi-Fi / ' + info.algorithm), el('p', {}, info.dataset),
         badge(info.status === 'loaded' ? 'Model đã nạp' : info.status, info.status === 'loaded' ? 'good' : 'warn')));
     const cards = el('div', {class: 'stats-grid section-gap'},
       stat('Đặc trưng đầu vào', number(info.schema.count), 'Thứ tự theo model artifact', 'layers'),

@@ -1,6 +1,7 @@
 """Shared resource paths and inference limits."""
 
 import math
+import os
 from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
@@ -11,6 +12,17 @@ AWID_FIELD_COUNT = 154
 AWID_WIDTHS = (AWID_FIELD_COUNT, AWID_FIELD_COUNT + 1)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEMO_CSV = PROJECT_ROOT / "work/demo-offline/02-Doi-chieu/06-nhan-goc.csv"
+
+
+def csv_upload_limit():
+    """Single offline default for the service, desktop and local file reader."""
+    try:
+        size = int(os.getenv("WIFI_SENTINEL_CSV_MIB", "384"))
+        if 1 <= size <= 512:
+            return size * MIB
+    except ValueError:
+        pass
+    raise ValueError("WIFI_SENTINEL_CSV_MIB phải là số nguyên từ 1 đến 512 MiB.")
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,12 +1,20 @@
 """File analysis, evaluation and per-sample inspection for the native workspace."""
 
+import re
+import sys
+import time
+import uuid
+from collections import deque
 from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QLineEdit,
+    QCheckBox,
+    QComboBox,
     QDialog,
     QHeaderView,
     QPlainTextEdit,
@@ -20,9 +28,11 @@ from PySide6.QtWidgets import (
 from backend.app.config import DEMO_CSV, MIB
 from file_manager import LABEL_MAPPING
 
+from .api import UploadProgress
 from .design import (
     Bar,
     Card,
+    Chart,
     ContentTab,
     DataTable,
     Details,
@@ -32,18 +42,34 @@ from .design import (
     button,
     combo,
     text,
+    wrap_long_words,
 )
 from .presentation import (
     CLASS_FULL,
     CLASSES,
     cell,
     comparison_label,
+    coverage,
+    number,
     present_analysis,
+    preview_text,
     sample_summary,
 )
-from .qt_base import PaginatedPage, TableEditor, choose_file, dialog_footer, page_buttons, row, size_dialog, update_pager
+from .qt_base import (
+    PaginatedPage, TableEditor, choose_file, dialog_footer, disclosure, page_buttons, row, size_dialog, update_pager,
+)
 
 LABELS = tuple(CLASSES)
+PREVIEW = "/api/analysis/preview/"
+BAD_EXTENSION = "Định dạng không được hỗ trợ. Vui lòng chọn file CSV, PCAP hoặc PCAPNG."
+FILE_CHANGED = "File đã thay đổi sau khi kiểm tra. Hãy chọn lại file để kiểm tra phiên bản mới."
+
+
+def file_stamp(path):
+    info = path.stat()
+    return info.st_size, info.st_mtime_ns, info.st_ino
+
+
 SESSION_COLUMNS = [
     ("filename", "Tên file", 206, 11),
     ("ssid", "Tên Wi-Fi", 132, 6),
@@ -60,7 +86,7 @@ def display_session(item):
     raw = (item.get("session_at") or summary.get("capture_started_at")
            or item.get("started_at") or item.get("created_at"))
     stamp = datetime.fromisoformat(raw).astimezone() if raw else None
-    return dict(item, ssid=item.get("ssid") or "Không xác định",
+    return dict(item, filename=item.get("name") or item.get("filename"), ssid=item.get("ssid") or "Không xác định",
                 session_at=stamp.isoformat() if stamp else None,
                 session_date=stamp.strftime("%d/%m/%Y") if stamp else "—",
                 session_time=stamp.strftime("%H:%M:%S") if stamp else "—",
@@ -75,15 +101,18 @@ def evaluation_html(job, colors):
         return "Không có nhãn thật. Không tính Accuracy, Precision, Recall hay F1."
     n = m["evaluated_rows"]
     if not n:
-        return "Có nhãn nhưng không có dự đoán đủ dữ liệu để đối chiếu."
+        return f"Có {number(m['labeled_rows'])} mẫu có nhãn nhưng không có dự đoán đủ dữ liệu để đối chiếu."
     a = m["confusion_matrix_true_rows_predicted_columns"]
     correct = sum(line[i] for i, line in enumerate(a))
-    weighted = sum(c["support"] * c["f1"] for c in m["per_class"]) / n
+    weighted = m.get("weighted_f1")
+    if weighted is None:  # Sessions saved before the aggregate was persisted.
+        weighted = sum(c["support"] * c["f1"] for c in m["per_class"]) / n
+    total = job["summary"].get("samples", m["labeled_rows"])
     lines = [
-        f"Toàn file · đánh giá {n}/{m['labeled_rows']} dòng có nhãn · gồm dự đoán điểm thấp",
+        f"Đánh giá {n}/{total} mẫu, gồm dự đoán điểm thấp. Có {m['labeled_rows']} mẫu có nhãn. Loại khỏi đánh giá {total - n} mẫu.",
         f"Accuracy {m['accuracy']:.2%}     Macro-F1 {m['macro_f1']:.2%}     Weighted-F1 {weighted:.2%}",
         f"Đúng {correct}    Sai {n - correct}    FP (Normal → tấn công) {sum(a[0][1:])}    FN (tấn công → Normal) {sum(r[0] for r in a[1:])}",
-        f"Flooding → Normal   {a[1][0]} / {sum(a[1])} dòng Flooding",
+        "FP và FN gộp so sánh Normal với ba nhóm bất thường. Bảng từng lớp so sánh mỗi lớp với các lớp còn lại.",
         f"Bộ lọc áp dụng cho {job['retained_rows']} dòng lưu. Nhãn từ file, chưa xác minh độc lập.",
     ]
 
@@ -103,19 +132,26 @@ def evaluation_html(job, colors):
 
     classes = [k.title() for k in m["class_order"]]
     confusion = table(["Thật / AI", *classes], [[name, *line] for name, line in zip(classes, a)], True)
-    scores = table(
-        ["Lớp", "Số mẫu", "Precision", "Recall", "F1"],
-        [
-            [c["label"].title(), c["support"], *[f"{c[k]:.3f}" for k in ("precision", "recall", "f1")]]
-            for c in m["per_class"]
-        ],
-    )
+    rows = []
+    for i, values in enumerate(m["per_class"]):
+        support = values["support"]
+        predicted = values.get("predicted", sum(row[i] for row in a))
+        rows.append([
+            values["label"].title(), number(support), number(predicted),
+            f"{values['precision']:.2%}" if predicted else "—",
+            f"{values['recall']:.2%}" if support else "—",
+            f"{values['f1']:.2%}" if support or predicted else "—",
+            number(values.get("false_positive", predicted - a[i][i])),
+            number(values.get("false_negative", support - a[i][i])),
+        ])
+    scores = table(["Lớp", "Nhãn gốc", "Dự đoán", "Precision", "Recall", "F1", "FP", "FN"], rows)
     return (
         "<br>".join(escape(line) for line in lines)
         + "<p><b>Ma trận nhầm lẫn</b></p>"
         + confusion
         + "<p><b>Chỉ số từng lớp</b></p>"
         + scores
+        + "<p>Dấu — chỉ tỷ lệ chưa xác định vì mẫu số bằng 0. Khi tính trung bình, bộ đánh giá dùng 0 cho các tỷ lệ này.</p>"
     )
 
 
@@ -150,7 +186,7 @@ class SampleDialog(QDialog):
         layout.addWidget(
             text(
                 f"AI dự đoán   {label(r['class_id'])}     ·     Nhãn gốc   {label(r['expected_class_id'])}"
-                f"     ·     {cell('status', r['status'])}",
+                f"     ·     {cell('status', r['status'])}     ·     {number(r.get('available_features'))}/75 đặc trưng",
                 "muted",
                 True,
             )
@@ -283,13 +319,52 @@ class SampleDialog(QDialog):
         )
 
 
+class FeatureDialog(QDialog):
+    def __init__(self, parent, item):
+        super().__init__(parent)
+        self.setWindowTitle("Chi tiết đặc trưng")
+        layout = QVBoxLayout(self)
+        caption = text(wrap_long_words(item["filename"]), "section", True)
+        caption.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(caption)
+        layout.addWidget(text(
+            f"Tỷ lệ có dữ liệu được tính trên {number(item.get('checked_samples'))} mẫu Wi-Fi đã kiểm tra. "
+            "Một trường có thể có trong cấu trúc nhưng không có giá trị ở từng khung.",
+            "muted", True))
+        self.grid = DataTable([
+            ("name", "Đặc trưng"), ("awid_field", "AWID"), ("tshark_field", "Wireshark / TShark"),
+            ("meaning", "Ý nghĩa"), ("source", "Cột nguồn"), ("presence", "Có dữ liệu"),
+            ("state", "Trạng thái"),
+        ], height=230)
+        self.grid.search.setPlaceholderText("Tìm đặc trưng, trường kỹ thuật hoặc cột nguồn…")
+        self.grid.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for i, width in enumerate((110, 190, 205, 245, 160, 120, 190)):
+            self.grid.table.setColumnWidth(i, width)
+        self.grid.set([
+            dict(feature, presence=coverage(feature.get("coverage")), state=feature.get("status"),
+                 meaning=feature.get("meaning") or "Chưa xác định")
+            for feature in item["features"]
+        ])
+        layout.addWidget(self.grid)
+        for key, title in (("ignored_columns", "Cột bỏ qua"), ("missing_features", "Đặc trưng thiếu")):
+            names = item.get(key)
+            if names:
+                body = QPlainTextEdit(", ".join(names))
+                body.setReadOnly(True)
+                body.setMaximumHeight(86)
+                layout.addWidget(disclosure(f"{title} ({len(names)})", body))
+                layout.addWidget(body)
+        layout.addWidget(dialog_footer(self))
+        size_dialog(self, 1280, 660)
+
+
 class Analysis(PaginatedPage):
     def __init__(self, app):
         super().__init__(
             app,
             "analysis",
             "Phân tích file",
-            "Chọn một file rồi bấm Bắt đầu phân tích. Ứng dụng chỉ đọc dữ liệu trên máy của bạn.",
+            "Chọn file, xem kết quả kiểm tra tương thích rồi bấm Bắt đầu phân tích.",
         )
         self.job_id = None
         self.job = None
@@ -298,7 +373,19 @@ class Analysis(PaginatedPage):
         self.job_query = ""
         self.path = None
         self.uploading = False
-        self.add_split(self.source_card(), self.create_result_card()).setSizes([440, 560])
+        self.selected_paths = []
+        self.previews = []
+        self.transfer = None
+        self.preview_ids = set()
+        self.preview_timer = QTimer(self)
+        self.preview_timer.timeout.connect(self.update_preview_progress)
+        self.batch = deque()
+        self.active_upload = None
+        self.cancel_after_upload = False
+        self.batch_timer = QTimer(self)
+        self.batch_timer.setInterval(900)
+        self.batch_timer.timeout.connect(self.poll_batch)
+        self.add_split(self.source_card(), self.create_preview_card(), self.create_result_card()).setSizes([440, 560, 560])
         self.add_result_tabs()
         self.set_result_controls(False)
         self.tabs.hide()
@@ -307,8 +394,9 @@ class Analysis(PaginatedPage):
     def source_card(self):
         source = Card("1. Chọn dữ liệu")
         self.drop = DropZone()
-        self.drop.dropped.connect(self.set_file)
-        source.box.addWidget(self.drop)
+        self.drop.dropped.connect(self.set_files)
+        self.drop.clicked.connect(self.choose)
+        source.box.addWidget(self.drop, 1)
         self.pick = button("Chọn file từ máy", self.choose, "folder")
         self.example = button("Dùng file mẫu", self.try_example, "analysis")
         self.example.setVisible(DEMO_CSV.is_file())
@@ -317,11 +405,15 @@ class Analysis(PaginatedPage):
         self.path_label.hide()
         self.example.setToolTip("File AWID có nhãn gốc. Phiên mẫu được lưu trong lịch sử.")
         source.box.addWidget(self.path_label)
-        self.layout = combo(
-            [("CSV AWID 2 · 154 hoặc 155 cột", "awid"), ("CSV đã chuẩn bị · 75 cột đầu vào", "features")]
-        )
-        source.box.addWidget(self.layout)
-        self.layout.hide()
+        self.analysis_mode = combo([("Tự nhận diện", "auto"), ("Chỉ TCP/IP", "network"), ("Chỉ Wi-Fi (AWID 2)", "wireless")])
+        self.analysis_mode.setToolTip("Tự kết hợp Wi-Fi và TCP/IP khi bản ghi hỗ trợ cả hai.")
+        source.box.addWidget(self.analysis_mode)
+        self.analysis_mode.hide()
+        self.use_key = QCheckBox("Dùng khóa phiên Wi-Fi đã được cấp phép")
+        self.use_key.hide()
+        source.box.addWidget(self.use_key)
+        self.analysis_mode.currentIndexChanged.connect(self.check_files)
+        self.path_label.setTextFormat(Qt.TextFormat.PlainText)
         self.start_button = button("Bắt đầu phân tích", self.analyze, "play", "primary")
         self.cancel_button = button("Hủy tác vụ", self.cancel, "stop")
         self.start_button.setEnabled(False)
@@ -334,8 +426,28 @@ class Analysis(PaginatedPage):
         source.box.addWidget(self.progress)
         return source
 
+    def create_preview_card(self):
+        card = self.preview_card = Card("2. Kiểm tra tương thích")
+        card.hide()
+        self.preview_file = combo([])
+        self.preview_file.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preview_file.currentIndexChanged.connect(self.display_preview)
+        self.preview_status = text("", "section", True)
+        self.preview_summary = text("", None, True)
+        for label in (self.preview_status, self.preview_summary):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+        self.preview_notes = QPlainTextEdit()
+        self.preview_notes.setReadOnly(True)
+        self.preview_notes.setMaximumHeight(110)
+        self.feature_button = button("Xem chi tiết đặc trưng", self.feature_details, "list")
+        for widget in (self.preview_file, self.preview_status, self.preview_summary, self.preview_notes):
+            card.box.addWidget(widget)
+        card.box.addStretch()
+        card.box.addWidget(self.feature_button)
+        return card
+
     def create_result_card(self):
-        result = Card("2. Đọc kết quả")
+        result = Card("3. Đọc kết quả")
         self.result_card = result
         result.hide()
         self.phase = text("", "eyebrow")
@@ -344,6 +456,8 @@ class Analysis(PaginatedPage):
         result.box.addWidget(self.phase)
         result.box.addWidget(self.heading)
         result.box.addWidget(self.message)
+        self.result_counts = text("", None, True)
+        result.box.addWidget(self.result_counts)
         self.label_check = text("", None, True)
         self.label_check.setObjectName("inset")
         self.label_check.setMargin(9)
@@ -357,6 +471,11 @@ class Analysis(PaginatedPage):
         result.box.addWidget(self.report_button)
         self.wireless_button = button("Xem gói tin và điểm phát Wi-Fi", self.show_wireless, "live")
         result.box.addWidget(self.wireless_button)
+        self.network_button = button("Gói mạng, DNS và bảo mật Wi-Fi", lambda: self.app.pages["network"].open_session(self.job_id), "network")
+        result.box.addWidget(self.network_button)
+        self.network_button.hide()
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.phase.setTextFormat(Qt.TextFormat.PlainText)
         return result
 
     def add_result_tabs(self):
@@ -407,6 +526,7 @@ class Analysis(PaginatedPage):
                 ("prediction_score", "Điểm AI", 88, 1),
                 ("status", "Chất lượng", 162, 3),
                 ("mode", "Nguồn", 120, 2),
+                ("available_features", "Có / 75", 84, 1),
             ],
             empty="Không có dòng phù hợp trong phần đã lưu.",
             page_viewport=self.viewport(),
@@ -414,6 +534,10 @@ class Analysis(PaginatedPage):
         )
         detail_box.addWidget(self.records)
         self.records.table.doubleClicked.connect(lambda: inspect(self, self.records.current()))
+        detail_box.addWidget(text(
+            "Cột Có / 75 đếm đặc trưng thực có trên từng mẫu. Điểm AI chưa hiệu chỉnh, "
+            "không cho biết xác suất mạng bị tấn công. Độ chính xác cần nhãn gốc để đối chiếu.",
+            "muted", True))
         detail_box.addWidget(
             button("Vì sao AI chọn kết quả này?", lambda: inspect(self, self.records.current()), "model")
         )
@@ -423,7 +547,7 @@ class Analysis(PaginatedPage):
         self.evaluation.setOpenLinks(False)
         self.evaluation.setMinimumHeight(330)
         self.evaluation.setToolTip(
-            "Ma trận có hàng là nhãn gốc, cột là dự đoán. Điểm bằng 0 nếu mẫu số bằng 0. "
+            "Ma trận có hàng là nhãn gốc, cột là dự đoán. "
             "Macro-F1 là trung bình F1 của bốn lớp."
         )
         self.evaluation_content = None
@@ -450,8 +574,9 @@ class Analysis(PaginatedPage):
         self.jobs.selected.connect(self.select_session)
         self.jobs.table.doubleClicked.connect(self.open_session)
         self.jobs.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.editor = TableEditor(self.jobs, self.delete)
-        actions = row(self.editor)
+        self.rename = button("Đổi tên", self.rename_session, "edit")
+        self.editor = TableEditor(self.jobs, self.delete, normal_controls=(self.rename,))
+        actions = row(self.rename, self.editor)
         actions.addStretch()
         self.job_previous, self.job_next = page_buttons(actions, self.job_page)
         history.box.addLayout(actions)
@@ -461,9 +586,17 @@ class Analysis(PaginatedPage):
         info_tab = ContentTab()
         info_tab.box.addWidget(self.info)
         self.tabs.addTab(info_tab, "Thông tin kỹ thuật")
+        chart_tab = ContentTab()
+        chart_tab.box.addWidget(text(
+            "Phân bố 4 lớp trên toàn bộ mẫu đã phân loại. Mẫu thiếu dữ liệu không thuộc nhóm Normal.",
+            "muted", True))
+        self.prediction_chart = Chart("donut", "Không có mẫu đủ dữ liệu để phân loại.")
+        chart_tab.box.addWidget(self.prediction_chart)
+        self.chart_index = self.tabs.addTab(chart_tab, "Phân bố AI")
 
     def set_result_controls(self, complete, labeled=False):
         if not complete:
+            self.network_button.hide()
             self.label_check.clear()
             self.label_check.hide()
         for control in (self.review_button, self.report_button, self.wireless_button, self.metrics):
@@ -477,6 +610,8 @@ class Analysis(PaginatedPage):
         self.tabs.setTabVisible(0, complete)
         self.tabs.setTabVisible(1, labeled)
         self.tabs.setTabVisible(3, bool(self.job))
+        self.tabs.setTabVisible(self.chart_index, complete)
+        self.result_counts.setVisible(complete)
         hint = "File không có nhãn gốc nên chưa biết AI đoán đúng hay sai."
         if labeled:
             hint = (
@@ -507,63 +642,295 @@ class Analysis(PaginatedPage):
         self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())
 
     def choose(self):
-        path = choose_file(self)
-        if path:
-            self.set_file(path)
+        paths = choose_file(self, multiple=True)
+        if paths:
+            self.set_files(paths)
+
+    def show_key_option(self):
+        allowed = (sys.platform == "linux" and len(self.selected_paths) == 1
+                   and self.selected_paths[0].suffix.lower() in (".pcap", ".pcapng")
+                   and self.analysis_mode.currentData() == "auto" and len(self.previews) == 1
+                   and self.previews[0].get("can_start") and bool(self.previews[0].get("mapped_count")))
+        self.use_key.setVisible(allowed)
+        if not allowed:
+            self.use_key.setChecked(False)
+
+    def key_dialog(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Khóa phiên Wi-Fi")
+        box = QVBoxLayout(dialog)
+        box.addWidget(text("Chỉ dùng TK đã cấp cho bản ghi này. Không nhập mật khẩu Wi-Fi.", "muted", True))
+        ap, device, tk = QLineEdit(), QLineEdit(), QLineEdit()
+        tk.setEchoMode(QLineEdit.EchoMode.Password)
+        tk.setMaxLength(64)
+        for control, caption in ((ap, "BSSID"), (device, "MAC thiết bị"), (tk, "TK (32 hoặc 64 ký tự hex)")):
+            box.addWidget(text(caption, "muted"))
+            box.addWidget(control)
+        authorized = QCheckBox("Tôi được phép sử dụng khóa cho phiên này")
+        box.addWidget(authorized)
+        box.addWidget(dialog_footer(dialog, "Xác nhận", cancel=True))
+        size_dialog(dialog, 560, 440)
+        try:
+            if not dialog.exec():
+                return None
+            mac = r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"
+            if not (authorized.isChecked() and re.fullmatch(mac, ap.text().strip())
+                    and re.fullmatch(mac, device.text().strip()) and re.fullmatch(r"(?:[0-9a-fA-F]{32}){1,2}", tk.text())):
+                self.app.error(ValueError("Kiểm tra địa chỉ MAC, khóa TK và quyền sử dụng."))
+                return None
+            return dict(key_type="tk", key=tk.text(), authorized=True, bssid=ap.text().strip(), device=device.text().strip())
+        finally:
+            tk.clear()
+            dialog.deleteLater()
 
     def set_file(self, path):
-        if self.uploading or (self.job and self.job["status"] in ("running", "queued")):
-            self.app.notify("Hãy chờ lần phân tích hiện tại hoàn tất hoặc bấm Hủy tác vụ.")
+        self.set_files([path])
+
+    def set_files(self, paths):
+        if self.uploading or self.batch_timer.isActive() or (self.job and self.job["status"] in ("running", "queued")):
+            self.app.notify("Chờ quá trình phân tích kết thúc hoặc hủy tác vụ trước khi chọn thêm file.")
             return
-        p = Path(path)
-        if not p.is_file() or p.suffix.lower() not in (".csv", ".pcap", ".pcapng"):
-            self.app.error(ValueError("Chọn một file CSV, PCAP hoặc PCAPNG hợp lệ."))
+        if not paths:
             return
+        self.discard_previews()
+        self.selected_paths = []
+        self.path = None
+        self.path_label.hide()
+        self.analysis_mode.hide()
+        self.use_key.hide()
+        self.use_key.setChecked(False)
+        paths = [Path(p) for p in paths]
+        if any(p.suffix.lower() not in (".csv", ".pcap", ".pcapng") for p in paths):
+            self.app.error(ValueError(BAD_EXTENSION))
+            return
+        if len(paths) > 16:
+            self.app.error(ValueError("Chọn tối đa 16 file mỗi lần để kiểm tra tương thích."))
+            return
+        if not all(p.is_file() for p in paths):
+            self.app.error(ValueError("Không tìm thấy file. Hãy chọn lại một file trên máy."))
+            return
+        self.selected_paths = paths
+        self.path = paths[0]
+        with QSignalBlocker(self.analysis_mode):
+            self.analysis_mode.setCurrentIndex(0)
+        self.analysis_mode.setVisible(any(p.suffix.lower() != ".csv" for p in paths))
+        self.check_files()
+
+    def release(self, keys):
+        """Cleanup runs on the existing request worker, after the cancelled POST."""
+        if keys:
+            api = self.app.api
+            def remove():
+                for key in keys:
+                    api.request("DELETE", PREVIEW + key)
+            self.app.work("analysis:release:" + keys[0], remove, lambda _: None)
+
+    def discard_previews(self):
+        self.preview_timer.stop()
+        if self.transfer:
+            self.transfer.cancel()
+            self.transfer = None
+        self.release(list(self.preview_ids))
+        self.preview_ids.clear()
+        self.previews.clear()
+        self.preview_file.clear()
+        self.preview_card.hide()
+        self.preview_summary.clear()
+        self.preview_notes.clear()
+        self.feature_button.hide()
+        self.show_key_option()
+        self.start_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+        self.progress.hide()
+
+    def check_files(self):
+        if not self.selected_paths or self.uploading or self.batch_timer.isActive():
+            return
+        self.discard_previews()
         self.job = self.job_id = None
+        self.result_card.hide()
         self.set_result_controls(False)
         self.set_records([])
         self.records.search.clear()
         self.info.clear()
         self.evaluation.clear()
+        self.verticalScrollBar().setValue(0)
+        count = len(self.selected_paths)
+        self.preview_file.setVisible(count > 1)
+        self.preview_file.setEnabled(False)
+        self.preview_notes.hide()
+        self.preview_status.setProperty("role", "section")
+        self.preview_status.style().polish(self.preview_status)
+        self.preview_card.show()
+        self.path_label.setToolTip("\n".join(str(p) for p in self.selected_paths))
+        self.path_label.show()
+        self.cancel_button.setEnabled(True)
+        self.preview_timer.start(150)
+        self.preview_next()
+
+    def preview_next(self):
+        index = len(self.previews)
+        if index == len(self.selected_paths):
+            self.transfer = None
+            self.show_key_option()
+            self.progress.hide()
+            self.preview_file.setEnabled(True)
+            invalid = next((i for i, item in enumerate(self.previews) if not item.get("can_start")), None)
+            if invalid is not None:
+                self.preview_timer.stop()
+                self.release(list(self.preview_ids))
+                self.preview_ids.clear()
+                self.cancel_button.setEnabled(False)
+            else:
+                self.preview_timer.start(1000)
+                self.start_button.setEnabled(True)
+            self.preview_file.setCurrentIndex(invalid or 0)
+            self.display_preview()
+            return
+
+        path = self.selected_paths[index]
+        mode = "auto" if path.suffix.lower() == ".csv" else self.analysis_mode.currentData()
+        params = dict(filename="Mẫu AWID - " + path.name if path == DEMO_CSV else path.name, analysis_mode=mode)
+        limit = self.app.limits.get("csv_upload_bytes" if path.suffix.lower() == ".csv" else "capture_upload_bytes")
+        key = uuid.uuid4().hex
+        transfer = self.transfer = UploadProgress()
+        self.preview_ids.add(key)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
-        self.verticalScrollBar().setValue(0)
-        demo = p == DEMO_CSV
-        self.result_card.hide()
-        self.progress.hide()
-        self.layout.setCurrentIndex(0)
-        self.path = p
-        self.path_label.setText(f"{p.name} · {p.stat().st_size / MIB:.2f} MiB")
-        self.path_label.show()
-        self.path_label.setToolTip(str(p))
-        self.layout.setVisible(p.suffix.lower() == ".csv" and not demo)
-        self.drop.caption.setText("Đã chọn file mẫu" if demo else "Đã chọn dữ liệu")
-        self.drop.setToolTip("Kéo thả file khác để thay thế.")
-        self.start_button.setEnabled(True)
+        self.progress.show()
+        self.path_label.setText(wrap_long_words(path.name))
+        self.preview_status.setText(f"Đang tải file {index + 1}/{len(self.selected_paths)}…")
+        self.preview_summary.setText("Chỉ kiểm tra dữ liệu. Chưa chạy AI hoặc tạo phiên phân tích.")
+        api = self.app.api
+
+        def send():
+            stamp = file_stamp(path)
+            item = api.request("POST", PREVIEW + key, params=params, upload=path,
+                               max_upload=limit, transfer=transfer)
+            if item.get("id") != key or file_stamp(path) != stamp:
+                raise ValueError(FILE_CHANGED)
+            item["stamp"] = stamp
+            item["deadline"] = time.monotonic() + (item.get("expires_in") or 0)
+            return item
+
+        def finished(item):
+            if self.transfer is not transfer:
+                return  # The user replaced this selection or pressed Cancel.
+            if not item.get("can_start"):
+                self.preview_ids.discard(key)
+            self.previews.append(item)
+            with QSignalBlocker(self.preview_file):
+                self.preview_file.addItem(f"{index + 1}. {path.name} — {item['status']}")
+            self.preview_next()
+
+        def failed(exc):
+            if self.transfer is transfer:
+                self.release([key])
+                finished(dict(filename=path.name, reason=str(exc), status="Không tương thích", can_start=False))
+
+        if not self.app.work("analysis:preview:" + key, send, finished, failed):
+            failed(ValueError("Dịch vụ chưa sẵn sàng. Hãy chọn lại file sau ít phút."))
+
+    def update_preview_progress(self):
+        if self.transfer:
+            if not self.transfer.sent:
+                return
+            size = self.transfer.size
+            if self.transfer.sent >= size:
+                self.progress.setRange(0, 0)
+                self.preview_status.setText(f"Đang kiểm tra file {len(self.previews)+1}/{len(self.selected_paths)}…")
+            else:
+                self.progress.setValue(int(100 * self.transfer.sent / size))
+        elif any(item["deadline"] <= time.monotonic() for item in self.previews):
+            self.discard_previews()
+            self.path_label.setText("Kết quả kiểm tra đã hết hạn. Hãy chọn lại file.")
+
+    def display_preview(self):
+        index = self.preview_file.currentIndex()
+        if self.transfer or not 0 <= index < len(self.previews):
+            return
+        item, path = self.previews[index], self.selected_paths[index]
+        size = item.get("size")
+        info = "" if size is None else f"  ({number(size)} byte)" if size < MIB else f"  ({size/MIB:.2f} MiB)"
+        self.path_label.setText(wrap_long_words(path.name) + info)
+        status = item["status"]
+        if len(self.previews) > 1:
+            valid = sum(bool(value.get("can_start")) for value in self.previews)
+            status += f"    {valid}/{len(self.previews)} file có thể phân tích"
+        self.preview_status.setText(status)
+        role = {"Tương thích": "good", "Không tương thích": "bad"}.get(item["status"], "warn")
+        self.preview_status.setProperty("role", role)
+        self.preview_status.style().polish(self.preview_status)
+        notes = list(item.get("warnings") or [])
+        summary = item
+        if len(item.get("reason") or "") > 200:
+            notes.insert(0, item["reason"])
+            summary = dict(item, reason="")
+        self.preview_summary.setText(wrap_long_words(preview_text(summary, path.suffix.lower() != ".csv")))
+        if item.get("ignored_columns"):
+            notes.append(f"Bỏ qua {len(item['ignored_columns'])} cột phụ. Xem tên cột trong chi tiết đặc trưng.")
+        if len(self.previews) > 1 and not self.preview_ids:
+            notes.append("Chọn lại các file tương thích để phân tích. Mỗi file tạo một phiên riêng.")
+        self.preview_notes.setPlainText("\n".join(notes))
+        self.preview_notes.setVisible(bool(notes))
+        self.feature_button.setVisible(bool(item.get("features")))
+
+    def feature_details(self):
+        index = self.preview_file.currentIndex()
+        if 0 <= index < len(self.previews) and self.previews[index].get("features"):
+            dialog = FeatureDialog(self, self.previews[index])
+            dialog.exec()
+            dialog.deleteLater()
 
     def analyze(self):
-        if not self.path or self.uploading:
+        if not self.start_button.isEnabled() or not self.previews or self.transfer or self.uploading:
             return
         if not self.app.ready:
             self.app.notify("Ứng dụng đang khởi động. Hãy bấm lại khi AI sẵn sàng.")
             return
-        kind = "csv" if self.path.suffix.lower() == ".csv" else "pcap"
-        path = self.path
-        params = {"filename": "Mẫu AWID - " + path.name if path == DEMO_CSV else path.name}
-        if kind == "csv":
-            params["csv_layout"] = self.layout.currentData()
-        limit = self.app.limits.get(
-            "csv_upload_bytes" if kind == "csv" else "capture_upload_bytes",
-            32 * MIB if kind == "csv" else 64 * MIB,
-        )
-        try:
-            size = path.stat().st_size
-        except OSError:
-            self.app.error(ValueError("Không còn đọc được file đã chọn. Kiểm tra vị trí file rồi chọn lại."))
+        self.cancel_after_upload = False
+        key = self.key_dialog() if self.use_key.isChecked() else None
+        if self.use_key.isChecked() and not key:
             return
-        if size > limit:
-            self.app.error(ValueError(f"File vượt giới hạn {limit / MIB:.0f} MiB. Hãy chọn file nhỏ hơn."))
+        if not self.preview_ids:
+            if key:
+                key.clear()
             return
+        self.preview_timer.stop()
+        self.preview_card.hide()
+        self.batch = deque(zip(self.selected_paths, self.previews, strict=True))
+        self.previews.clear()
+        self.set_queue_busy(True)
+        self.submit_next(key)
+
+    def set_queue_busy(self, busy):
+        for widget in (self.pick, self.example, self.analysis_mode, self.use_key, self.drop):
+            widget.setEnabled(not busy)
+        self.cancel_button.setEnabled(busy)
+        self.start_button.setEnabled(False)
+
+    def poll_batch(self):
+        key = self.active_upload
+        if not key:
+            return
+        def updated(job):
+            if key != self.active_upload or job["status"] in ("queued", "running"):
+                return
+            self.batch_timer.stop()
+            self.active_upload = None
+            if job.get("error"):
+                self.app.error(ValueError(job["filename"] + " — " + job["error"]["message"]))
+            self.submit_next()
+        self.request("batch", lambda: self.app.api.get("/api/analysis/jobs/" + key), updated)
+
+    def submit_next(self, key=None):
+        if not self.batch:
+            self.set_queue_busy(False)
+            return
+        path, item = self.batch.popleft()
+        preview_id = item["id"]
+        self.preview_ids.discard(preview_id)
+        self.path_label.setText(wrap_long_words(path.name))
         self.evaluation.clear()
         self.uploading = True
         self.job = None
@@ -579,7 +946,7 @@ class Analysis(PaginatedPage):
         self.notices.hide()
         self.report_button.setEnabled(False)
         self.heading.setText("Đang chuẩn bị phân tích…")
-        self.message.setText(path.name)
+        self.message.setText(path.name + (f" / Còn {len(self.batch)} file" if self.batch else ""))
         self.start_button.setEnabled(False)
         self.phase.setText("ĐANG MỞ FILE")
         self.progress.setRange(0, 0)
@@ -587,26 +954,68 @@ class Analysis(PaginatedPage):
         def uploaded(value):
             self.uploading = False
             self.choose_job(value["id"])
+            if self.cancel_after_upload:
+                self.cancel()
+            elif self.batch:
+                self.active_upload = value["id"]
+                self.batch_timer.start()
 
         def failed(exc):
+            if key:
+                key.clear()
+            self.release([preview_id])
             self.heading.setText("Chưa phân tích được file")
+            self.message.setText(str(exc))
             self.progress.hide()
             self.uploading = False
-            self.start_button.setEnabled(True)
             self.progress.setRange(0, 100)
             self.progress.setValue(0)
             self.phase.setText("KHÔNG THỂ MỞ FILE")
             self.app.error(exc)
+            QTimer.singleShot(0, self.submit_next)
+
+        def send():
+            if item["deadline"] <= time.monotonic():
+                raise ValueError("Kết quả kiểm tra đã hết hạn. Hãy chọn lại file.")
+            if not path.is_file() or file_stamp(path) != item["stamp"]:
+                raise ValueError(FILE_CHANGED)
+            token = None
+            if key:
+                try:
+                    token = self.app.api.request("POST", "/api/network/keys", key)["token"]
+                except Exception:
+                    raise ValueError("Không tiếp nhận được khóa phiên. Kiểm tra nền tảng và phạm vi.") from None
+                finally:
+                    key.clear()
+            return self.app.api.request("POST", PREVIEW + preview_id + "/start", session_token=token)
 
         if not self.app.work(
             "analysis:upload",
-            lambda: self.app.api.request(
-                "POST", "/api/analyze/" + kind, params=params, upload=path, max_upload=limit
-            ),
+            send,
             uploaded,
             failed,
         ):
             failed(ValueError("Ứng dụng đang bận. Vui lòng thử lại."))
+
+    def rename_session(self):
+        item = self.jobs.current()
+        if not item:
+            self.app.notify("Chọn một phiên để đổi tên.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Đổi tên phiên")
+        box = QVBoxLayout(dialog)
+        box.addWidget(text("Tên phiên mới. Tên file gốc được giữ nguyên.", "muted", True))
+        name = QLineEdit(item.get("name") or item["filename"])
+        name.setMaxLength(100)
+        box.addWidget(name)
+        box.addWidget(dialog_footer(dialog, "Lưu tên", cancel=True))
+        size_dialog(dialog, 520, 176)
+        if dialog.exec() and name.text().strip():
+            body = {"name": name.text().strip()}
+            self.request("rename", lambda: self.app.api.request("PATCH", "/api/analysis/jobs/" + item["id"], body),
+                         lambda _: self.refresh())
+        dialog.deleteLater()
 
     def show_wireless(self):
         if not self.job or self.job["id"] != self.job_id or self.job["status"] != "complete":
@@ -642,8 +1051,14 @@ class Analysis(PaginatedPage):
             self.choose_job(job["id"])
 
     def choose_job(self, key, *, keep_history=False):
-        if self.uploading:
+        if self.uploading or self.batch_timer.isActive():
             return
+        if self.transfer or self.previews:
+            self.discard_previews()
+            self.path_label.hide()
+            self.analysis_mode.hide()
+            self.use_key.hide()
+            self.selected_paths = []
         self.keep_history = keep_history
         self.job_id = key
         self.job = None
@@ -744,6 +1159,16 @@ class Analysis(PaginatedPage):
         self.notices.setVisible(bool(view.notices))
         self.notices.setText("\n".join(view.notices))
         self.metrics.set(view.metrics)
+        stats = job.get("summary") or {}
+        if view.can_report and stats.get("analysis_mode") != "network":
+            counts = stats.get("class_counts") or {}
+            self.prediction_chart.set([counts.get(name, 0) for name in LABELS], [name.title() for name in LABELS])
+            events = (stats.get("threat_policy") or {}).get("events_created")
+            self.result_counts.setText(
+                f"Đã phân loại {number(stats.get('predicted_samples'))} mẫu Wi-Fi, "
+                f"gồm {number(stats.get('low_confidence_samples'))} mẫu điểm thấp.\n"
+                f"Cảnh báo Wi-Fi sau khi gom  {number(events)}    Chi tiết còn lưu  {number(job.get('retained_rows'))}"
+            )
         self.report_button.setEnabled(view.can_report)
         summary = evaluation_html(job, self.app.colors)
         if summary != self.evaluation_content or self.evaluation.document().isEmpty():
@@ -751,9 +1176,17 @@ class Analysis(PaginatedPage):
             self.evaluation_content = summary
         self.info.set(job)
         busy = job["status"] in ("running", "queued")
-        self.cancel_button.setEnabled(busy)
+        self.set_queue_busy(busy or bool(self.batch))
+        self.network_button.setVisible(job.get("kind") != "csv" and (view.can_report or busy))
+        if view.can_report and (job.get("summary") or {}).get("analysis_mode") == "network":
+            self.review_button.hide()
+            self.wireless_button.hide()
+            self.result_counts.hide()
+            self.metrics.hide()
+            self.tabs.setTabVisible(0, False)
+            self.tabs.setTabVisible(self.chart_index, False)
+            self.tabs.setCurrentIndex(2)
         self.progress.setVisible(busy)
-        self.start_button.setEnabled(bool(self.path) and not busy)
         self.progress.setRange(0, 0 if busy and view.progress is None else 100)
         if view.progress is not None:
             self.progress.setValue(round(view.progress))
@@ -771,10 +1204,31 @@ class Analysis(PaginatedPage):
         self.refresh()
 
     def cancel(self):
-        if self.job_id:
+        if self.transfer or self.previews:
+            self.discard_previews()
+            self.path_label.setText("Đã hủy kiểm tra. Hãy chọn file để tiếp tục.")
+            self.path_label.setToolTip("")
+            self.selected_paths = []
+            self.path = None
+            self.use_key.hide()
+            self.use_key.setChecked(False)
+            self.analysis_mode.hide()
+            return
+        self.batch.clear()
+        self.release(list(self.preview_ids))
+        self.preview_ids.clear()
+        self.batch_timer.stop()
+        self.active_upload = None
+        if self.uploading:
+            self.cancel_after_upload = True
+            self.app.notify("Đã bỏ hàng đợi. Phiên đang gửi sẽ được hủy ngay khi máy chủ nhận file.")
+            return
+        self.set_queue_busy(False)
+        job_id = self.job_id
+        if job_id:
             self.request(
                 "cancel",
-                lambda: self.app.api.request("POST", "/api/analysis/jobs/" + self.job_id + "/cancel", {}),
+                lambda: self.app.api.request("POST", "/api/analysis/jobs/" + job_id + "/cancel", {}),
                 lambda _: self.refresh(),
             )
 
@@ -803,7 +1257,7 @@ class Analysis(PaginatedPage):
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.cancel_button.setEnabled(False)
-        self.start_button.setEnabled(bool(self.path))
+        self.start_button.setEnabled(False)
         self.refresh()
 
     def report(self):

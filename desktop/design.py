@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .presentation import CLASS_DESCRIPTIONS, CLASS_FULL, CLASSES, cell, number
+from .presentation import CLASS_DESCRIPTIONS, CLASS_FULL, cell, number
 
 DARK = dict(
     bg="#090e12",
@@ -84,6 +84,7 @@ PATHS = {
     "dashboard": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "analysis": "M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h5",
     "live": "M3 8c5-5 13-5 18 0 M6 12c3-3 9-3 12 0 M9 16c2-2 4-2 6 0 M12 20h.01",
+    "network": "M2 12h5l3-8 4 16 3-8h5",
     "alerts": "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4",
     "history": "M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v6l4 2",
     "model": "M8 3v3 M16 3v3 M8 18v3 M16 18v3 M3 8h3 M3 16h3 M18 8h3 M18 16h3 M6 6h12v12H6z M10 10h4v4h-4z",
@@ -152,7 +153,7 @@ def stylesheet(c, font=13):
     #card {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:7px; }}
     #inset {{ background:{c["inset"]}; border:1px solid {c["line"]}; border-radius:6px; }}
     #drop {{ background:{c["inset"]}; border:1px dashed {c["muted"]}; border-radius:10px; }}
-    #drop[drag="true"] {{ border:2px solid {c["accent"]}; background:{c["selected"]}; }}
+    #drop[drag="true"], #drop:focus {{ border:2px solid {c["accent"]}; background:{c["selected"]}; }}
     QPushButton, QToolButton {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:6px; padding:8px 13px; font-weight:600; }}
     QPushButton:hover, QToolButton:hover {{ background:{c["hover"]}; border-color:{c["muted"]}; }}
     QPushButton:pressed {{ background:{c["selected"]}; padding-top:9px; padding-bottom:7px; }}
@@ -194,6 +195,9 @@ def stylesheet(c, font=13):
     QTabBar::tab {{ background:transparent; color:{c["muted"]}; padding:11px 18px; border-bottom:2px solid transparent; }}
     QTabBar::tab:selected {{ color:{c["accent"]}; border-bottom:2px solid {c["accent"]}; }}
     QTabBar::tab:hover {{ color:{c["text"]}; }}
+    QTabBar#networkTabs::tab {{ padding:11px 8px; }}
+    QTabBar#networkTabs::scroller {{ width:28px; }}
+    QTabBar#networkTabs QToolButton {{ padding:0; background:{c["panel"]}; border:1px solid {c["line"]}; }}
     QTableView {{ background:{c["panel"]}; alternate-background-color:{c["panel"]}; border:0; gridline-color:{c["line"]}; selection-background-color:{c["selected"]}; selection-color:{c["text"]}; outline:0; }}
     QTableView::item {{ border-bottom:1px solid {c["line"]}; padding:5px 10px; }}
     QTableView::item:hover {{ background:{c["hover"]}; }}
@@ -864,31 +868,60 @@ class FittedImage(QLabel):
 
 
 class DropZone(QFrame):
-    dropped = Signal(str)
+    dropped = Signal(object)
+    clicked = Signal()
 
     def __init__(self):
         super().__init__()
         self.setObjectName("drop")
         self.setAcceptDrops(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 20, 18, 20)
-        box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         image = QLabel()
-        image.setPixmap(icon("upload", "#42cee5", 28).pixmap(28, 28))
+        image.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        image.setPixmap(icon("upload", size=28).pixmap(28, 28))
         image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         box.addWidget(image)
-        self.caption = text("Kéo thả PCAP, PCAPNG hoặc CSV", "section")
-        self.caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        box.addWidget(self.caption)
-        self.setToolTip("Chọn hoặc kéo thả một file PCAP, PCAPNG hoặc CSV AWID.")
+        self.caption = text("Kéo thả file vào đây hoặc nhấn để chọn", "section", True)
+        hint = text("Định dạng hỗ trợ: CSV, PCAP, PCAPNG", "muted", True)
+        for label in (self.caption, hint):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            box.addWidget(label)
+        self.setAccessibleName(self.caption.text())
+        self.setAccessibleDescription(hint.text())
+        self.setToolTip("Chọn một hoặc nhiều file để kiểm tra trước khi phân tích.")
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
     def path_from(self, event):
         urls = event.mimeData().urls()
-        if len(urls) == 1 and urls[0].isLocalFile():
-            p = Path(urls[0].toLocalFile())
-            if p.suffix.lower() in (".csv", ".pcap", ".pcapng") and p.is_file():
-                return str(p)
-        return None
+        if not urls or any(not item.isLocalFile() for item in urls):
+            return None
+        # Route invalid filenames through the same validation as the file picker
+        # so a failed drop gives a reason and clears the previous selection.
+        return [Path(item.toLocalFile()) for item in urls]
 
     def dragEnterEvent(self, event):
         if self.path_from(event):
@@ -1049,15 +1082,19 @@ class Chart(QWidget):
         if self.kind == "donut":
             self.draw_donut(p, c, values)
         else:
-            area = QRectF(38, 15, self.width() - 52, self.height() - 48)
             maximum = max(max(values), 1)
-            for tick in range(4):
-                y = area.top() + area.height() * tick / 3
+            steps = min(3, int(maximum))
+            ticks = [round(maximum * (1 - i / steps)) for i in range(steps + 1)]
+            labels = [number(value) for value in ticks]
+            width = max(QFontMetricsF(p.font()).horizontalAdvance(label) for label in labels) + 5
+            area = QRectF(width + 8, 15, max(1, self.width() - width - 22), self.height() - 48)
+            for tick, label in zip(ticks, labels):
+                y = area.bottom() - area.height() * tick / maximum
                 p.setPen(QPen(QColor(c["line"]), 1))
                 p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
                 p.setPen(QColor(c["muted"]))
                 p.drawText(
-                    QRectF(0, y - 8, 30, 17), Qt.AlignmentFlag.AlignRight, str(round(maximum * (1 - tick / 3)))
+                    QRectF(0, y - 10, width, 20), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, label
                 )
             points = [
                 QPointF(
@@ -1073,6 +1110,8 @@ class Chart(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(c["accent"]))
                 for point in points:
+                    if point.y() >= area.bottom():
+                        continue
                     p.drawRoundedRect(
                         QRectF(point.x() - width / 2, point.y(), width, max(2, area.bottom() - point.y())), 3, 3
                     )
@@ -1101,16 +1140,14 @@ class Chart(QWidget):
                     except ValueError:
                         return str(value)[-14:]
 
-                p.drawText(
-                    QRectF(area.left(), area.bottom() + 9, area.width() / 2, 20),
-                    Qt.AlignmentFlag.AlignLeft,
-                    caption(self.labels[0]),
-                )
-                p.drawText(
-                    QRectF(area.center().x(), area.bottom() + 9, area.width() / 2, 20),
-                    Qt.AlignmentFlag.AlignRight,
-                    caption(self.labels[-1]),
-                )
+                if len(self.labels) == 1:
+                    p.drawText(QRectF(area.left(), area.bottom() + 9, area.width(), 20),
+                               Qt.AlignmentFlag.AlignHCenter, caption(self.labels[0]))
+                else:
+                    p.drawText(QRectF(area.left(), area.bottom() + 9, area.width() / 2, 20),
+                               Qt.AlignmentFlag.AlignLeft, caption(self.labels[0]))
+                    p.drawText(QRectF(area.center().x(), area.bottom() + 9, area.width() / 2, 20),
+                               Qt.AlignmentFlag.AlignRight, caption(self.labels[-1]))
         p.end()
 
 

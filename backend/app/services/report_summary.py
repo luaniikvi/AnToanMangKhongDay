@@ -7,7 +7,12 @@ from .path_safety import safe_name
 def report_identity(record):
     stamp = datetime.fromisoformat(record["created_at"]).astimezone()
     ssid = record.get("ssid") or (record.get("metadata") or {}).get("ssid")
-    if record["format"] == "pdf" and (record.get("metadata") or {}).get("analysis_version"):
+    metadata = record.get("metadata") or {}
+    if metadata.get("layout") == "analysis":
+        kind, label = "AWID75", "CSV phân tích lại · 75 đặc trưng AWID 2"
+    elif record["format"] == "pdf" and metadata.get("analysis_version") == 3:
+        kind, label = "PhanTichMang", "Phân tích an toàn mạng"
+    elif record["format"] == "pdf" and metadata.get("analysis_version"):
         kind, label = "PhanTichWiFi", "Phân tích an toàn Wi-Fi"
     elif record["format"] == "pdf":
         kind, label = "TongHopCanhBao", "Tổng hợp cảnh báo"
@@ -17,7 +22,7 @@ def report_identity(record):
         kind, label = "CanhBaoChiTiet", "Cảnh báo chi tiết"
     else:
         kind, label = "ChiTietKyThuat", "Chi tiết kỹ thuật"
-    prefix = safe_name(ssid or "KhongXacDinh")
+    prefix = safe_name(ssid or ("Sentinel" if metadata.get("analysis_version") == 3 else "KhongXacDinh"))
     if len(prefix.encode("utf-8")) > 128:
         prefix = "NhieuMang"
     filename = f"{prefix}_{kind}_{stamp:%Y-%m-%d_%H-%M-%S}.{record['format']}"
@@ -144,6 +149,21 @@ def analyze(job, meta, stats):
         findings.append(f'{LABELS[key]} · {counts[key]} mẫu ({percent(ratio(counts[key]))}). '
                         f'{score}{frequency} {guide["summary"]} {guide["false_positive"]}')
         actions.append(f'{LABELS[key]} · ' + ". ".join(guide["actions"][:2]) + ".")
+    explained = summary.get("explanations") or []
+    if explained:
+        findings.append(
+            "TreeSHAP phân rã điểm thô của lớp được chọn. Dấu dương làm tăng điểm so với mốc kỳ vọng, "
+            "dấu âm làm giảm điểm. Đóng góp không chứng minh nguyên nhân của một sự cố."
+        )
+        for row in explained[:3]:
+            ranked = ", ".join(
+                f'{entry["awid_field"]} {entry["contribution"]:+.4g}'
+                for entry in row["features"][:3]
+            )
+            findings.append(
+                f'Dòng/khung {row["source_row"]} · {LABELS.get(row["predicted_label"], UNKNOWN)} '
+                f'({percent(row["prediction_score"])}). Đặc trưng đóng góp lớn nhất gồm {ranked}.'
+            )
     if classified == 0 and consistent:
         conclusion = "Không có mẫu đủ điều kiện phân loại. Chưa thể đánh giá mức độ bất thường của phiên."
         actions.append("Kiểm tra tính tương thích của dữ liệu đầu vào với các đặc trưng của mô hình.")

@@ -8,6 +8,10 @@ from ..services.defense import recommendations
 
 
 SESSION_LIST = """(SELECT j.id,j.filename,j.mode,j.status,j.created_at,
+    (SELECT name FROM analysis_sessions WHERE id=j.session_id) AS name,
+    json_extract(j.summary_json,'$.analysis_mode') AS analysis_mode,
+    EXISTS(SELECT 1 FROM awid_vectors v WHERE v.job_id=j.id) AS has_vectors,
+    json_extract(j.summary_json,'$.network.packets') AS network_packets,
     COALESCE(json_extract(j.summary_json,'$.capture_started_at'),j.started_at,j.created_at) AS session_at,
     COALESCE(json_extract(j.summary_json,'$.samples'),
              json_extract(j.progress_json,'$.processed_samples'),j.retained_rows) AS samples,
@@ -87,6 +91,19 @@ def filter_time(where, params, data, column):
 
 
 def query(conn, operation, data):
+    if operation == "wireless_observation":
+        from ..core.frame_view import saved_frame
+        row = conn.execute("SELECT metadata FROM wireless_observations WHERE detection_id=?", (data["id"],)).fetchone()
+        return saved_frame(row) if row else {}
+    if operation == "analysis_vectors":
+        from .network import vectors
+        return vectors(conn, data)
+    if operation == "network_page":
+        from .network import network_page
+        return network_page(conn, data)
+    if operation == "network_config":
+        row = conn.execute("SELECT body FROM network_config WHERE id=1").fetchone()
+        return json.loads(row[0]) if row else {}
     if data.get('q') and operation in ('detections', 'alerts', 'jobs'):
         # SQLite LIKE folds ASCII only. Allow Vietnamese SSIDs to match across case.
         conn.create_function('wifi_casefold', 1, lambda name: name.casefold() if name else '', deterministic=True)
@@ -105,8 +122,9 @@ def query(conn, operation, data):
         return json.loads(row[0]) if row else {'items':[]}
     if operation == 'observations':
         key = data['job_id']
-        rows = conn.execute("""SELECT id,source_row,predicted_label,source_timestamp FROM detections
-                               WHERE job_id=? ORDER BY source_row LIMIT 20000""", (key,)).fetchall()
+        rows = conn.execute("""SELECT d.id,d.source_row,d.predicted_label,d.source_timestamp,w.metadata
+                               FROM detections d LEFT JOIN wireless_observations w ON w.detection_id=d.id
+                               WHERE d.job_id=? ORDER BY d.source_row LIMIT 20000""", (key,)).fetchall()
         alerts = conn.execute("""SELECT created_at FROM alerts WHERE job_id=? AND evidence_status='valid'
                                  AND origin='automatic_policy' ORDER BY created_at LIMIT 1000""", (key,))
         return rows, [r[0] for r in alerts]
@@ -153,7 +171,7 @@ def query(conn, operation, data):
             # capture, preferring its target BSSID over other visible networks.
             table = SESSION_LIST
             search(where, params, data.get('q'), (
-                'filename', "strftime('%d/%m/%Y %H:%M:%S',session_at,'localtime')",
+                'filename', 'name', "strftime('%d/%m/%Y %H:%M:%S',session_at,'localtime')",
                 "strftime('%Y-%m-%d %H:%M:%S',session_at,'localtime')", 'mode', 'status',
             ), ssid="COALESCE(ssid,'Không xác định')")
             return page(conn, table, where, params, "*", "created_at DESC,id DESC", data)
@@ -187,7 +205,8 @@ def query(conn, operation, data):
                          LEFT JOIN capture_networks n ON n.job_id=d.job_id AND n.bssid=f.bssid"""
             select += ",j.filename,COALESCE(f.ssid,n.ssid) AS ssid,d.timestamp AS detected_at"
             if data.get("report_detail"):
-                select += ",f.bssid"
+                table += " LEFT JOIN wireless_observations w ON w.detection_id=d.id"
+                select += ",f.bssid,w.metadata"
             ssid = "COALESCE(f.ssid,n.ssid)"
         where = [] if data.get("include_provisional") else ["j.status='complete'"]
         params = []

@@ -3,8 +3,9 @@ import {$, $$, el, loading, showError, toast, date, closeDialog} from './ui.js';
 
 const ROUTES = {
   dashboard: ['Tổng quan', () => import('./views/dashboard.js')], live: ['Giám sát mạng', () => import('./views/live.js')],
-  analysis: ['Phân tích & phát hiện AI', () => import('./views/analysis.js')], alerts: ['Cảnh báo an ninh', () => import('./views/alerts.js')],
-  history: ['Lịch sử phân loại', () => import('./views/history.js')], model: ['Mô hình AI', () => import('./views/model.js')],
+  analysis: ['Phân tích file', () => import('./views/analysis.js')], alerts: ['Cảnh báo an ninh', () => import('./views/alerts.js')],
+  network: ['Phân tích mạng', () => import('./views/network.js')],
+  history: ['Lịch sử kết quả', () => import('./views/history.js')], model: ['Mô hình AI', () => import('./views/model.js')],
   reports: ['Báo cáo', () => import('./views/reports.js')], settings: ['Cài đặt', () => import('./views/settings.js')],
 };
 const mobileLayout = window.matchMedia('(max-width: 800px)');
@@ -43,7 +44,7 @@ class Workspace {
     }
     $('#socket-status').textContent = this.socketState === 'connected' ? 'Events: đã kết nối' : this.socketState === 'closed' ? 'Events: đã dừng' : 'Events: kết nối lại';
     if (this.model) {
-      $('#model-mini-title').textContent = this.model.status === 'loaded' ? 'AI Engine sẵn sàng' : 'Model chưa sẵn sàng';
+      $('#model-mini-title').textContent = this.model.status === 'loaded' ? 'AI Wi-Fi sẵn sàng' : 'Model chưa sẵn sàng';
       $('#model-mini-detail').textContent = `${this.model.algorithm} · ${this.model.schema.count} đặc trưng`;
     }
   }
@@ -167,24 +168,24 @@ class Workspace {
     this.pollTimer = this.reconnect = null;
     this.socket?.close(1000); this.disposeView();
   }
-  async uploadFile(file, layout, onProgress, endpoint = null) {
+  async uploadFile(file, onProgress, endpoint, analysisMode = null) {
     if (this.upload) throw new ApiError('Đang có một lượt tải file.', 'job_capacity');
-    const kind = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'pcap';
     const xhr = new XMLHttpRequest(); this.upload = xhr;
     return new Promise((resolve, reject) => {
-      const finish = () => { this.upload = null; };
-      xhr.open('POST', query(endpoint || `/api/analyze/${kind}`, {filename: file.name, csv_layout: !endpoint && kind === 'csv' ? layout : null}));
+      const finish = () => { if (this.upload === xhr) this.upload = null; };
+      xhr.open('POST', query(endpoint, {filename: file.name, analysis_mode: analysisMode}));
       xhr.setRequestHeader('Content-Type', 'application/octet-stream'); xhr.timeout = 150000;
       xhr.upload.addEventListener('progress', event => onProgress(event.lengthComputable ? event.loaded / event.total : null));
       xhr.addEventListener('load', () => {
         finish(); let value;
         try { value = JSON.parse(xhr.responseText); } catch { reject(new ApiError('Backend trả phản hồi không hợp lệ.', 'response_format', xhr.status)); return; }
-        if (xhr.status === 202 || (endpoint && xhr.status === 201)) resolve(value); else reject(new ApiError(value.error?.message || 'Không nhận được file.', value.error?.code || 'upload_failed', xhr.status));
+        if (xhr.status === 200 || xhr.status === 201) resolve(value); else reject(new ApiError(value.error?.message || (typeof value.detail === 'string' && value.detail) || 'Không nhận được file.', value.error?.code || 'upload_failed', xhr.status));
       });
       xhr.addEventListener('error', () => { finish(); reject(new ApiError('Không thể tải file tới backend.', 'network_error')); });
-      xhr.addEventListener('timeout', () => { finish(); reject(new ApiError('Tải file quá thời gian chờ. Kiểm tra danh sách phiên trước khi thử lại.', 'upload_timeout')); });
+      xhr.addEventListener('timeout', () => { finish(); reject(new ApiError('Tải file quá thời gian chờ. Hãy chọn lại file để thử lại.', 'upload_timeout')); });
       xhr.addEventListener('abort', () => { finish(); reject(new ApiError('Đã dừng tải trên trình duyệt. Nếu backend đã nhận xong, phiên vẫn có thể xuất hiện trong danh sách.', 'upload_cancelled')); });
-      xhr.send(file);
+      try { xhr.send(file); }
+      catch { finish(); reject(new ApiError('Không thể đọc file đã chọn. Hãy chọn lại file.', 'file_read')); }
     });
   }
 }

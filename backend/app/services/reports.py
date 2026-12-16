@@ -2,6 +2,8 @@
 
 import csv
 import json
+import math
+import struct
 import os
 from pathlib import Path
 import threading
@@ -11,10 +13,11 @@ import uuid
 
 from ..core.analysis_export import BoundedOutput
 from ..core.wireless import number, timestamp
+from ..core.frame_view import saved_frame
 from ..database.store import now
 from .errors import ServiceError
 from .storage import file_bytes
-from . import pdf_report
+from . import network_report, pdf_report
 from .report_summary import (AUTO_NOTE, LABELS, MODES, PRIORITY, STATES, UNKNOWN, analyze, date_text,
                              percent, summary_rows)
 
@@ -37,7 +40,11 @@ def compact(value):
 
 def spreadsheet_text(value):
     # CSV quoting alone does not prevent spreadsheet formula evaluation.
-    if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+    if isinstance(value, str) and (
+        value.startswith(("\t", "\r", "\n")) or value.lstrip().lstrip("\ufeff").lstrip().startswith(
+            ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+        )
+    ):
         return "'"+value
     return value
 
@@ -77,7 +84,9 @@ class Reports:
         try:
             if scope not in ('retained_detections','threat_events') or format not in ('csv','pdf','xlsx'):
                 raise ServiceError('report_format', 'Unsupported report scope or format', 422)
-            if layout not in ('technical','summary') or (layout=='summary' and (format=='pdf' or scope!='retained_detections')):
+            if layout == "analysis" and (format != "csv" or scope != "retained_detections"):
+                raise ServiceError("report_layout", "Dữ liệu phân tích lại chỉ hỗ trợ CSV đặc trưng AWID 2.", 422)
+            if layout not in ('technical','summary','analysis') or (layout=='summary' and (format=='pdf' or scope!='retained_detections')):
                 raise ServiceError('report_layout', 'Readable summary requires a CSV or XLSX detection report', 422)
             if format == 'pdf' and scope != 'threat_events':
                 raise ServiceError('report_scope', 'PDF is an event summary; use CSV for retained detection details', 422)
@@ -115,6 +124,41 @@ class Reports:
                 'feature_schema_checksum':job['summary'].get('feature_schema_checksum'),
                 'score_semantics':'Uncalibrated classifier score, not probability of compromise',
             }
+            net = job["summary"].get("network")
+            if net:
+                metadata.update(analysis_version=3, analysis_mode=job["summary"].get("analysis_mode"),
+                                network_retained=net.get("retained", {}))
+                retained = metadata["network_retained"]
+                # Automatic Wi-Fi alerts also appear in the correlation stream.
+                # Export the canonical, reviewable alert once, with its current status.
+                counts = net.get("alerts", {})
+                mirrors = counts.get("Wi-Fi", 0)
+                network_total = sum(counts.values()) - mirrors
+                network_rows = max(0, retained.get("events", 0) - mirrors)
+                network_included = min(10, network_rows) if format == "pdf" else network_rows
+                if format == "pdf":
+                    included_alerts = min(total_alerts, pdf_report.PDF_EVENT_LIMIT - network_included)
+                metadata.update(network_events_total=network_total, network_events_included=network_included,
+                                included_alerts=included_alerts, unique_alerts=total_alerts + network_total)
+                if scope == "retained_detections":
+                    count = retained.get("packets", 0)
+                    metadata.update(scope_items_total=net["packets"], scope_items_included=count,
+                                    all_input_results_included=count == net["packets"],
+                                    all_scope_items_included=count == net["packets"])
+                else:
+                    metadata.update(
+                        scope_items_total=network_total + total_alerts,
+                        scope_items_included=network_included + included_alerts,
+                        all_scope_items_included=(
+                            included_alerts == total_alerts and network_total == network_included
+                        ),
+                    )
+            if layout == "analysis":
+                count = job["summary"].get("samples" if job["kind"] == "csv" else "wireless_samples", 0)
+                if not count:
+                    raise ServiceError("analysis_unavailable", "Phiên không có mẫu Wi-Fi AWID 2 để phân tích lại.", 409)
+                metadata.update(scope_items_total=count, scope_items_included=count, all_scope_items_included=True,
+                                all_input_results_included=count == metadata["input_samples"])
             if layout=='summary':
                 metadata.update(all_input_results_included=False,scope_items_included=0,all_scope_items_included=False,
                                 summary_covers_all_input=True,technical_rows_included=0)
@@ -124,12 +168,29 @@ class Reports:
             with part.open('xb') as output:
                 part_created = True
                 bounded = LimitedOutput(output, budget)
-                if layout == "summary" or format == "pdf":
+                if layout != "analysis" and (layout == "summary" or format == "pdf" or net):
                     self._observations(job, stats)
-                    analysis = analyze(job, metadata, stats)
-                if format == "pdf":
+                    if net:
+                        analysis = network_report.analyze_network(
+                            job, metadata, stats, list(self._network(job_id, "events", 10)),
+                            list(self._network(job_id, "incidents", 5)), list(self._network(job_id, "flows", 3)),
+                        )
+                    else:
+                        analysis = analyze(job, metadata, stats)
+                if layout == "analysis":
+                    if self.config.csv_upload_bytes < budget:
+                        bounded = BoundedOutput(output, self.config.csv_upload_bytes, ServiceError(
+                            "analysis_size", "CSV vượt giới hạn nhập lại của dịch vụ. Hãy chọn phiên ngắn hơn.", 413))
+                    self._analysis_csv(bounded, job, metadata["scope_items_total"])
+                elif format == "pdf":
                     metadata["pages"] = pdf_report.render(bounded, job, metadata, analysis,
                         self._alerts(job_id, boundary["max_rowid"], included_alerts))
+                elif net:
+                    groups = self._groups(job, analysis, metadata)
+                    if format == "xlsx":
+                        self._workbook(bounded, groups)
+                    else:
+                        self._group_csv(bounded, groups)
                 else:
                     if layout == "summary":
                         headers, rows = SUMMARY, summary_rows(analysis)
@@ -155,6 +216,95 @@ class Reports:
         finally:
             if part_created: part.unlink(missing_ok=True)
             self._lock.release()
+
+    def _analysis_csv(self, output, job, expected):
+        """Round-trip the actual model input, never approximated packet features."""
+        from ..core.inference import get_inference_engine
+
+        schema = get_inference_engine().schema
+        if job["summary"].get("feature_schema_checksum") != schema.checksum:
+            raise ServiceError("analysis_schema", "Phiên thiếu lược đồ AWID 2 tương thích để xuất lại.", 409)
+        vector = struct.Struct(f"<{len(schema.names)}f")
+        writer = csv.writer(output, lineterminator="\r\n")
+        writer.writerow(schema.names)
+        after = exported = 0
+        while True:
+            rows = self.db.read("analysis_vectors", {"job_id": job["id"], "after": after, "limit": 200})
+            if not rows:
+                break
+            for index, raw in rows:
+                if index <= after or not raw or len(raw) != vector.size or exported >= expected:
+                    raise ServiceError("analysis_vectors", "Dữ liệu đặc trưng lưu theo phiên không nhất quán.", 409)
+                values = vector.unpack(raw)
+                if any(map(math.isinf, values)):
+                    raise ServiceError("analysis_vectors", "Vector AWID 2 chứa giá trị vô hạn.", 409)
+                writer.writerow("?" if math.isnan(value) else format(value, ".9g") for value in values)
+                after = index
+                exported += 1
+        if not exported or exported != expected:
+            raise ServiceError("analysis_incomplete",
+                               f"Chỉ còn {exported}/{expected} vector AWID 2. Cần phân tích lại tệp nguồn.", 409)
+
+    def _network(self, job_id, table, count=None):
+        rows = self._rows("network_page", {"job_id": job_id, "table": table}, count)
+        # The writer appends automatic Wi-Fi mirrors after all network events.
+        if table == "events":
+            return (row for row in rows if row.get("source") != "wifi_ai")
+        return rows
+
+    def _groups(self, job, analysis, metadata):
+        net = analysis["network"]
+        yield "Session Summary", SUMMARY, summary_rows(analysis)
+        if metadata["layout"] == "summary":
+            return
+        key = job["id"]
+        full = metadata["scope"] == "retained_detections"
+        if full:
+            if job["retained_rows"]:
+                yield "Wireless Packets", DETAIL, self._details(job)
+            explanations = job["summary"].get("explanations") or []
+            if explanations:
+                yield network_report.table(
+                    "Wireless TreeSHAP", "source_row predicted_label prediction_score available_features "
+                    "base_value raw_margin features families", explanations,
+                )
+            wifi = net.get("wireless") or {}
+            if wifi.get("networks"):
+                yield network_report.table(
+                    "Wireless Security", "ssid bssid security authentication ciphers pairwise group akm pmf "
+                    "advertisements last_frame recommendations", wifi["networks"],
+                )
+            yield "Protocol Statistics", ("Nhóm", "Giao thức", "Gói", "Tỷ lệ theo lớp", "Dung lượng (B)"), network_report.statistics(net)
+            yield "Traffic Statistics", ("Nhóm", "Đối tượng", "Giá trị", "Đơn vị"), network_report.rankings(net)
+            yield network_report.table("Timeline", "timestamp packets bytes queries", net.get("timeline", []))
+        for table, (name, columns) in network_report.TABLES.items():
+            if full or table in ("events", "incidents"):
+                yield network_report.table(name, columns, self._network(key, table))
+        if metadata["total_alerts"]:
+            yield "Wireless Reviews", EVENTS, self._events(key, metadata["alert_rowid_boundary"])
+        def recommendations():
+            seen = set()
+            for event in self._network(key, "events"):
+                item = network_report.cell(event.get("recommendation"))
+                if item and item not in seen:
+                    seen.add(item)
+                    yield (event.get("rule_id") or event.get("source"), item), None
+            for item in analysis["actions"]:
+                if item not in seen:
+                    yield ("Phiên", item), None
+
+        yield "Recommendations", ("Nguồn", "Khuyến nghị"), recommendations()
+
+    @staticmethod
+    def _group_csv(output, groups):
+        output.write(b"\xef\xbb\xbf")
+        writer = csv.writer(output, lineterminator="\r\n")
+        for group, headers, rows in groups:
+            writer.writerow(("Nhóm dữ liệu", *headers))
+            for values, _ in rows:
+                cells = (percent(v) if h in PERCENT and v is not None else spreadsheet_text(v)
+                         for h, v in zip(headers, values, strict=True))
+                writer.writerow((group, *cells))
 
     def _rows(self, operation, filters, count=None):
         """Stream pages in export order, respecting the optional PDF event limit."""
@@ -192,6 +342,7 @@ class Reports:
         records, _ = self.db.read("observations", {"job_id": job["id"]})
         for row in records:
             frame = self.evidence.get(job["id"], row["source_row"])[1] if self.evidence else {}
+            frame = frame or saved_frame(row)
             channel = frame.get("wlan.ds.current_channel") or frame.get("wlan_radio.channel")
             if channel:
                 channels[channel] += 1
@@ -225,6 +376,7 @@ class Reports:
                 break
             for row in rows:
                 frame = self.evidence.get(job["id"], row["source_row"])[1] if self.evidence and job["kind"] != "csv" else {}
+                frame = frame or saved_frame(row)
                 key = row["predicted_label"]
                 source = row["source_timestamp"]
                 epoch = timestamp(number(source)) if job["kind"] != "csv" else None
@@ -265,31 +417,46 @@ class Reports:
                             for h, v in zip(headers, values, strict=True))
 
     def _excel(self, output, headers, rows):
+        self._workbook(output, [("Báo cáo WiFi", headers, rows)])
+
+    def _workbook(self, output, groups):
         import xlsxwriter
 
         with TemporaryDirectory(dir=self.storage.reports) as tmp:
             options = dict(constant_memory=True, tmpdir=tmp, strings_to_formulas=False, strings_to_urls=False)
             with xlsxwriter.Workbook(output, options) as book:
-                sheet = book.add_worksheet("Báo cáo WiFi")
-                sheet.freeze_panes(1, 0)
-                sheet.set_row(0, 28)
-                header = book.add_format(dict(bold=True, font_color="white", bg_color="#183548", valign="vcenter"))
-                sheet.write_row(0, 0, headers, header)
-                widths = [len(h) + 5 for h in headers]
-                colors = {"normal": "#E9F5ED", "flooding": "#FBF6DC", "impersonation": "#FCEBED",
-                          "injection": "#FFF0E3", None: "#F0F4F7"}
-                styles = {}
-                last = 0
-                for last, (values, key) in enumerate(rows, 1):
-                    for col, (h, value) in enumerate(zip(headers, values, strict=True)):
-                        style = (key, h in PERCENT, headers == SUMMARY and col == 2)
-                        if style not in styles:
-                            styles[style] = book.add_format(dict(bg_color=colors.get(key, colors[None]),
-                                num_format="0.00%" if style[1] else "General", text_wrap=style[2], valign="vcenter"))
-                        write = sheet.write_string if isinstance(value, str) else sheet.write
-                        if write(last, col, value, styles[style]) < 0:
-                            raise ServiceError("xlsx_limit", "Dữ liệu vượt giới hạn ô Excel. Hãy xuất CSV.", 413)
-                        widths[col] = max(widths[col], min(72 if style[2] else 44, len(str(value)) + 3))
-                sheet.autofilter(0, 0, last, len(headers)-1)
-                for col, width in enumerate(widths):
-                    sheet.set_column(col, col, width)
+                for name, headers, rows in groups:
+                    self._sheet(book, name, headers, rows)
+
+    @staticmethod
+    def _sheet(book, name, headers, rows):
+        sheet = book.add_worksheet(name)
+        sheet.freeze_panes(1, 0)
+        sheet.set_row(0, 28)
+        header = book.add_format(dict(bold=True, font_color="white", bg_color="#183548", valign="vcenter"))
+        sheet.write_row(0, 0, headers, header)
+        widths = [len(h) + 5 for h in headers]
+        colors = {"normal": "#E9F5ED", "flooding": "#FBF6DC", "impersonation": "#FCEBED",
+                  "injection": "#FFF0E3", None: "#F0F4F7"}
+        styles = {}
+        last = 0
+        for last, (values, key) in enumerate(rows, 1):
+            for col, (h, value) in enumerate(zip(headers, values, strict=True)):
+                style = (key, h in PERCENT, headers == SUMMARY and col == 2)
+                if style not in styles:
+                    styles[style] = book.add_format(dict(bg_color=colors.get(key, colors[None]),
+                        num_format="0.00%" if style[1] else "General", text_wrap=style[2], valign="vcenter"))
+                write = sheet.write_string if isinstance(value, str) else sheet.write
+                if write(last, col, value, styles[style]) < 0:
+                    raise ServiceError("xlsx_limit", "Dữ liệu vượt giới hạn ô Excel. Hãy xuất CSV.", 413)
+                widths[col] = max(widths[col], min(72 if style[2] else 44, len(str(value)) + 3))
+        sheet.autofilter(0, 0, last, len(headers)-1)
+        for col, width in enumerate(widths):
+            sheet.set_column(col, col, width)
+        if last and "severity" in headers:
+            column = headers.index("severity")
+            for level, fill in (("high", "#FCEBED"), ("medium", "#FBF6DC"), ("low", "#E9F5ED")):
+                sheet.conditional_format(1, column, last, column, {
+                    "type": "cell", "criteria": "equal to", "value": f'"{level}"',
+                    "format": book.add_format({"bg_color": fill, "bold": True}),
+                })

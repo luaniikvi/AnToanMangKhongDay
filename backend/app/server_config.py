@@ -3,10 +3,10 @@
 import math
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import MIB, PROJECT_ROOT, InferenceConfig
+from .config import MIB, PROJECT_ROOT, InferenceConfig, csv_upload_limit
 
 
 def prepare_environment() -> Path:
@@ -34,9 +34,9 @@ class ServerConfig:
     max_jobs: int = 3
     job_queue_bytes: int = 16 * 1024
     job_metadata_bytes: int = 4096
-    csv_upload_bytes: int = 32 * MIB
+    csv_upload_bytes: int = field(default_factory=csv_upload_limit)
     capture_upload_bytes: int = 64 * MIB
-    csv_storage_bytes: int = 32 * MIB
+    csv_storage_bytes: int = 512 * MIB
     capture_storage_bytes: int = 500 * MIB
     report_storage_bytes: int = 100 * MIB
     max_detections_per_job: int = 20_000
@@ -78,9 +78,9 @@ class ServerConfig:
             ("max_jobs", 1, 4),
             ("job_queue_bytes", 1024, 64 * 1024),
             ("job_metadata_bytes", 512, 4096),
-            ("csv_upload_bytes", 1, 32 * MIB),
+            ("csv_upload_bytes", 1, 512 * MIB),
             ("capture_upload_bytes", 1, 500 * MIB),
-            ("csv_storage_bytes", 1, 32 * MIB),
+            ("csv_storage_bytes", 1, 1024 * MIB),
             ("capture_storage_bytes", 1, 500 * MIB),
             ("report_storage_bytes", 1024, 100 * MIB),
             ("max_detections_per_job", 1, 20_000),

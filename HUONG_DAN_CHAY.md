@@ -1,14 +1,25 @@
-# Hướng dẫn chạy WiFi Sentinel AI
+# Hướng dẫn chạy WiFi Sentinel AI 0.8.0
 
-Hướng dẫn này dùng cho Windows với Python 3.13 và thư viện trong `requirements.txt`.
-Đã chạy thử và kiểm chứng trên Windows 10 với Python 3.13.13, LightGBM 4.7.0,
-scikit-learn 1.9.1, pandas 3.1.2, numpy 2.5.5.
+Dùng Python 3.13, các thư viện trong `requirements.txt` và hai artifact AWID tin cậy có sẵn. Chạy lệnh từ thư mục chứa `start.bat`. Ứng dụng chỉ mở dịch vụ loopback. Đóng desktop trước khi chạy web với cùng `runtime/`. Lần mở đầu tiên nâng cấp SQLite lên phiên bản 5. Nếu muốn giữ bản sao lưu, sao lưu toàn bộ thư mục dữ liệu khi dịch vụ đã dừng.
 
-Kết quả kiểm chứng gần nhất: `/api/health` trả `status: ok`, `model_loaded: true`,
-model nạp 75 đặc trưng; đánh giá trên tập giữ lại cho accuracy 98.26% và macro F1 89.67%;
-giải thích TreeSHAP khớp đẳng thức `giá trị nền + Σ đóng góp = margin` với sai số 8.9×10⁻¹⁶.
+## Kali Linux
 
-## 1. Chạy hằng ngày
+Với môi trường mới, tạo môi trường ảo theo mục [Linux trong README](README.md#linux). Xác nhận TShark đọc được và kiểm tra Dumpcap nếu cần Live. Đọc tệp ngoại tuyến không cần quyền thu trực tiếp.
+
+```bash
+.venv/bin/python -m pip check
+tshark -v
+dumpcap -v
+.venv/bin/python -B scripts/desktop.py
+```
+
+Để mở web sau khi đóng desktop, chạy `.venv/bin/python -B scripts/serve.py --open-browser`. Có thể thêm `--runtime-dir work/demo-runtime` vào lệnh khởi chạy để tách dữ liệu demo khỏi lịch sử thật. Dùng tài khoản thường. Chỉ cần helper Polkit khi chủ động chuyển chế độ USB được cấp phép. Không đổi chế độ để đọc tệp hoặc phân tích Managed.
+
+## Windows
+
+Cài Wireshark với TShark để đọc capture. Cần thêm Dumpcap và Npcap cho Live. Chỉ chọn adapter được Dumpcap liệt kê. Kiểm tra thông báo driver, quyền và kiểu liên kết trên chính máy chạy. Bản này chưa được nghiệm thu với Npcap hay adapter thật trên Windows. Cơ chế nhận khóa TK tạm chỉ hỗ trợ Linux.
+
+### Chạy hằng ngày
 
 Mở PowerShell, `cd` vào thư mục project (thư mục chứa `start.bat`), rồi chạy:
 
@@ -26,7 +37,7 @@ Lệnh trên mở cửa sổ desktop Qt và tự chọn cổng nội bộ. Đón
 
 Trình duyệt mở http://127.0.0.1:8000/ khi backend sẵn sàng. Giữ cửa sổ PowerShell trong lúc sử dụng. Nếu cổng 8000 đang bận, thêm `--port 8001` vào cuối lệnh. Không chạy hai phiên dùng chung thư mục `runtime/`.
 
-## 2. Kiểm tra server
+### Kiểm tra dịch vụ
 
 Trong cửa sổ PowerShell thứ hai (đổi cổng nếu cần):
 
@@ -34,11 +45,12 @@ Trong cửa sổ PowerShell thứ hai (đổi cổng nếu cần):
 Invoke-RestMethod http://127.0.0.1:8000/api/health
 Invoke-RestMethod http://127.0.0.1:8000/api/model/info
 Invoke-RestMethod http://127.0.0.1:8000/api/playbooks
+Invoke-RestMethod http://127.0.0.1:8000/api/network/model
 ```
 
 Kết quả health cần có `status: ok` và `model_loaded: true`.
 
-## 3. Đánh giá model trên tập giữ lại
+## Đánh giá mô hình khi có tập giữ lại
 
 Chạy độc lập, không cần mở web. Lệnh này không train lại, không tải dữ liệu, không bắt traffic:
 
@@ -53,7 +65,7 @@ In ra accuracy, macro/weighted F1, balanced accuracy, ECE, precision/recall/F1 t
 Tùy chọn:
 
 ```powershell
-# Đánh giá toàn bộ 575.643 dòng test (khoảng 70 giây trên CPU 2 luồng)
+# Đánh giá toàn bộ tập test
 .\.venv\Scripts\python.exe -B scripts\evaluate_model.py --sample 0
 
 # Mẫu nhỏ để thử nhanh
@@ -63,9 +75,9 @@ Tùy chọn:
 Cùng báo cáo này cũng xem được trên giao diện tại trang **Mô hình AI** (có cache, nên lần
 mở thứ hai tức thì).
 
-## 4. Xem giải thích TreeSHAP
+## Xem giải thích TreeSHAP
 
-1. Mở **Phân tích & phát hiện AI**, tải một file CSV AWID 2 (154/155 cột) hoặc PCAP 802.11.
+1. Mở **Phân tích file**, chọn CSV AWID 2 hoặc bản ghi 802.11, xem tương thích rồi bấm **Bắt đầu phân tích**.
 2. Chờ phiên chuyển sang **Hoàn tất**.
 3. Cuộn xuống panel **"Vì sao AI kết luận như vậy?"**.
 
@@ -86,12 +98,12 @@ $id = (Invoke-RestMethod "http://127.0.0.1:8000/api/analysis/jobs?limit=1").item
 Invoke-RestMethod "http://127.0.0.1:8000/api/analysis/jobs/$id/explanations"
 ```
 
-## 5. Dừng
+## Dừng
 
 Nếu đang chạy Live/Replay, nhấn **Stop** trên web và chờ trạng thái inactive. Sau đó nhấn
 `Ctrl+C` trong cửa sổ server và chờ shutdown hoàn tất trước khi chạy lại.
 
-## 6. Cài môi trường khi chưa có `.venv`
+## Cài môi trường Windows khi chưa có `.venv`
 
 Chỉ làm bước này khi chưa có thư mục `.venv`. Không sao chép `.venv` từ máy khác.
 
@@ -117,7 +129,7 @@ Các lệnh cài cần Internet. `requirements.txt` dùng khoảng phiên bản 
 phiên bản thư viện khác. Nếu thiếu model, khôi phục 2 file trong `saved_models/`; không train
 lại để thay thế.
 
-## 7. Dữ liệu dùng để đánh giá
+## Dữ liệu dùng để đánh giá
 
 `scripts/evaluate_model.py` và trang **Mô hình AI** đọc tập test đã tiền xử lý trong
 `saved_models/preprocessed_data.joblib` (sinh ra từ `data/AWID-CLS-R-Tst.csv`). Nếu thiếu cache
@@ -136,25 +148,14 @@ Lệnh này cần `data/AWID-CLS-R-Trn.csv` và `data/AWID-CLS-R-Tst.csv` và m�
 > có trong `requirements.txt`. Model trong `saved_models/` là artifact tin cậy và phải giữ nguyên.
 
 
-## Phạm vi đã kiểm tra
+## Phân tích và xuất lại
 
-Đã xác nhận trên máy Windows:
-- Backend, giao diện web, SQLite, nạp model và API thông tin model.
-- Upload CSV AWID 2 qua `/api/analyze/csv` và phiên phân tích hoàn tất.
-- Endpoint giải thích TreeSHAP trả về mẫu thật; đẳng thức Shapley khớp tuyệt đối.
-- Endpoint đánh giá trả đủ confusion matrix, per-class, ECE, threshold sweep, robustness.
-- Playbook 4 lớp trả về đúng qua `/api/playbooks` và `/api/playbooks/{id}`.
-- Giao diện trang **Mô hình AI** và panel giải thích trong **Phân tích & phát hiện AI** hiển thị
-  đúng dữ liệu thật (đã kiểm tra bằng trình duyệt, không chỉ bằng API).
+Chọn hoặc kéo thả tệp, đọc trạng thái, số mẫu đã kiểm tra và bảng **Xem chi tiết đặc trưng**. Bấm **Bắt đầu phân tích** khi nút khả dụng. Nếu nhiều tệp được chọn, mỗi tệp tạo một phiên riêng. Nếu tệp có lỗi phải bỏ tệp đó hoặc chọn lại. **Hủy** trong lúc kiểm tra sẽ bỏ bản tạm. Tệp gốc vẫn còn trên máy.
 
-Chưa kiểm tra:
-- PCAP/Replay: cần TShark 4.4.x, 4.6.x hoặc 5.0.x với đủ trường đúng kiểu dữ liệu AWID.
-- Live: cần Npcap, driver/adapter hỗ trợ thu raw 802.11 và quyền capture. Chưa cài driver,
-  chưa bắt traffic thật.
-- Xuất báo cáo PDF (cần ReportLab và font Unicode phù hợp).
-- Độ chính xác trên mạng WPA2/WPA3 thực tế: model huấn luyện trên AWID 2 (testbed WEP), nên
-  chưa có bằng chứng hiệu quả ngoài bộ dữ liệu đó.
+Giới hạn CSV mặc định là 384 MiB mỗi tệp. Muốn thay đổi, đặt biến môi trường trước khi mở ứng dụng, chẳng hạn `export WIFI_SENTINEL_CSV_MIB=400` trên Kali hoặc `$env:WIFI_SENTINEL_CSV_MIB = '400'` trên PowerShell. Phạm vi là 1–512 MiB. Kiểm tra mức thực tế trong **Cài đặt**. [Quy tắc nhập tệp](FILE_ANALYSIS.md) giải thích trường thiếu, nhãn, lỗi cấu trúc và phạm vi kết quả.
 
-Không chạy `python main.py` (kể cả `--eval-only`) để mở web hoặc đánh giá: luồng đó ghi đè
-artifact model và cần `matplotlib`/`seaborn`. Dùng `start.bat` để giữ nguyên model có sẵn, và
-`scripts/evaluate_model.py` để đánh giá chỉ đọc.
+1. Mở **Phân tích file**, chọn PCAP, PCAPNG hoặc CSV tương thích. Để tự nhận diện nếu chưa biết kiểu liên kết. Khi dùng TK thử nghiệm trên Linux, chọn đúng một capture, nhập BSSID và MAC thiết bị được phép rồi xác nhận. Không đưa khóa vào dòng lệnh.
+2. Mở **Phân tích mạng** để xem gói, luồng, DNS, thiết bị và bằng chứng. Trong **Cài đặt**, chỉ khai báo mạng nội bộ, gateway và DNS tin cậy khi biết rõ. Thay đổi áp dụng cho phiên sau.
+3. Chọn phiên đã hoàn tất ở **Báo cáo**. Dùng **CSV dữ liệu phân tích** để xuất lại 75 đặc trưng AWID. Tải tệp rồi mở nguyên trạng trong **Phân tích file**. Dùng **CSV báo cáo**, PDF hoặc Excel để trình bày kết quả.
+4. Khi chạy Live, chọn **TCP/IP và DNS** cho Ethernet, Managed hoặc interface ảo được phép. Chỉ chọn Wi-Fi raw khi đủ khả năng thu 802.11. Kiểm tra đúng thiết bị, quyền giám sát và giới hạn thời lượng. Không bật lưu PCAP nếu không cần giữ bản gốc.
+5. Để thử nghiệm không cần thiết bị, xem [DEMO_GUIDE.md](DEMO_GUIDE.md). Xem [TESTING_REPORT.md](TESTING_REPORT.md) để biết hạng mục đã chạy và giới hạn trên từng nền tảng.

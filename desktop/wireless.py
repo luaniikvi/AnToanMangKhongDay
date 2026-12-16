@@ -542,7 +542,7 @@ class Monitoring(Page):
         super().__init__(
             app,
             "live",
-            "Giám sát Wi-Fi",
+            "Giám sát mạng",
             "Bấm Đọc mạng & thiết bị để cập nhật danh sách Wi-Fi. Trên Linux, cần một card ở chế độ managed và NetworkManager đang chạy để tìm mạng mới.",
         )
         self.interfaces = {}
@@ -580,6 +580,9 @@ class Monitoring(Page):
         tools.addWidget(self.mode_label)
         tools.addWidget(self.mode_button)
         capture.box.addLayout(tools)
+        self.analysis_mode = combo([("Wi-Fi, kết hợp khi đủ dữ liệu", "auto"), ("TCP/IP và DNS (Managed / Ethernet)", "network"),
+                                    ("Chỉ Wi-Fi 802.11", "wireless")])
+        field(capture.box, "Chế độ phân tích", self.analysis_mode)
         self.network = NetworkPicker()
         self.interface = combo([])
         self.bssid = QLineEdit()
@@ -619,6 +622,7 @@ class Monitoring(Page):
         config.box.addWidget(self.ack)
         self.bssid.textChanged.connect(lambda: self.authorized.setChecked(False))
         self.interface.currentIndexChanged.connect(self.probe)
+        self.analysis_mode.currentIndexChanged.connect(self.change_analysis)
         self.bssid.textEdited.connect(self.manual_network)
         self.network.currentIndexChanged.connect(self.network_changed)
         self.live_start = button("Bắt đầu giám sát", self.start_live, "play", "primary")
@@ -639,7 +643,10 @@ class Monitoring(Page):
         self.frame_session = None
         self.last_frames = []
         self.freeze_frames = QCheckBox("Tạm dừng hiển thị (vẫn thu gói tin)")
-        frames = Card()
+        self.network_view = button("Xem gói, luồng và DNS", self.open_network, "network")
+        self.network_view.hide()
+        live.box.addWidget(self.network_view)
+        frames = self.wifi_frames = Card()
         heading = row(text("Khung LIVE", "section"))
         heading.addStretch()
         heading.addWidget(self.freeze_frames)
@@ -648,6 +655,20 @@ class Monitoring(Page):
         frames.box.addWidget(self.frame_table)
         live.box.addWidget(frames)
         return live
+
+    def open_network(self):
+        state = self.states.get("live") or {}
+        self.app.pages["network"].open_session(state.get("session_id"))
+
+    def change_analysis(self):
+        managed = self.analysis_mode.currentData() == "network"
+        for control in (self.bssid, self.frequency, self.monitor, self.ack, self.network):
+            control.setEnabled(not managed)
+        self.ack.setVisible(not managed)
+        self.monitor.setVisible(not managed)
+        self.wifi_frames.setVisible(not managed)
+        self.network_view.setVisible(managed)
+        self.probe()
 
     def add_session_status(self):
         status = MonitorDetailsCard(
@@ -740,7 +761,7 @@ class Monitoring(Page):
         self.mode_button.setEnabled(bool(eligible) and not active and "discover" not in self.pending_requests)
         self.mode_label.setText(f"{name} · {mode.title()}" if eligible else "Chọn USB Wi-Fi")
         self.mode_button.setText("Về Managed" if mode == "monitor" else "Chuyển sang Monitor")
-        self.monitor.setEnabled(mode != "monitor")
+        self.monitor.setEnabled(mode != "monitor" and self.analysis_mode.currentData() != "network")
         if mode == "monitor":
             self.mode_button.setToolTip("Bật lại Wi-Fi thường trên USB và cập nhật danh sách mạng.")
         else:
@@ -809,9 +830,9 @@ class Monitoring(Page):
         phy = self.radios.get(old.get("name"), {}).get("phy")
         self.radios = radios
         selected = next(
-            (i for i, x in enumerate(items, 1) if x["id"] == old.get("id") and x.get("name") in radios), 0
+            (i for i, x in enumerate(items, 1) if x["id"] == old.get("id") and (x.get("name") in radios or self.analysis_mode.currentData() == "network")), 0
         )
-        if not selected:
+        if not selected and self.analysis_mode.currentData() != "network":
             # Follow one physical radio across a rename. Never infer mode from a name suffix.
             candidates = [
                 i
@@ -863,7 +884,7 @@ class Monitoring(Page):
         elif not items:
             placeholder = "Chưa có danh sách Wi-Fi"
             self.network_message += " Bạn có thể nhập BSSID thủ công."
-        self.network.setEnabled(bool(items or previous))
+        self.network.setEnabled(bool(items or previous) and self.analysis_mode.currentData() != "network")
         with QSignalBlocker(self.network):
             self.network.clear()
             self.network.addItem(placeholder, None)
@@ -880,7 +901,7 @@ class Monitoring(Page):
                 saved = dict(previous, connected=None, retained=True)
                 self.network.addItem(self.network_label(saved, True), saved)
                 self.network.setCurrentIndex(self.network.count() - 1)
-        if previous:
+        if previous and self.analysis_mode.currentData() != "network":
             self.network_changed()
         self.update_network_note()
         self.update_mode_button()
@@ -902,6 +923,8 @@ class Monitoring(Page):
             prior = item.get("channel")
             if channel and prior and channel != prior:
                 note += f" {adapter} đang ở kênh {channel}, khác kênh {prior} đã ghi nhận. Ô tần số chỉ dùng để đối chiếu."
+        if self.analysis_mode.currentData() == "network":
+            note = "Thu thụ động trên thiết bị được chọn, không bật Monitor. BSSID và tần số không áp dụng."
         self.network_note.setText(note.strip())
         self.network_note.setVisible(bool(note.strip()))
 
@@ -946,13 +969,14 @@ class Monitoring(Page):
             )
 
     def capabilities(self, value):
-        blockers = value.get("blockers") or []
+        managed = self.analysis_mode.currentData() == "network"
+        blockers = value.get("network_blockers" if managed else "blockers") or []
         links = ", ".join(value.get("supported_link_types_current_mode") or []) or "chưa rõ"
         description = [
             f"Chế độ {value.get('current_mode') or 'chưa rõ'} · Kênh {value.get('current_channel') or '—'} · {links}"
         ]
         hints = []
-        if value.get("monitor_mode") == "supported":
+        if not managed and value.get("monitor_mode") == "supported":
             if value.get("current_mode") == "managed":
                 description[0] += " · Driver hỗ trợ Monitor Mode"
             hints.append("Driver hỗ trợ Monitor Mode. Phiên LIVE xác minh đường thu khi nhận được khung 802.11.")
@@ -1007,15 +1031,18 @@ class Monitoring(Page):
 
             item = self.interface.currentData()
             if not item:
-                raise ValueError("Chọn thiết bị thu Wi-Fi.")
+                raise ValueError("Chọn thiết bị thu.")
+            mode = self.analysis_mode.currentData()
+            managed = mode == "network"
             body = CaptureStart(
+                analysis_mode=mode,
                 interface_id=item["id"],
-                network_bssid=self.bssid.text().strip(),
+                network_bssid=None if managed else self.bssid.text().strip(),
                 authorized=self.authorized.isChecked(),
-                monitor_mode_ack=self.ack.isChecked(),
-                monitor_mode=self.monitor.isChecked(),
+                monitor_mode_ack=not managed and self.ack.isChecked(),
+                monitor_mode=not managed and self.monitor.isChecked(),
                 record_capture=self.record.isChecked(),
-                frequency_mhz=int(self.frequency.text()) if self.frequency.text().strip() else None,
+                frequency_mhz=int(self.frequency.text()) if not managed and self.frequency.text().strip() else None,
                 duration_seconds=self.duration.value(),
             ).model_dump()
         except Exception as exc:
@@ -1114,8 +1141,12 @@ class Monitoring(Page):
         self.show_frames(live.get("session_id"), live.pop("recent_frames", []))
         error = live.get("error") or {}
         message = error.get("message", "")
+        managed = (live.get("options") or {}).get("analysis_mode") == "network"
+        self.analysis_mode.setEnabled(not (live.get("active") or replay.get("active")))
+        self.network_view.setVisible(self.analysis_mode.currentData() == "network" or bool(live.get("session_id")))
+        self.network_view.setEnabled(bool(live.get("session_id")))
         if error.get("code") == "unsupported_tshark":
-            message = "Phiên đã dừng vì dự án yêu cầu TShark 5.0.x để đọc dữ liệu AWID. Kiểm tra phiên bản bằng tshark -v."
+            message = "Cần TShark 4.4.x, 4.6.x hoặc 5.0.x. Kiểm tra phiên bản bằng tshark -v."
         elif error.get("code") == "monitor_unsupported":
             message = (
                 "LIVE đã dừng. Dumpcap từ chối yêu cầu bật Monitor Mode. "
@@ -1129,7 +1160,7 @@ class Monitoring(Page):
                     "Chọn thiết bị đã ở Monitor Mode rồi bắt đầu lại. Xem lỗi gốc trong Trạng thái kỹ thuật."
                 )
         elif (
-            error.get("code") == "no_observed_traffic"
+            not managed and error.get("code") == "no_observed_traffic"
             and (live.get("capture_evidence") or {}).get("captured_packets") == 0
         ):
             diagnostic = live.get("diagnostics") or {}
@@ -1155,7 +1186,7 @@ class Monitoring(Page):
             lines.append(" · ".join(parts))
             if name == "live" and state["status"] != "idle":
                 verified = "đã xác minh" if state.get("capture_verified") else "chưa xác minh"
-                lines.append(f"Đường thu 802.11: {verified}")
+                lines.append(f"Đường thu TCP/IP: {verified}" if managed else f"Đường thu 802.11: {verified}")
             if state.get("last_prediction"):
                 p = state["last_prediction"]
                 score = cell("prediction_score", p.get("prediction_score"))

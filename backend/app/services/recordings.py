@@ -13,7 +13,7 @@ from .path_safety import linked, safe_name
 
 def live_filename(ssid, bssid, started_at):
     """Use local time at capture start, including its original UTC offset."""
-    name = ssid if ssid and ssid.strip() else bssid
+    name = ssid if ssid and ssid.strip() else (bssid or "Network")
     name = safe_name(name)
     return f'{name}_{started_at:%Y-%m-%d_%H-%M-%S}.pcap'
 
@@ -26,7 +26,7 @@ class Recordings:
 
     def register(self, lease, provenance='user_provided_capture', metadata=None):
         info = inspect_capture(lease.path, AnalysisConfig(max_capture_bytes=self.config.capture_upload_bytes))
-        if info.truncated_packets: raise ServiceError('truncated_frames', 'Snaplen-truncated sources cannot be replayed as complete AWID frames', 422)
+        if info.truncated_packets and set(info.link_types) <= {105,127}: raise ServiceError('truncated_frames', 'Snaplen-truncated sources cannot be replayed as complete AWID frames', 422)
         digest = _input_hash(lease.path, None, lease.written)
         extra = {'capture': info.to_dict(), 'decoded_80211_verified': False,
                  'independent_evaluation': False, 'validation': 'structure verified; every frame is checked during Replay', **(metadata or {})}

@@ -41,7 +41,7 @@ def migrate_schema(conn, schema):
         statements.append(f"""INSERT INTO reports(id,job_id,path,bytes,created_at,status,scope,metadata_json,format)
             SELECT id,job_id,path,bytes,created_at,status,scope,metadata_json,{old_format} FROM reports_legacy;
             DROP TABLE reports_legacy;""")
-    statements += ['PRAGMA user_version=4;', 'COMMIT;']
+    statements += ['PRAGMA user_version=5;', 'COMMIT;']
     try:
         conn.executescript('\n'.join(statements))
     except Exception:

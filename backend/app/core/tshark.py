@@ -1,11 +1,14 @@
 """Read-only Windows-first TShark execution with bounded pipes and cleanup.
 
-Only -v, -G fields and -r are used. No interface, elevation or capture action.
+Offline dissection only. No interface, elevation or capture action.
 Npcap is not needed to read a file. Tool failures never diagnose a driver.
 """
 
 from collections import deque
-from contextlib import closing
+from contextlib import closing, contextmanager
+from tempfile import TemporaryDirectory
+
+from ..config import PROJECT_ROOT
 import os
 from pathlib import Path
 import queue
@@ -20,6 +23,7 @@ from .analysis_errors import CaptureToolError
 from .analysis_types import AnalysisConfig, check_cancel
 from .awid_mapping import required_fields, schema_document
 from .frame_view import EXTRA
+from .network_fields import NETWORK_FIELDS, NETWORK_REQUIRED
 
 
 METADATA_FIELDS = {
@@ -48,7 +52,7 @@ def find_tshark(explicit: str | Path | None = None) -> Path:
 
 
 def process_lines(args: list[str], config: AnalysisConfig,
-                  cancel: threading.Event | None = None) -> Iterator[str]:
+                  cancel: threading.Event | None = None, *, env=None, pass_fds=(), wanted=None) -> Iterator[str]:
     """Backpressure: <=8 lines, each <=max_line_bytes; stderr ring <=16 KiB.
 
     Readers use short queue waits so cancellation/early close can always drain
@@ -58,7 +62,7 @@ def process_lines(args: list[str], config: AnalysisConfig,
     try:
         child = subprocess.Popen(
             args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            shell=False, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            shell=False, env=env, pass_fds=pass_fds, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except OSError as exc:
         raise CaptureToolError("tool_start", f"Cannot start TShark: {exc}") from exc
@@ -84,6 +88,12 @@ def process_lines(args: list[str], config: AnalysisConfig,
                 if len(line) > config.max_line_bytes:
                     put(CaptureToolError("tool_output_limit", "TShark emitted an overlong record"))
                     return
+                # -G fields has hundreds of thousands of unused rows. Filter
+                # before crossing the bounded thread queue.
+                if wanted is not None:
+                    parts = line.split(b"\t", 3)
+                    if len(parts) < 3 or parts[2].rstrip(b"\r\n") not in wanted:
+                        continue
                 put(line)
         except (OSError, ValueError) as exc:
             if not stopped.is_set():
@@ -134,6 +144,8 @@ def process_lines(args: list[str], config: AnalysisConfig,
             raise CaptureToolError("tool_timeout", "TShark did not exit after closing stdout") from exc
         readers[1].join(timeout=1)
         if code:
+            if pass_fds:
+                raise CaptureToolError("decryption_failed", "TShark không đọc được phiên đã cấp quyền.")
             evidence = b"".join(diagnostic).decode("utf-8", errors="replace")[-16 * 1024:]
             raise CaptureToolError("tool_failed", f"TShark exit {code}: {evidence}")
     finally:
@@ -149,6 +161,20 @@ def process_lines(args: list[str], config: AnalysisConfig,
             reader.join(timeout=2)
         child.stdout.close()
         child.stderr.close()
+
+
+@contextmanager
+def plain_profile():
+    """Do not inherit personal Wireshark secrets or external key log settings."""
+    root = PROJECT_ROOT / "work"
+    root.mkdir(mode=0o700, exist_ok=True)
+    with TemporaryDirectory(prefix=".dissect-", dir=root) as folder:
+        env = {k:v for k,v in os.environ.items() if k.upper() in {
+            "PATH","SYSTEMROOT","WINDIR","COMSPEC","LANG","LC_ALL","PATHEXT","PROCESSOR_ARCHITECTURE",
+        }}
+        for k in ("WIRESHARK_CONFIG_DIR","HOME","APPDATA","USERPROFILE","XDG_CONFIG_HOME","XDG_DATA_HOME","TEMP","TMP","TMPDIR"):
+            env[k] = folder
+        yield {"env":env}
 
 
 class TShark:
@@ -168,6 +194,9 @@ class TShark:
             fingerprint = (stat.st_size, stat.st_mtime_ns)
             required = required_fields(mapping)
             required.update(METADATA_FIELDS)
+            required.update(NETWORK_REQUIRED)
+            if not mapping:
+                required.pop("wlan.fc.type")
             key = (fingerprint, tuple(sorted(required.items())))
             if self._probe is not None and key == self._fingerprint:
                 return dict(self._probe)
@@ -179,14 +208,15 @@ class TShark:
                     version_lines.append(line)
             match = re.search(r"TShark[^\n]*?\b(\d+)\.(\d+)\.(\d+)", "\n".join(version_lines))
             series = schema_document()["tshark_version_series"]
-            if match is None or list(map(int, match.groups()[:2])) not in ([4, 4], [4, 6], series):
+            if match is None or (mapping and list(map(int, match.groups()[:2])) not in ([4, 4], [4, 6], series)):
                 raise CaptureToolError("unsupported_tshark", "TShark 4.4.x, 4.6.x or 5.0.x is required")
             observed = {}
             optional = set()
-            with closing(process_lines([str(self.path), "-G", "fields"], self.config, cancel)) as lines:
+            wanted = {n.encode() for n in set(required) | set(EXTRA) | NETWORK_FIELDS}
+            with closing(process_lines([str(self.path), "-G", "fields"], self.config, cancel, wanted=wanted)) as lines:
                 for line in lines:
                     parts = line.split("\t")
-                    if len(parts) > 3 and parts[0] == "F" and EXTRA.get(parts[2]) == parts[3]:
+                    if len(parts) > 3 and parts[0] == "F" and (EXTRA.get(parts[2]) == parts[3] or parts[2] in NETWORK_FIELDS):
                         optional.add(parts[2])
                     if len(parts) >= 3 and parts[0] == "P" and parts[2] in required:
                         observed[parts[2]] = "PROTOCOL"
@@ -200,21 +230,30 @@ class TShark:
                 raise CaptureToolError("field_mapping", "Unverified required fields: " + "; ".join(problems))
             self._probe = {"path": str(self.path), "version": ".".join(match.groups()),
                            "required_field_count": len(required), "mapping_status": "verified_schema_and_field_types",
-                           "independent_capture_parity": "pending"}
+                           "independent_capture_parity": "pending",
+                           "awid_fields_verified": bool(mapping),
+                           "unavailable_network_fields": sorted(NETWORK_FIELDS - optional)}
             self._fingerprint = key
             self._optional = tuple(sorted(optional))
             return dict(self._probe)
 
-    def iter_fields(self, path: Path, mapping: tuple[dict, ...], cancel=None):
+    def iter_fields(self, path: Path, mapping: tuple[dict, ...], cancel=None, *, profile=None):
+        if not profile:
+            with plain_profile() as isolated:
+                yield from self.iter_fields(path, mapping, cancel, profile=isolated)
+            return
         self.probe(mapping, cancel)
-        names = tuple(dict.fromkeys([*METADATA_FIELDS, *required_fields(mapping), *self._optional]))
+        names = tuple(sorted(set(METADATA_FIELDS) | set(required_fields(mapping)) | set(self._optional)))
+        if not mapping and "wlan.fc.type" not in self._optional:
+            names = tuple(n for n in names if n != "wlan.fc.type")
         args = [str(self.path), "-n", "-l", "-r", str(path), "-T", "fields",
                 "-E", "header=n", "-E", "separator=/t", "-E", "quote=n",
                 "-E", "occurrence=a", "-E", "aggregator=,",
-                "-o", "wlan.enable_decryption:FALSE", "-o", "wlan.defragment:FALSE"]
+                "-o", "tcp.relative_sequence_numbers:FALSE", "-o", "wlan.defragment:FALSE",
+                "-o", "tls.keylog_file:", "-o", "wlan.enable_decryption:" + ("TRUE" if profile.get("pass_fds") else "FALSE")]
         for name in names:
             args.extend(["-e", name])
-        lines = process_lines(args, self.config, cancel)
+        lines = process_lines(args, self.config, cancel, **(profile or {}))
         try:
             for line in lines:
                 values = line.split("\t")

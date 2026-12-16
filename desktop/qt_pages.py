@@ -1,4 +1,4 @@
-"""Eight native SOC workspaces over the unchanged loopback API."""
+"""Native SOC workspaces over the shared loopback API."""
 
 import json
 from datetime import datetime, time, timezone
@@ -52,6 +52,8 @@ from .qt_base import (
     technical,
 )
 from .wireless import Monitoring
+from .net_settings import DetectorSettings
+from .network import Network, Traffic, constrained, plain, summary_text
 
 MODES_OPTIONS = [
     ("Tất cả nguồn", None),
@@ -68,7 +70,7 @@ class Dashboard(Page):
         super().__init__(
             app,
             "dashboard",
-            "Kiểm tra dữ liệu Wi-Fi",
+            "Tổng quan an ninh",
             "AI tìm dấu hiệu bất thường trong dữ liệu Wi-Fi. Mở ứng dụng sẽ không tự thu dữ liệu từ mạng của bạn.",
         )
         start = Card("Thao tác nhanh")
@@ -83,6 +85,23 @@ class Dashboard(Page):
             )
         )
         self.box.addWidget(start)
+        self.network_card = Card("Phiên mạng gần nhất")
+        self.network_job = None
+        self.network_label = plain()
+        self.network_totals = plain("", None)
+        self.network_chart = Traffic()
+        self.network_events = plain()
+        self.network_card.box.addWidget(self.network_label)
+        self.network_card.box.addWidget(self.network_totals)
+        self.network_card.box.addWidget(self.network_chart)
+        self.network_card.box.addWidget(self.network_events)
+        self.network_card.box.addLayout(row(
+            button("Mở phiên mạng", lambda: app.pages["network"].open_session(self.network_job), "network"),
+            button("Xem DNS", lambda: app.pages["network"].open_session(self.network_job, "dns")),
+            button("Nhóm sự kiện", lambda: app.pages["network"].open_session(self.network_job, "incidents")),
+        ))
+        self.network_card.hide()
+        self.box.addWidget(self.network_card)
         self.saved_title = text("Kết quả đã lưu", "section")
         self.saved_title.setToolTip("Tổng hợp các phiên đã lưu, gồm cả file mẫu.")
         self.box.addWidget(self.saved_title)
@@ -168,7 +187,29 @@ class Dashboard(Page):
         self.app.navigate("analysis")
         self.app.pages["analysis"].choose()
 
+    def load_network(self):
+        api = self.app.api
+        listing = api.get("/api/analysis/jobs", limit=200, session_list="true", status="complete")
+        job = next((j for j in listing["items"] if j.get("analysis_mode") in ("network", "hybrid")), None)
+        if not job:
+            job = next((j for j in listing["items"] if j.get("network_packets")), None)
+        if job:
+            path = "/api/jobs/" + job["id"] + "/network"
+            return job, api.get(path)["summary"], api.get(path + "/incidents", limit=3)["items"], api.get("/api/network/model")
+        return None
+
+    def show_network(self, snapshot):
+        self.network_card.setVisible(bool(snapshot))
+        if snapshot:
+            job, data, incidents, model = snapshot
+            self.network_job = job["id"]
+            self.network_label.setText((job.get("name") or job["filename"]) + " / AI mạng — " + model["message"])
+            self.network_totals.setText(summary_text(data))
+            self.network_chart.show_data(data)
+            self.network_events.setText("\n".join(e["title"] for e in incidents) or "Chưa có sự kiện liên quan được nhóm.")
+
     def refresh(self):
+        self.request("network", self.load_network, self.show_network)
         self.request(
             "refresh",
             lambda: (
@@ -334,6 +375,7 @@ class History(ResultsPage):
             "Lịch sử kết quả",
             "Tìm theo tên Wi-Fi hoặc file. Giờ phát hiện là lúc AI phân loại, theo giờ máy.",
         )
+        self.box.addWidget(button("Lịch sử mạng và DNS", lambda: app.pages["network"].open_session(), "network"))
         self.init_filters("Tìm Wi-Fi, file, nhãn, mã phiên…")
         card = Card()
         self.category = combo(
@@ -419,6 +461,7 @@ class Alerts(ResultsPage):
             "Tên Wi-Fi và thời gian phát hiện lấy theo mẫu đầu tiên của cảnh báo, theo giờ máy.",
         )
         self.current = None
+        self.box.addWidget(button("Cảnh báo đa tầng theo phiên", lambda: app.pages["network"].open_session(tab="events"), "network"))
         self.init_filters("Tìm Wi-Fi, sự kiện, file…")
         card = Card()
         self.severity = combo([("Tất cả mức độ", None)] + SEVERITIES)
@@ -546,7 +589,7 @@ class Model(Page):
         )
         self.box.addWidget(self.metrics)
         context = Card(
-            "Thông tin mô hình",
+            "Mô hình Wi-Fi · AWID 2",
             "AI xem các thông tin như độ dài, loại gói, tần số và tín hiệu. Mỗi loại gói có thể thiếu một số trường.",
         )
         categories = text(" · ".join(CLASS_FULL.values()), "muted", True)
@@ -555,6 +598,11 @@ class Model(Page):
         self.status = text("Đang đọc thông tin AI…", "muted", True)
         context.box.addWidget(self.status)
         self.box.addWidget(context)
+        model = Card("Mô hình mạng · luồng TCP/IP")
+        self.network_state = plain("Đang kiểm tra mô hình mạng…")
+        model.box.addWidget(self.network_state)
+        self.network_meta = technical(model.box, "Đặc trưng, ma trận nhầm lẫn và độ quan trọng", 300)
+        self.box.addWidget(model)
         benchmark = Card(
             "Kết quả kiểm thử",
             "Precision cho biết trong các dòng AI chọn vào một nhóm, bao nhiêu phần trăm là đúng. Recall cho biết AI tìm được bao nhiêu phần trăm số dòng thực sự thuộc nhóm đó. F1 cân bằng hai chỉ số này.",
@@ -605,7 +653,13 @@ class Model(Page):
         self.tabs.addTab(self.detail, "Metadata & hash")
         self.finish()
 
+    def model_status(self, data):
+        self.network_state.setText(" / ".join(str(v) for v in (
+            data.get("algorithm"), data.get("dataset"), data.get("version"), data.get("message")) if v))
+        self.network_meta.set(data)
+
     def refresh(self):
+        self.request("network", lambda: self.app.api.get("/api/network/model"), self.model_status)
         if not self.loaded:
             self.request(
                 "refresh",
@@ -679,10 +733,12 @@ class Reports(PaginatedPage):
         )
         self.pending_job = None
         self.job_choices = []
+        self.job_modes = {}
+        self.no_vectors = set()
         self.export_attempt = None
         self.report_rows = []
         form = Card("Tạo báo cáo")
-        self.job = combo([])
+        self.job = constrained(combo([]))
         self.scope = combo(
             [
                 ("Tóm tắt kết quả", "summary"),
@@ -690,9 +746,15 @@ class Reports(PaginatedPage):
                 ("Cảnh báo chi tiết", "threat_events"),
             ]
         )
-        self.format = combo([("CSV", "csv"), ("PDF phân tích", "pdf"), ("Excel (XLSX)", "xlsx")])
-        form.box.addLayout(row(self.job, self.scope, self.format))
+        self.format = combo([("CSV báo cáo", "csv"), ("PDF phân tích", "pdf"), ("Excel (XLSX)", "xlsx"),
+                             ("CSV dữ liệu phân tích", "analysis")])
+        form.box.addWidget(self.job)
+        form.box.addLayout(row(self.scope, self.format))
+        self.reimport = plain("Xuất 75 đặc trưng AWID 2 để phân tích lại trong Phân tích file. Chỉ dùng cho dữ liệu Wi-Fi tương thích.")
+        self.reimport.hide()
+        form.box.addWidget(self.reimport)
         self.format.currentIndexChanged.connect(self.format_changed)
+        self.job.currentIndexChanged.connect(self.format_changed)
         self.scope.setToolTip("Bản tóm tắt gồm số mẫu và phân loại. Bản chi tiết gồm dữ liệu từng dòng.")
         self.capability = text("Đang kiểm tra khả năng xuất…", "muted")
         form.box.addWidget(self.capability)
@@ -744,8 +806,14 @@ class Reports(PaginatedPage):
         pdf = self.format.currentData() == "pdf"
         if pdf:
             select_value(self.scope, "threat_events")
-        self.scope.setItemText(2, "Phân tích an toàn Wi-Fi" if pdf else "Cảnh báo chi tiết")
-        self.scope.setEnabled(not pdf)
+        analysis = self.format.currentData() == "analysis"
+        if analysis:
+            select_value(self.scope, "retained_detections")
+        self.reimport.setVisible(analysis)
+        self.scope.setItemText(1, "75 đặc trưng AWID 2" if analysis else "Chi tiết kỹ thuật")
+        self.scope.setItemText(2, "Phân tích an toàn mạng" if pdf else "Cảnh báo chi tiết")
+        self.scope.setEnabled(not (pdf or analysis))
+        self.update_actions()
 
     def load_page(self, **params):
         api = self.app.api
@@ -762,10 +830,12 @@ class Reports(PaginatedPage):
             self.refresh()
             return
         self.report_rows = reports["items"]
+        self.job_modes = {item["id"]:item.get("analysis_mode") for item in jobs["items"]}
+        self.no_vectors = {item["id"] for item in jobs["items"] if not item.get("has_vectors", True)}
         self.show_reports()
         self.page_info(reports)
         choices = [
-            (item["id"], item["filename"], item.get("samples", 0), item.get("ssid"))
+            (item["id"], item.get("name") or item["filename"], item.get("samples", 0), item.get("ssid"))
             for item in jobs["items"]
         ]
         if choices != self.job_choices or self.pending_job:
@@ -777,7 +847,7 @@ class Reports(PaginatedPage):
                 self.job_choices = choices
             self.job.setCurrentIndex(max(0, self.job.findData(selected)) if choices else -1)
             self.pending_job = None
-        self.create_button.setEnabled(bool(choices) and not self.creating() and not self.editor.editing)
+        self.update_actions()
         self.capability.setText("Không thể xuất PDF do thiếu thư viện hoặc phông chữ.")
         self.capability.setVisible(not capabilities.get("pdf"))
         self.format.model().item(1).setEnabled(bool(capabilities.get("pdf")))
@@ -797,7 +867,18 @@ class Reports(PaginatedPage):
         item = self.table.current()
         self.download_button.setEnabled(item.get("status") == "ready")
         self.editor.edit.setEnabled(bool(self.table.model.rows) and not self.creating())
-        self.create_button.setEnabled(bool(self.job_choices) and not self.creating() and not self.editor.editing)
+        key = self.job.currentData()
+        network_only = self.job_modes.get(key) in ("network", "insufficient")
+        unavailable = self.format.currentData() == "analysis" and (network_only or key in self.no_vectors)
+        self.reimport.setText(
+            "Phiên TCP/IP không có đặc trưng AWID 2. Chọn CSV báo cáo để xuất lưu lượng mạng."
+            if network_only else
+            "Phiên chưa lưu vector AWID 2. Phân tích lại tệp nguồn để tạo CSV dữ liệu."
+            if unavailable else
+            "Xuất 75 đặc trưng AWID 2 để phân tích lại trong Phân tích file. Chỉ dùng cho dữ liệu Wi-Fi tương thích."
+        )
+        self.create_button.setEnabled(bool(self.job.currentData()) and not unavailable
+                                      and not self.creating() and not self.editor.editing)
 
     def create(self):
         if not self.job.currentData():
@@ -808,7 +889,9 @@ class Reports(PaginatedPage):
             "scope": self.scope.currentData(),
             "format": self.format.currentData(),
         }
-        if body["scope"] == "summary":
+        if body["format"] == "analysis":
+            body.update(scope="retained_detections", format="csv", layout="analysis")
+        elif body["scope"] == "summary":
             body.update(scope="retained_detections", layout="summary")
         if self.creating():
             return
@@ -823,13 +906,13 @@ class Reports(PaginatedPage):
             self.offset = 0
             self.table.search.clear()
             self.show_reports()
-            self.create_button.setEnabled(True)
+            self.update_actions()
             self.app.notify("Đã tạo báo cáo " + report_identity(report)["filename"])
             self.refresh()
 
         def failed(exc):
             attempt["status"] = "failed"
-            self.create_button.setEnabled(True)
+            self.update_actions()
             self.show_reports()
             self.app.error(RuntimeError(f"Không thể tạo báo cáo. {exc}"))
 
@@ -902,6 +985,8 @@ class Settings(Page):
         field(inference.box, "Số dòng mỗi trang", self.page_size)
         inference.box.addWidget(button("Lưu cấu hình xử lý", self.save, "check", "primary"))
         self.add_split(appearance, inference)
+        self.network_settings = DetectorSettings(self)
+        self.box.addWidget(self.network_settings)
         resources = Card(
             "Tài nguyên và lưu trữ",
             "Khi hết dung lượng cho phép, ứng dụng có thể từ chối lưu bản ghi hoặc báo cáo mới.",
@@ -913,6 +998,7 @@ class Settings(Page):
         self.finish()
 
     def refresh(self):
+        self.network_settings.load()
         if not self.loaded:
             self.request("refresh", lambda: self.app.api.get("/api/settings"))
         self.update_health()
@@ -969,7 +1055,8 @@ class Settings(Page):
 PAGES = [
     ("dashboard", "Tổng quan", Dashboard),
     ("analysis", "Phân tích file", Analysis),
-    ("live", "Giám sát Wi-Fi", Monitoring),
+    ("live", "Giám sát mạng", Monitoring),
+    ("network", "Phân tích mạng", Network),
     ("alerts", "Cảnh báo", Alerts),
     ("history", "Lịch sử kết quả", History),
     ("model", "Mô hình AI", Model),

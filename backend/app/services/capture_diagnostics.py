@@ -231,12 +231,15 @@ class CaptureDiagnostics:
                     if modes['ok'] and re.search(r'^\s*\* monitor\s*$', modes['output'], re.M):
                         monitor = 'supported'
         raw = any(x in ('IEEE802_11', 'IEEE802_11_RADIO') for x in links)
-        result = {**interface, 'tools': tools, 'npcap': driver, 'supported_link_types_current_mode': links,
+        network_blockers = [b for b in blockers if b["code"] not in {"npcap_dot11_disabled", "monitor_unsupported"}]
+        if current_mode == "monitor" or (links and all(x in ("IEEE802_11", "IEEE802_11_RADIO") for x in links)):
+            network_blockers.append(dict(code="managed_required", message="Chọn thiết bị Managed hoặc Ethernet."))
+        result = {**interface, 'tools': tools, 'network_blockers':network_blockers, 'npcap': driver, 'supported_link_types_current_mode': links,
                   'monitor_mode': monitor, 'current_mode': current_mode, 'current_channel': current_channel,
                   'raw_link_type_reported': raw, 'capture_verified': False, 'blockers': blockers,
                   'status': 'blocked' if blockers else 'requires_start_and_frame_verification', 'evidence': evidence,
                   'restoration_guid': guid[1] if guid else None,
-                  'note': 'Ethernet in current mode is not proof of permanent hardware incompatibility. Only decoded 802.11 frames verify a capture path.'}
+                  'note': 'Ethernet in current mode is not proof of permanent hardware incompatibility. Raw 802.11 and network capture are verified independently from decoded frames.'}
         check_cancel(cancel)
         with self._lock:
             # A concurrent refresh/removal cannot repopulate retired evidence.

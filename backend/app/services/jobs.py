@@ -11,9 +11,11 @@ from ..core.analysis_errors import AnalysisError
 from ..core.analysis_types import AnalysisConfig, check_cancel
 from ..core.file_analysis import FileAnalyzer
 from ..database.store import encode
+from ..database.network import NetworkSink, vector_payload
+from ..core.multilayer import CaptureSession
 from .errors import ServiceError
 from .evidence import EvidenceCache
-from ..core.frame_view import csv_frames, network_fields
+from ..core.frame_view import csv_frames, network_fields, pack_frames
 
 
 DEFAULT_SETTINGS = {"confidence_threshold": .6, "batch_size": 512, "theme": "dark", "page_size": 50}
@@ -23,9 +25,11 @@ DEFAULT_SETTINGS = {"confidence_threshold": .6, "batch_size": 512, "theme": "dar
 class Job:
     slot: str
     lease: object
-    layout: str
     cancel: threading.Event
     metadata_bytes: int
+    mode: str
+    network_config: dict
+    session_key: object = None
 
 
 class JobManager:
@@ -41,7 +45,7 @@ class JobManager:
         self._closing = False
         self._stream = None
         self.settings = dict(DEFAULT_SETTINGS)
-        self.analyzer = FileAnalyzer(engine, AnalysisConfig(chunk_rows=512), config.tshark_path)
+        self.analyzer = FileAnalyzer(engine, AnalysisConfig(chunk_rows=512, max_csv_bytes=config.csv_upload_bytes), config.tshark_path)
         self._thread = threading.Thread(target=self._serve, name="file-analysis-worker", daemon=True)
 
     def start(self, settings=None):
@@ -74,18 +78,19 @@ class JobManager:
         with self._lock:
             if self._stream == key: self._stream = None
 
-    def submit(self, slot, lease, layout):
+    def submit(self, slot, lease, layout, mode="auto", session_key=None):
         with self._lock:
             if slot not in self._slots or self._closing:
                 raise ServiceError("analysis_unavailable", "Upload admission has expired", 503)
+            network_config = self.db.read("network_config")
             payload = {"id": lease.id, "filename": lease.filename, "kind": lease.kind,
                 "source_bytes": lease.written, "input_path": str(lease.path), "csv_layout": layout,
-                "settings": dict(self.settings)}
+                "settings": {**self.settings, "network":network_config, "analysis_mode":mode}}
             metadata_bytes = len(encode(payload).encode("utf8"))
             if metadata_bytes > self.config.job_metadata_bytes or self._metadata_bytes + metadata_bytes > self.config.job_queue_bytes:
                 raise ServiceError("job_capacity", "Job metadata byte budget reached", 429)
             self.db.write("create_job", payload)
-            job = Job(slot, lease, layout, threading.Event(), metadata_bytes)
+            job = Job(slot, lease, threading.Event(), metadata_bytes, mode, network_config, session_key)
             self._jobs[lease.id] = job
             self._metadata_bytes += metadata_bytes
             lease.transferred = True
@@ -174,11 +179,12 @@ class JobManager:
             if not self.db.write("start", {"id": key}):
                 raise AnalysisError("cancelled", "Job was cancelled before analysis started")
             self.events.offer("job.updated", {"job_id": key, "status": "running"}, key=key, mode="offline")
-            # The engine is shared; only the layout changes per run, not the model.
             analyzer = self.analyzer
-            if analyzer.config.csv_layout != job.layout:
-                analyzer.config = replace(analyzer.config, csv_layout=job.layout)
-            run = analyzer.run(job.lease.path, kind=job.lease.kind, cancel=job.cancel)
+            session = None if job.lease.kind == "csv" else CaptureSession(
+                config=job.network_config, mode=job.mode, sink=NetworkSink(self.db, key, job.cancel),
+                session_key=job.session_key)
+            run = analyzer.run(job.lease.path, kind=job.lease.kind, cancel=job.cancel, session=session)
+            run.expected_sha256 = job.lease.expected_sha256
             last_update = 0.0
             with closing(run.iter_chunks()) as chunks:
                 for chunk in chunks:
@@ -191,8 +197,11 @@ class JobManager:
                                   else getattr(chunk, 'frames', ()))
                         appended = self.db.write("append_batch", {"id": key, "records": records, "progress": chunk.progress,
                             "networks": [network_fields(frame) for frame in frames],
-                            "model_checksum": chunk.inference.model_checksum,
-                            "feature_schema_checksum": chunk.inference.feature_schema_checksum})
+                            "frames": pack_frames(frames) if retained < self.config.max_detections_per_job else [],
+                            "summary": run.summary if session else None,
+                            "vectors": vector_payload(chunk.inference),
+                            "model_checksum": chunk.inference.model_checksum if chunk.inference else None,
+                            "feature_schema_checksum": chunk.inference.feature_schema_checksum if chunk.inference else None})
                         retained += appended['retained_rows']
                         n = appended['retained_rows']
                         self.evidence.put(key, records, chunk.inference, n, frames)
@@ -205,11 +214,23 @@ class JobManager:
         except Exception as exc:
             if run is not None: summary = run.summary
             status = "cancelled" if getattr(exc, "code", None) == "cancelled" else "failed"
-            error = {"code": getattr(exc, "code", "analysis_failed"), "message": str(exc)[:4096]}
+            message = "Đã hủy phân tích. Kết quả tạm không được dùng để kết luận." if status == "cancelled" else str(exc)[:4096]
+            error = {"code": getattr(exc, "code", "analysis_failed"), "message": message}
         finally:
+            if job.session_key:
+                job.session_key.close()
             summary["source"] = job.lease.filename
             summary["mode"] = "offline"
-            summary["input_copy_retained"] = False
+            # Finish closing the owned snapshot before a terminal status can be read.
+            try:
+                self.storage.discard(job.lease)
+                summary["input_copy_retained"] = False
+            except Exception as exc:
+                status = "failed"
+                summary["input_copy_retained"] = True
+                error = {"code": "upload_cleanup_failed", "message": str(exc)[:4096]}
+                with self._lock:
+                    self._failures[key] = error
             summary["retained_detections"] = retained if status == "complete" else 0
             summary["detail_retention_policy"] = "first_n_records; full-file counts remain in this summary"
             try:
@@ -218,11 +239,6 @@ class JobManager:
                 status = "failed"
                 error = {"code": "terminal_persistence_failed", "message": str(exc)[:4096]}
                 with self._lock: self._failures[key] = error
-            try:
-                self.storage.discard(job.lease)
-            except Exception as exc:
-                with self._lock:
-                    self._failures[key] = {"code": "upload_cleanup_failed", "message": str(exc)[:4096]}
             with self._lock:
                 self._jobs.pop(key, None)
                 self._metadata_bytes -= job.metadata_bytes

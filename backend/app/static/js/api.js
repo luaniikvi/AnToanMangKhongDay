@@ -12,7 +12,7 @@ export function query(path, params) {
   return path + (values.size ? '?' + values.toString() : '');
 }
 
-export async function request(path, {method = 'GET', body, signal, timeout = 10000} = {}) {
+export async function request(path, {method = 'GET', body, signal, timeout = 10000, headers = {}, keepalive = false} = {}) {
   const controller = new AbortController();
   const stop = () => controller.abort();
   if (signal?.aborted) throw new DOMException('View closed', 'AbortError');
@@ -20,7 +20,7 @@ export async function request(path, {method = 'GET', body, signal, timeout = 100
   const timer = setTimeout(stop, timeout);
   try {
     const response = await fetch(path, {method, signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
-      headers: body === undefined ? {} : {'Content-Type': 'application/json'},
+      keepalive, headers: body === undefined ? headers : {...headers, 'Content-Type': 'application/json'},
       body: body === undefined ? undefined : JSON.stringify(body)});
     const raw = await response.text();
     if (raw.length > 2 * 1024 * 1024) throw new ApiError('Phản hồi vượt giới hạn giao diện.', 'response_limit');
@@ -56,7 +56,7 @@ const TITLES = {
   job_capacity: 'Hàng đợi phân tích đang đầy', settings_busy: 'Có tác vụ đang hoạt động',
   database_busy: 'Database đang bận', database_quota: 'Database đã chạm giới hạn',
   report_quota: 'Kho báo cáo đã đầy', upload_quota: 'Không đủ chỗ cho bản upload',
-  wrong_link_type: 'Capture không tương thích với model Wi-Fi', csv_schema: 'CSV không đúng schema được yêu cầu',
+  wrong_link_type: 'Kiểu liên kết không tương thích với chế độ đã chọn', csv_schema: 'Không xác minh được cấu trúc CSV',
   field_mapping: 'Chưa xác minh được các trường trích xuất', missing_tshark: 'Chưa tìm thấy TShark',
   incompatible_values: 'Có giá trị đầu vào không hợp lệ', ambiguous_field: 'Frame có trường lặp không thể ánh xạ',
   phase_not_implemented: 'Chức năng chưa được triển khai', protected_history: 'Phiên còn dữ liệu được bảo vệ',

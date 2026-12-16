@@ -88,6 +88,43 @@ def number(value):
     return "—" if value is None else f"{int(value):,}".replace(",", ".")
 
 
+def coverage(value):
+    return "Chưa xác định" if value is None else f"{value:.2%}".replace(".", ",")
+
+
+def preview_text(item, capture):
+    """Keep file-wide counts separate from observations in the checked rows."""
+    unit = "gói" if capture else "dòng"
+
+    def count(name):
+        return number(item[name]) if item.get(name) is not None else "Chưa xác định"
+
+    lines = []
+    if item.get("format"):
+        lines.append(item["format"])
+    if not item.get("can_start") and item.get("reason"):
+        lines.append(item["reason"])
+    if "checked_rows" in item:
+        structure = f"Tổng số {unit}  {count('total_rows')}"
+        if not capture:
+            structure += f"    Số cột  {count('column_count')}"
+        labels = {True: "Có nhãn gốc", False: "Không có nhãn gốc"}.get(item.get("has_labels"), "Nhãn chưa xác định")
+        lines.append(f"{structure}    {labels}")
+        if item.get("checked_rows") is not None:
+            checked = f"Đã kiểm tra {count('checked_rows')} {unit}"
+            lines.append(checked + (" trong toàn file." if item.get("complete_scan") else ". Độ phủ và số mẫu thiếu chỉ ước tính cho toàn file."))
+        if item.get("mapped_count") is not None and (item["mapped_count"] or not capture):
+            lines.append(f"Ánh xạ {count('mapped_count')}/75 đặc trưng    Thiếu {count('missing_count')} trường")
+        if item.get("checked_samples"):
+            lines.append(f"Trong {count('checked_samples')} mẫu Wi-Fi, {coverage(item.get('coverage'))} ô có giá trị.")
+            lines.append(f"Thiếu dữ liệu  {count('insufficient_samples')} mẫu    Chỉ có 1/75  {count('single_value_samples')} mẫu")
+        elif not capture and item.get("checked_rows") is None:
+            lines.append("Độ phủ và số mẫu thiếu dữ liệu chưa xác định.")
+    if item.get("can_start") and item.get("reason"):
+        lines.append(item["reason"])
+    return "\n".join(lines)
+
+
 def cell(column, value):
     if value is None:
         return "—"
@@ -116,16 +153,16 @@ def cell(column, value):
 
 def friendly_error(code):
     return {
-        "csv_schema": "File CSV không đúng định dạng. Hãy chọn dữ liệu AWID 2 hoặc dùng file mẫu ở trang Tổng quan.",
-        "unknown_label": "Không đọc được nhãn gốc trong CSV. Hãy kiểm tra cột cuối của file.",
+        "csv_schema": "Chọn CSV AWID 2, CSV kỹ thuật Wi-Fi tương thích hoặc CSV dữ liệu phân tích. CSV báo cáo không dùng làm đầu vào AI.",
+        "unknown_label": "Không đọc được nhãn gốc trong CSV. Hãy kiểm tra cột class.",
         "invalid_csv": "Không đọc được bảng dữ liệu. Hãy lưu CSV theo dạng UTF-8 và kiểm tra các cột.",
-        "not_80211": "Có frame không giải mã được thành Wi-Fi 802.11. Hãy thử một file capture 802.11 hợp lệ khác.",
-        "wrong_link_type": "File chứa gói Ethernet/IP hoặc loại gói không phù hợp. Model này cần capture Wi-Fi 802.11.",
+        "not_80211": "Khung không đủ điều kiện phân tích Wi-Fi. Chọn Tự nhận diện cho capture Ethernet/IP hoặc hỗn hợp.",
+        "wrong_link_type": "Kiểu liên kết không tương thích với chế độ đã chọn. Kiểm tra kiểu đóng gói trong Wireshark.",
         "malformed_frame": "File có frame lỗi. Chưa thể xác nhận kết quả phân tích của toàn bộ file.",
         "truncated_frames": "Một số frame bị cắt ngắn khi thu. Hãy dùng capture giữ đủ dữ liệu của frame.",
         "empty_capture": "File không có gói tin để phân tích.",
         "empty_input": "File đang trống. Hãy chọn file có dữ liệu.",
-        "csv_width": "Số cột CSV không đúng cấu trúc AWID. Hãy kiểm tra loại dữ liệu và lựa chọn cấu trúc CSV.",
+        "csv_width": "Một dòng không đúng số cột. Hãy kiểm tra dấu phân cách và các trường ở dòng báo lỗi.",
         "incompatible_values": "File chứa giá trị không đọc được. Hãy kiểm tra cấu trúc và nội dung file.",
         "tool_timeout": "Đọc capture vượt thời gian cho phép. Hãy thử file nhỏ hơn hoặc kiểm tra TShark.",
         "missing_tshark": "Chưa tìm thấy TShark để đọc file capture.",
@@ -222,7 +259,8 @@ def present_analysis(job):
                 "code", "terminal_persistence_failed" if status == "complete" else status
             )
             message = (
-                friendly_error(code)
+                (job.get("kind") == "csv" and (job.get("error") or {}).get("message"))
+                or friendly_error(code)
                 or "Phân tích chưa hoàn tất. Mở Thông tin kỹ thuật để xem nguyên nhân chi tiết."
             )
             return AnalysisPresentation(
@@ -245,6 +283,15 @@ def present_analysis(job):
             source,
             fraction,
             (progress.get("processed_samples", samples), None, None, None),
+        )
+    if summary.get("analysis_mode") == "network":
+        net = summary.get("network") or {}
+        dns = net.get("dns") or {}
+        return AnalysisPresentation(
+            "Hoàn tất", "Đã phân tích lưu lượng mạng",
+            f"{number(net.get('packets'))} gói / {number(net.get('flows'))} luồng / {number(dns.get('queries'))} truy vấn DNS.",
+            "Mở Phân tích mạng để xem địa chỉ, giao thức, bằng chứng và cảnh báo.",
+            source=source, can_report=True,
         )
     counts = summary.get("class_counts") or {}
     normal = counts.get("normal", 0)

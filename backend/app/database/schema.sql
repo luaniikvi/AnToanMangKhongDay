@@ -98,3 +98,24 @@ CREATE TABLE IF NOT EXISTS session_deletion (
     slot INTEGER PRIMARY KEY CHECK(slot=1), token TEXT NOT NULL,
     plan_json TEXT NOT NULL, committed INTEGER NOT NULL DEFAULT 0
 );
+
+-- v5. One compressed block of the exact ordered AWID inputs per inference batch.
+CREATE TABLE IF NOT EXISTS wireless_observations (
+    detection_id INTEGER PRIMARY KEY REFERENCES detections(id) ON DELETE CASCADE,
+    metadata BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS awid_vectors (
+    job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+    last_row INTEGER NOT NULL, block BLOB NOT NULL, PRIMARY KEY(job_id,last_row)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS network_records (
+    job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('packets','flows','dns','arp','events','incidents','predictions','links','devices')),
+    seq INTEGER NOT NULL, body TEXT NOT NULL CHECK(json_valid(body)),
+    PRIMARY KEY(job_id,kind,seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS network_flow ON network_records(job_id,kind,json_extract(body,'$.flow_id'))
+    WHERE kind IN ('packets','dns','events','predictions');
+CREATE INDEX IF NOT EXISTS network_event_time ON network_records(job_id,kind,json_extract(body,'$.timestamp'))
+    WHERE kind='events';
+CREATE TABLE IF NOT EXISTS network_config (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);

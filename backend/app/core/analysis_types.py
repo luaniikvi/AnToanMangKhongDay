@@ -2,12 +2,12 @@
 
 import math
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import pandas as pd
 
-from ..config import MIB
+from ..config import MIB, csv_upload_limit
 from .analysis_errors import AnalysisError
 from .inference import InferenceResult
 
@@ -17,13 +17,13 @@ class AnalysisConfig:
     chunk_rows: int = 512
     chunk_bytes: int = 8 * MIB
     max_line_bytes: int = 256 * 1024
-    max_csv_bytes: int = 8 * 1024 * MIB
+    max_csv_bytes: int = field(default_factory=csv_upload_limit)
     max_capture_bytes: int = 500 * MIB
     max_rows: int = 10_000_000
     max_report_bytes: int = 100 * MIB
     tool_idle_seconds: float = 30.0
     tool_timeout_seconds: float = 600.0
-    csv_layout: str = "awid"
+    csv_layout: str = "auto"  # Backward-compatible hint. Detection always uses the content.
 
     def __post_init__(self):
         for name, lower, upper in (
@@ -47,8 +47,8 @@ class AnalysisConfig:
                 or not 0.05 <= value <= 3600
             ):
                 raise ValueError(f"{name} must be finite and between 0.05 and 3600 seconds")
-        if self.csv_layout not in {"awid", "features"}:
-            raise ValueError("csv_layout must be awid or features")
+        if self.csv_layout not in {"auto", "awid", "features"}:
+            raise ValueError("csv_layout must be auto, awid or features")
 
 
 def check_cancel(cancel: threading.Event | None):
@@ -83,11 +83,18 @@ class InputChunk:
     bytes_processed: int
     prepared: bool = False
     frames: tuple[dict, ...] = ()
+    # An AWID CSV needs its original strings for the frame inspector, but its
+    # numeric fields have already been parsed and validated by the CSV reader.
+    validated_features: pd.DataFrame | None = None
+
+    @property
+    def prepared_frame(self) -> pd.DataFrame | None:
+        return self.frame if self.prepared else self.validated_features
 
 
 @dataclass(frozen=True, slots=True)
 class AnalysisChunk:
-    inference: InferenceResult
+    inference: InferenceResult | None
     source_rows: tuple[int, ...]
     source_timestamps: tuple[str | None, ...]
     expected_labels: tuple[int | None, ...]
@@ -97,6 +104,8 @@ class AnalysisChunk:
 
     def rows(self):
         """Only one bounded chunk; consumers must stream instead of collecting."""
+        if self.inference is None:
+            return
         for prediction, row, timestamp, label in zip(
             self.inference.predictions,
             self.source_rows,

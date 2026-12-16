@@ -22,14 +22,14 @@ export function mount(app, root, ctx) {
     params = {job_id: session.value, class_id: category.value, status: quality.value, mode: source.value, severity: severity.value, q: search.value, ...range};
     offset = 0; revision++; app.refresh();
   });
-  root.append(pageHeader('Lịch sử phân loại', 'Tra cứu các chi tiết dự đoán còn được lưu trong lịch sử.', [link('Phân tích file', 'analysis', 'scan', 'primary')]),
+  root.append(pageHeader('Lịch sử kết quả', 'Tra cứu các chi tiết dự đoán còn được lưu trong lịch sử.', [link('Lịch sử mạng','network','activity'), link('Phân tích file', 'analysis', 'scan', 'primary')]),
     el('div', {class: 'page-notice'}, notice('Lịch sử mặc định chỉ gồm phiên hoàn tất. Score chưa hiệu chỉnh; ưu tiên đến từ sự kiện được policy tổng hợp hoặc review thủ công, không xác nhận tấn công.')),
     panel('Lịch sử phân loại', 'Thời gian lọc theo múi giờ của trình duyệt · Có phân trang', el('div', {}, form, filterErrors, results)));
   return async () => {
     const version = revision;
     if (!loadedSessions) {
-      const jobs = await ctx.get('/api/analysis/jobs', {limit: 200});
-      session.replaceChildren(el('option', {value: ''}, 'Tất cả phiên'), ...jobs.items.map(job => el('option', {value: job.id}, job.filename + ' · ' + job.id.slice(0, 8))));
+      const jobs = await ctx.get('/api/analysis/jobs', {limit: 200,session_list:true});
+      session.replaceChildren(el('option', {value: ''}, 'Tất cả phiên'), ...jobs.items.map(job => el('option', {value: job.id}, (job.name || job.filename) + ' · ' + job.id.slice(0, 8))));
       if (initialJob && !jobs.items.some(job => job.id === initialJob)) {
         const job = await ctx.get('/api/analysis/jobs/' + encodeURIComponent(initialJob)); session.append(el('option', {value: job.id}, job.filename));
       }

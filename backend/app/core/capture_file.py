@@ -1,7 +1,7 @@
 """Bounded structural validation of PCAP/PCAPNG before running TShark.
 
 No packet payload is retained or parsed into invented model features here.
-Conservative policy: every declared interface must be 802.11 (105/127).
+Link admission is separate from per-frame AWID eligibility.
 """
 
 from dataclasses import asdict, dataclass
@@ -14,6 +14,8 @@ from .analysis_types import AnalysisConfig, check_cancel
 
 
 WIFI_LINK_TYPES = {105: "IEEE 802.11", 127: "Radiotap + IEEE 802.11"}
+# NULL, Ethernet, RAW, LOOP, SLL, IPv4, IPv6, SLL2, and raw WLAN.
+SUPPORTED_LINK_TYPES = {0, 1, 101, 108, 113, 228, 229, 276, *WIFI_LINK_TYPES}
 MAX_PACKET_BYTES = 4 * 1024 * 1024
 
 
@@ -102,6 +104,8 @@ def inspect_capture(path: Path, config: AnalysisConfig,
                 if section:
                     if struct.unpack(endian + "HH", fixed[4:8]) != (1, 0):
                         _fail("Unsupported PCAPNG section version")
+                elif block_type == 0x0A:
+                    raise AnalysisError("embedded_secrets", "PCAPNG chứa khối khóa giải mã. Hãy xuất bản sao không kèm khóa.")
                 elif block_type == 1:
                     if len(fixed) < 8 or len(interfaces) >= 64:
                         _fail("Invalid/too many PCAPNG interfaces")
@@ -138,9 +142,9 @@ def inspect_capture(path: Path, config: AnalysisConfig,
                 source.seek(start + length)
         else:
             _fail("File content is neither supported PCAP nor PCAPNG")
-    unsupported = sorted(link_types - WIFI_LINK_TYPES.keys())
+    unsupported = sorted(link_types - SUPPORTED_LINK_TYPES)
     if unsupported:
-        raise AnalysisError("wrong_link_type", f"Non-Wi-Fi link type(s) {unsupported}; Ethernet/IP or mixed captures cannot be used with this AWID model")
+        raise AnalysisError("wrong_link_type", f"Kiểu liên kết chưa hỗ trợ {unsupported}")
     if not packets:
         raise AnalysisError("empty_capture", "No packets found in capture")
     return CaptureInfo(fmt, tuple(sorted(link_types)), packets, truncated, size)

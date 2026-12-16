@@ -142,15 +142,17 @@ def style_file_dialog(dialog, parent, save=False):
             widget.setIconSize(QSize(19, 19))
 
 
-def choose_file(parent, title="Chọn dữ liệu phân tích", capture=False):
+def choose_file(parent, title="Chọn dữ liệu phân tích", capture=False, multiple=False):
     dialog = QFileDialog(parent, title, str(Path.cwd() / "work"))
     dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
-    dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+    dialog.setFileMode(QFileDialog.FileMode.ExistingFiles if multiple else QFileDialog.FileMode.ExistingFile)
     dialog.setNameFilter(
-        "Wi-Fi capture (*.pcap *.pcapng)" if capture else "Dữ liệu Wi-Fi (*.csv *.pcap *.pcapng)"
+        "Capture (*.pcap *.pcapng)" if capture else "Dữ liệu mạng (*.csv *.pcap *.pcapng)"
     )
     style_file_dialog(dialog, parent)
-    return dialog.selectedFiles()[0] if dialog.exec() else None
+    if not dialog.exec():
+        return None
+    return dialog.selectedFiles() if multiple else dialog.selectedFiles()[0]
 
 
 def save_file(parent, name):
