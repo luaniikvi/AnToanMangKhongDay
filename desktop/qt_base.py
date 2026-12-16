@@ -111,7 +111,10 @@ def style_file_dialog(dialog, parent, save=False):
     dialog.setLabelText(QFileDialog.DialogLabel.Reject, "Hủy")
     dialog.setViewMode(QFileDialog.ViewMode.Detail)
     size_dialog(dialog, 900, 580)
-    dialog.setSidebarUrls([QUrl.fromLocalFile("D:/"), QUrl.fromLocalFile(str(Path.cwd() / "work"))])
+    places = [Path.cwd() / "work", Path.cwd()]
+    if os.name == "nt" and Path("D:/").is_dir():
+        places.insert(0, Path("D:/"))
+    dialog.setSidebarUrls([QUrl.fromLocalFile(str(path)) for path in places if path.is_dir()])
     sidebar = dialog.findChild(QListView, "sidebar")
     if sidebar:
         sidebar.setMinimumWidth(150)
@@ -169,7 +172,7 @@ def save_file(parent, name):
     suffix = Path(name).suffix.lower()
     filename, _ = QFileDialog.getSaveFileName(
         parent, "Lưu báo cáo", str(directory / Path(name).name), f"{suffix[1:].upper()} (*{suffix})",
-        options=QFileDialog.Option.DontUseNativeDialog
+        options=QFileDialog.Option.DontUseNativeDialog | QFileDialog.Option.DontConfirmOverwrite
     )
     if not filename:
         return None
@@ -178,8 +181,8 @@ def save_file(parent, name):
         target = directory / target
     if not target.suffix:
         target = target.with_suffix(suffix)
-        if target.exists() and not confirm(parent, "Ghi đè báo cáo", f"Ghi đè {target.name}?", True, "Ghi đè"):
-            return None
+    if target.exists() or target.is_symlink():
+        raise ValueError("Tên tệp đã tồn tại. Hãy chọn tên khác để giữ nguyên bản cũ.")
     if target.suffix.lower() != suffix:
         raise ValueError(f"Chọn tên file có đuôi {suffix} cho báo cáo này.")
     return str(target)
@@ -199,10 +202,13 @@ class Page(QScrollArea):
         self.content.setObjectName("page")
         self.setWidget(self.content)
         self.box = QVBoxLayout(self.content)
-        self.box.setContentsMargins(26, 24, 26, 24)
+        self.box.setContentsMargins(20, 16, 20, 20)
         self.box.setSpacing(16)
         heading = text(title, "title")
         heading.setToolTip(description)
+        self.page_heading = heading
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(description)
         header = row(heading)
         header.addStretch()
         self.box.addLayout(header)
@@ -219,7 +225,7 @@ class Page(QScrollArea):
         self.loading_delay.timeout.connect(lambda: self.loading.setVisible(self.busy))
         self.splits = []
 
-    def request(self, key, function, callback=None):
+    def request(self, key, function, callback=None, on_error=None):
         if key in self.pending_requests:
             return False
 
@@ -236,7 +242,7 @@ class Page(QScrollArea):
 
         def error(exc):
             finished()
-            self.app.error(exc)
+            (on_error or self.app.error)(exc)
 
         accepted = self.app.work(self.name + ":" + key, function, done, error)
         if accepted:
@@ -511,7 +517,16 @@ class PaginatedPage(Page):
                 # once if the user changed filters or pages while it was busy.
                 self.refresh()
 
-        self.request("refresh", lambda: self.load_page(**params), receive)
+        def failed(exc):
+            if params != self.page_parameters():
+                self.refresh()
+            else:
+                self.refresh_failed(exc)
+
+        self.request("refresh", lambda: self.load_page(**params), receive, failed)
+
+    def refresh_failed(self, exc):
+        self.app.error(exc)
 
     def page(self, step):
         self.offset = max(0, self.offset + step * self.app.page_size)

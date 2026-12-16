@@ -98,10 +98,16 @@ class JobManager:
         self.events.offer("job.updated", {"job_id": lease.id, "status": "queued"}, key=lease.id, mode="offline")
         return lease.id
 
+    def update_network_settings(self, values):
+        with self._lock:
+            if self._slots or self._stream is not None:
+                raise ServiceError("settings_busy", "Chờ tác vụ kết thúc trước khi lưu quy tắc mạng.", 409)
+            return self.db.write("network_config", values)
+
     def update_settings(self, values):
         with self._lock:
             if self._slots or self._stream is not None:
-                raise ServiceError("settings_busy", "Wait for uploads and jobs to finish before changing inference settings", 409)
+                raise ServiceError("settings_busy", "Chờ tải tệp và phân tích hoàn tất trước khi lưu cấu hình xử lý.", 409)
             self.db.write("settings", values)
             self.settings = dict(values)
             self.engine.config = replace(self.engine.config, confidence_threshold=values["confidence_threshold"], batch_size=values["batch_size"])

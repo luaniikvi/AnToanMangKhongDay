@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from html import escape
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
@@ -9,13 +10,14 @@ from PySide6.QtWidgets import (
     QSizePolicy, QTabBar, QVBoxLayout, QWidget,
 )
 
-from .design import Card, Chart, DataTable, button, combo, text
-from .presentation import number, cell
+from .api import ApiError
+from .design import Card, Chart, DataTable, button, combo, text, wrap_long_words
+from .presentation import MODES as ORIGINS, number, cell
 from .qt_base import Page, disclosure, page_buttons, row, select_value, size_dialog, update_pager
 
 TABLES = {
     "packets": ("Gói tin", "number timestamp src_ip src_port dst_ip dst_port protocol length flags interface"),
-    "flows": ("Luồng", "flow_id src_ip src_port dst_ip dst_port protocol packets bytes duration state"),
+    "flows": ("Luồng", "flow_id start src_ip src_port dst_ip dst_port protocol packets bytes duration state"),
     "dns": ("DNS", "number timestamp response domain query_type client server rcode response_ms answers"),
     "arp": ("ARP", "number timestamp src_ip sender_mac dst_ip target_mac opcode gratuitous interface"),
     "devices": ("Thiết bị", "device interface vlan packets bytes protocols peers queries baseline_bps latest_bps"),
@@ -25,13 +27,13 @@ TABLES = {
     "predictions": ("AI mạng", "flow_id label score src_ip dst_ip version"),
 }
 HEADERS = dict(
-    number="Gói", timestamp="Thời gian thu", src_ip="IP nguồn", dst_ip="IP đích", src_port="Cổng nguồn",
+    number="Gói", timestamp="Thời gian thu", start="Bắt đầu", src_ip="IP nguồn", dst_ip="IP đích", src_port="Cổng nguồn",
     dst_port="Cổng đích", length="Byte", packets="Gói", bytes="Byte", protocol="Giao thức",
     interface="Thiết bị thu", flags="Cờ TCP", duration="Giây", state="Trạng thái", flow_id="Luồng",
     response="Chiều", domain="Tên miền", query_type="Loại", client="Máy trạm", server="Máy chủ",
     rcode="Phản hồi", response_ms="Độ trễ (ms)", answers="Địa chỉ trả về", opcode="Opcode",
     sender_mac="MAC gửi", target_mac="MAC đích", gratuitous="Tự thông báo", title="Dấu hiệu",
-    category="Nhóm", severity="Ưu tiên", source="Nguồn", sources="Nguồn", basis="Cơ sở liên kết",
+    category="Nhóm", severity="Ưu tiên", source="Phát hiện bởi", sources="Phát hiện bởi", basis="Cơ sở liên kết",
     label="Dự đoán", score="Điểm mô hình", version="Phiên bản", condition="Điều kiện",
     evidence="Bằng chứng", false_positives="Khả năng dương tính giả", recommendation="Khuyến nghị",
     confidence="Độ tin cậy", explanation="Đóng góp đặc trưng", threshold="Ngưỡng", window="Cửa sổ (s)",
@@ -86,11 +88,11 @@ def summary_text(data, dns=False):
             f"Trong số đã ghép có mã, thành công {ratio(d.get('success_rate'))}, lỗi {ratio(d.get('failure_rate'))}. "
             f"mDNS có {number(d.get('mdns_queries'))} truy vấn và {number(d.get('mdns_responses'))} phản hồi."
         )
-    alerts = data.get("alerts") or {}
+    alerts = data.get("alerts")
     return (
         f"{number(data.get('packets'))} gói / {number(data.get('bytes'))} byte / "
         f"{number(data.get('devices'))} thiết bị gửi / {number(data.get('macs'))} MAC / {number(data.get('flows'))} luồng / {number(d.get('queries'))} truy vấn DNS\n"
-        "Cảnh báo theo nhóm    " + "    ".join(f"{key}  {number(alerts.get(key, 0))}" for key in GROUPS)
+        "Cảnh báo theo nhóm    " + "    ".join(f"{key}  {number(alerts.get(key, 0) if alerts is not None else None)}" for key in GROUPS)
     )
 
 
@@ -154,9 +156,10 @@ class Traffic(QWidget):
             self.dns = dns
         key = "queries" if dns else "bytes"
         title = "Truy vấn DNS" if dns else "Lưu lượng (byte)"
-        self.caption.setText(f"{title} theo khoảng {number(data.get('bin_seconds'))} giây")
+        self.caption.setText(f"{title} · khoảng {number(data.get('bin_seconds'))} giây có gói")
         points = data.get("timeline") or []
-        self.chart.set([p.get(key, 0) for p in points], [clock(p.get("timestamp")).split()[-1] for p in points])
+        points = [p for p in points if p.get(key) is not None and p.get("timestamp") is not None]
+        self.chart.set([p[key] for p in points], [clock(p["timestamp"]).split()[-1] for p in points])
         self.rank()
 
     def rank(self):
@@ -164,7 +167,8 @@ class Traffic(QWidget):
         key = self.select.currentData()
         values = self.data.get(key) or d.get(key) or {}
         if key == "outcomes" and d:
-            values = {"Thành công": d.get("success", 0), "Thất bại": d.get("failure", 0)}
+            values = {name: d[key] for name, key in (("Thành công", "success"), ("Thất bại", "failure"))
+                      if d.get(key) is not None}
         total = self.data.get("packets") if key in ("layers", "protocols") else None
         rows = sorted(values.items(), key=lambda pair: -pair[1])
         self.ranking.set([dict(name=k, value=number(n) + (f" ({n/total:.1%})" if total else "")) for k, n in rows])
@@ -192,16 +196,34 @@ def audit_text(audit):
 
 class Network(Page):
     def __init__(self, app):
-        super().__init__(app, "network", "Phân tích mạng", "Gói tin, luồng, DNS và cảnh báo theo từng phiên.")
+        super().__init__(app, "network", "Lưu lượng mạng", "Gói tin, luồng, DNS và cảnh báo theo từng phiên.")
         self.job_id, self.version, self.offset, self.params, self.job_query = None, 0, 0, {}, ""
-        self.search_job = edit("Tên phiên hoặc file")
+        self.search_job = edit("Tên hoặc mã phiên")
+        self.search_job.setToolTip("Tìm theo tên tệp, tên Wi-Fi, tên phiên hoặc mã phiên.")
         self.jobs = constrained(combo([]))
+        self.jobs.setPlaceholderText("Chọn phiên")
         self.jobs.setAccessibleName("Phiên phân tích")
         self.jobs.currentIndexChanged.connect(self.choose)
         self.search_job.returnPressed.connect(self.find)
-        self.box.addLayout(row(self.search_job, button("Tìm phiên", self.find), self.jobs))
+        self.report_link = button("Báo cáo", self.report, "reports")
+        self.analysis_link = button("Kết quả Wi-Fi", self.analysis, "analysis")
+        self.analysis_link.hide()
+        self.report_link.setEnabled(False)
+        self.box.addLayout(row(self.search_job, button("Tìm phiên", self.find), self.jobs, self.report_link))
+        self.session_title = ""
+        self.updated_at = None
         self.scope = plain("Đang tải phiên…")
-        self.box.addWidget(self.scope)
+        scope_bar = row(self.scope, self.analysis_link)
+        scope_bar.setStretch(0, 1)
+        self.box.addLayout(scope_bar)
+        self.empty_actions = QWidget()
+        actions = row(button("Phân tích tệp", lambda: app.navigate("analysis"), "analysis", "primary"),
+                      button("Mở Phát lại", self.open_replay, "play"))
+        actions.addStretch()
+        actions.setContentsMargins(0, 0, 0, 0)
+        self.empty_actions.setLayout(actions)
+        self.empty_actions.hide()
+        self.box.addWidget(self.empty_actions)
         self.overview = Card()
         self.totals = plain("", None)
         self.traffic = Traffic()
@@ -227,8 +249,10 @@ class Network(Page):
         self.tabs.setObjectName("networkTabs")
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setExpanding(False)
+        self.tabs.setAccessibleName("Bảng dữ liệu trong phiên")
         for kind, (title, _) in TABLES.items():
             self.tabs.setTabData(self.tabs.addTab(title), kind)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.panel.box.addWidget(self.tabs)
         self.query, self.ip, self.flow = edit("Tìm trong toàn phiên"), edit("Địa chỉ IP", 64), edit("Mã luồng", 64)
         self.response = combo([("Hỏi và đáp", None), ("Truy vấn", "false"), ("Phản hồi", "true")])
@@ -258,7 +282,13 @@ class Network(Page):
             field.returnPressed.connect(self.apply)
         self.tabs.currentChanged.connect(self.change_table)
         self.change_table(0, refresh=False)
+        self.params = {"sort": self.sort.currentData(), "desc": self.desc.currentData()}
+        self.panel.hide()
         self.finish()
+
+    def open_replay(self):
+        self.app.pages["live"].tabs.setCurrentIndex(1)
+        self.app.navigate("live")
 
     def change_table(self, index, refresh=True):
         self.kind = self.tabs.tabData(index)
@@ -273,21 +303,36 @@ class Network(Page):
         header = self.grid.table.horizontalHeader()
         header.setToolTip("Dùng bộ lọc phía trên để sắp xếp toàn bộ dữ liệu.")
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        metrics = self.grid.table.fontMetrics()
         for i, key in enumerate(keys):
-            self.grid.table.setColumnWidth(i, 240 if key in ("title", "domain", "basis") else
-                                           172 if key in ("src_ip","dst_ip","client","server","timestamp","device","src_mac","dst_mac") else 128)
+            preferred = 240 if key in ("title", "domain", "basis") else 170 if key in (
+                "src_ip", "dst_ip", "client", "server", "device", "src_mac", "dst_mac") else 110
+            if key in ("timestamp", "start"):
+                preferred = metrics.horizontalAdvance("00/00 00:00:00.000") + 26
+            self.grid.table.setColumnWidth(i, max(preferred, metrics.horizontalAdvance(HEADERS[key]) + 32))
         self.grid.table.doubleClicked.connect(lambda: self.inspect())
         self.panel.box.insertWidget(self.panel.box.count()-1, self.grid)
         self.response.setVisible(self.kind == "dns")
         self.filters.setVisible(self.kind == "events")
         grouped = self.kind in ("links", "devices")
+        self.flow.setVisible(self.kind not in ("links", "devices", "arp"))
+        self.flow.setEnabled(self.kind not in ("links", "devices", "arp"))
+        if not self.flow.isEnabled():
+            self.flow.clear()
         self.sort.clear()
         options = [("Dung lượng", "bytes"), ("Số gói", "packets")] if grouped else [("Thời gian", "timestamp")]
         if self.kind == "flows":
+            options = [("Bắt đầu", "start"), ("Kết thúc", "end")]
             options.extend([("Dung lượng", "bytes"), ("Số gói", "packets"), ("Thời lượng", "duration")])
+        elif self.kind == "dns":
+            options.append(("Độ trễ (ms)", "response_ms"))
+        elif self.kind == "predictions":
+            options.append(("Điểm mô hình", "score"))
+        elif self.kind == "packets":
+            options.extend([("Số thứ tự", "number"), ("Độ dài (byte)", "length")])
         for title, key in options:
             self.sort.addItem(title, key)
-        self.sort.setVisible(self.kind == "flows" or grouped)
+        self.sort.setVisible(len(options) > 1)
         self.desc.setToolTip("Thứ tự theo thời gian hoặc trường luồng đã chọn")
         self.query.clear()
         if refresh:
@@ -297,13 +342,26 @@ class Network(Page):
         self.job_id = self.jobs.currentData()
         self.reset()
 
+    def report(self):
+        if self.job_id and self.report_link.isEnabled():
+            self.app.pages["reports"].select_job(self.job_id)
+            self.app.navigate("reports")
+
+    def analysis(self):
+        if self.job_id and self.app.pages["analysis"].choose_job(self.job_id, resume=True) is not False:
+            self.app.navigate("analysis")
+
     def find(self):
         self.job_query = self.search_job.text().strip()
         self.job_id = None
+        with QSignalBlocker(self.jobs):
+            self.jobs.setCurrentIndex(-1)
         self.reset()
 
     def open_session(self, key=None, tab="packets", **filters):
         self.job_id = key
+        with QSignalBlocker(self.jobs):
+            self.jobs.setCurrentIndex(self.jobs.findData(key) if key else -1)
         self.job_query = ""
         self.search_job.clear()
         with QSignalBlocker(self.tabs):
@@ -314,6 +372,7 @@ class Network(Page):
         self.ip.setText(filters.get("ip") or "")
         select_value(self.category, filters.get("category"))
         self.apply(refresh=False)
+        self.verticalScrollBar().setValue(0)
         self.app.navigate(self.name)
 
     def reset(self, refresh=True):
@@ -344,13 +403,34 @@ class Network(Page):
         self.offset = 0
         self.version += 1
         self.grid.set([])
+        self.clear_snapshot()
         self.info.setText("Đang tải…")
         if refresh:
             self.refresh()
 
+    def clear_snapshot(self):
+        self.updated_at = None
+        self.session_title = ""
+        self.empty_actions.hide()
+        self.scope.setText("Đang đọc dữ liệu phiên…")
+        self.jobs.setToolTip("")
+        self.audit.hide()
+        self.audit.clear()
+        self.audit_toggle.hide()
+        self.overview.hide()
+        self.traffic.show_data({}, self.kind == "dns")
+        self.report_link.setEnabled(False)
+        self.analysis_link.hide()
+        self.previous.setEnabled(False)
+        self.next.setEnabled(False)
+
     def turn(self, step):
         self.offset = max(0, self.offset + step * self.page_size)
         self.version += 1
+        self.grid.set([])
+        self.info.setText("Đang đọc trang…")
+        self.previous.setEnabled(False)
+        self.next.setEnabled(False)
         self.grid.table.scrollToTop()
         self.refresh()
 
@@ -363,17 +443,39 @@ class Network(Page):
         params = dict(self.params, limit=self.page_size, offset=self.offset)
         def fetch():
             api = self.app.api
-            listing = api.get("/api/analysis/jobs", limit=200, session_list="true", q=query)
+            listing = api.get("/api/analysis/jobs", limit=200, session_list="true", network_only="true", q=query)
             jobs = listing["items"]
             best = next((j for j in jobs if j.get("analysis_mode") in ("network", "hybrid")), None)
             if not best:
                 best = next((j for j in jobs if j.get("network_packets")), jobs[0] if jobs else {})
-            current = key if key and (any(j["id"] == key for j in jobs) or listing["total"] > len(jobs)) else best.get("id")
+            current = key or best.get("id")
             if not current:
                 return version, jobs, None, {}, {}
             url = "/api/jobs/" + current + "/network"
-            return version, jobs, current, api.get(url), api.get(url + "/" + kind, **params)
-        self.request("snapshot", fetch)
+            try:
+                if not any(j["id"] == current for j in jobs):
+                    # The requested session may be older than the bounded recent list.
+                    selected = api.get("/api/analysis/jobs/" + current)
+                    if selected.get("id") != current:
+                        raise ValueError("Mã phiên trả về không khớp.")
+                    jobs = [selected, *jobs]
+                snapshot = api.get(url)
+                if snapshot.get("job_id") != current:
+                    raise ValueError("Dữ liệu mạng thuộc phiên khác.")
+                return version, jobs, current, snapshot, api.get(url + "/" + kind, **params)
+            except ApiError as exc:
+                if exc.status == 404:
+                    return version, [j for j in jobs if j["id"] != current], current, {"missing": True}, {}
+                raise
+
+        def failed(exc):
+            if version != self.version:
+                self.refresh()
+                return
+            when = f"Dữ liệu cũ lúc {self.updated_at}. " if self.updated_at else ""
+            self.scope.setText(f"{when}Không đọc được phiên. {exc}")
+            self.info.setText("Thử lại bằng nút Làm mới.")
+        self.request("snapshot", fetch, on_error=failed)
 
     def received(self, value):
         version, jobs, current, snapshot, rows = value
@@ -383,7 +485,7 @@ class Network(Page):
         self.job_id = current
         choices = [(j["id"], (j.get("name") or j["filename"]) + " / " + j["id"][:8]) for j in jobs]
         if current and not any(key == current for key, _ in choices):
-            choices.insert(0, (current, current))
+            choices.insert(0, (current, "Phiên không còn lưu · " + current[:8]))
         if choices != getattr(self, "_choices", None) or self.jobs.currentData() != current:
             with QSignalBlocker(self.jobs):
                 self.jobs.clear()
@@ -391,6 +493,26 @@ class Network(Page):
                     self.jobs.addItem(title, key)
                 select_value(self.jobs, current)
             self._choices = choices
+        if snapshot.get("missing") or not current:
+            self.clear_snapshot()
+            self.grid.set([])
+            self.panel.hide()
+            self.empty_actions.setVisible(not jobs)
+            self.scope.setText(
+                "Phiên này không còn lưu. Chọn phiên khác để xem dữ liệu." if current else
+                "Không tìm thấy phiên phù hợp. Thử tên khác hoặc xóa nội dung tìm kiếm." if self.job_query else
+                "Chưa có phiên lưu lượng. Chọn tệp PCAP hoặc PCAPNG để xem gói tin, luồng và DNS."
+            )
+            return
+        self.empty_actions.hide()
+        self.updated_at = datetime.now().strftime("%H:%M:%S")
+        job = next(j for j in jobs if j["id"] == current)
+        source = ORIGINS.get(job.get("mode"), "Chưa rõ nguồn")
+        self.session_title = f"{source} · {job.get('name') or job.get('filename') or '—'} · {current}"
+        self.jobs.setToolTip(escape(self.session_title))
+        self.jobs.setAccessibleDescription(self.session_title)
+        self.report_link.setEnabled(snapshot.get("status") == "complete")
+        self.analysis_link.setVisible(self.report_link.isEnabled() and snapshot.get("mode") in ("hybrid", "wireless"))
         data = snapshot.get("summary") or {}
         self.panel.setVisible(bool(current))
         self.overview.setVisible(bool(data.get("packets")))
@@ -406,21 +528,23 @@ class Network(Page):
         audit_value = audit_text(audit)
         if self.audit.toPlainText() != audit_value:
             self.audit.setPlainText(audit_value)
-        if not current:
-            self.scope.setText("Chưa có phiên phù hợp. Chọn Phân tích file để mở PCAP hoặc PCAPNG.")
-            return
-        scope = MODES.get(snapshot.get("mode"), "Chưa rõ") + " / " + cell("status", snapshot.get("status"))
+        try:
+            created = datetime.fromisoformat(job.get("created_at")).astimezone().strftime("%d/%m/%Y %H:%M:%S")
+        except (TypeError, ValueError, OverflowError, OSError):
+            created = "—"
+        scope = (f"{source} · {current[:8]} · {MODES.get(snapshot.get('mode'), 'Chưa rõ phương pháp')} · "
+                 f"{cell('status', snapshot.get('status'))} · Tạo phiên {created}\n"
+                 f"Giờ gói tại máy  {clock(data.get('start'))} – {clock(data.get('end'))} · "
+                 f"Đã lưu {number((snapshot.get('retained') or {}).get('packets'))} / {number(data.get('packets'))} gói")
         if snapshot.get("status") != "complete":
             scope += " / Dữ liệu tạm, phiên chưa hoàn tất."
         if not data.get("packets"):
-            scope += " / Chưa có dữ liệu IP. Kiểm tra lớp liên kết hoặc trạng thái mã hóa."
+            scope += " / Chưa có thống kê gói trong phiên."
         if data.get("topology_limited") or data.get("cardinality_limited") or (data.get("dns") or {}).get("cardinality_limited"):
             scope += " / Đã giới hạn thống kê địa chỉ."
         if snapshot.get("error"):
             scope += " / " + snapshot["error"]["message"]
-        if self.kind == "predictions" and data.get("ai"):
-            scope += " / " + data["ai"]["message"]
-        self.scope.setText(scope)
+        self.scope.setText(wrap_long_words(scope))
         dns = self.kind == "dns"
         self.traffic.show_data(data, dns)
         self.totals.setText(summary_text(data, dns))
@@ -434,21 +558,34 @@ class Network(Page):
             "incidents":"Các sự kiện có liên hệ, chưa xác nhận tấn công.",
             "predictions":"Chỉ có kết quả khi mô hình mạng sẵn sàng và luồng đã đóng.",
         }.get(self.kind, "Nhấp đúp một dòng để mở chi tiết và lọc gói liên quan.")
-        self.info.setText(f"{number(rows['total'])} kết quả trong dữ liệu giữ lại. {extra}")
+        if self.kind == "predictions":
+            ai = data.get("ai") or {}
+            extra = ai.get("message") or "Không có thông tin phiên bản AI mạng của phiên này."
+            if ai.get("status") == "untrained":
+                extra += " Có thể tra thống kê và quy tắc trong phiên nếu có dữ liệu."
+        if dns and (data.get("dns") or {}).get("queries") == 0:
+            extra = ("Phiên Wi-Fi chỉ có khung 802.11, không quan sát được truy vấn DNS."
+                     if snapshot.get("mode") == "wireless" else "Không quan sát được truy vấn DNS trong phiên.")
+        first = self.offset + 1 if rows["items"] else 0
+        self.info.setText(f"{source} · {number(first)}–{number(self.offset + len(rows['items']))} / "
+                          f"{number(rows['total'])} kết quả trong phần đã lưu. {extra}")
 
     @staticmethod
     def render(record):
         row = dict(record, raw=record)
-        if row.get("timestamp") is not None:
-            row["timestamp"] = clock(row["timestamp"])
-        if "response" in record:
+        for key in ("timestamp", "start", "end"):
+            if row.get(key) is not None:
+                row[key] = clock(row[key])
+        if record.get("response") is not None:
             row["response"] = "Phản hồi" if row["response"] else "Truy vấn"
         if row.get("source") in SOURCES:
             row["source"] = SOURCES[row["source"]]
         for key, value in record.items():
-            if isinstance(value, list):
+            if key == "sources" and isinstance(value, list):
+                row[key] = ", ".join(SOURCES.get(source, source) for source in value)
+            elif isinstance(value, list):
                 row[key] = ", ".join(map(str, value))
-            elif isinstance(value, float) and key != "timestamp":
+            elif isinstance(value, float) and key not in ("timestamp", "start", "end"):
                 row[key] = f"{value:.6g}"
         return row
 
@@ -462,6 +599,7 @@ class Network(Page):
         dialog.setWindowTitle(str(record.get("title") or TABLES[self.kind][0]))
         box = QVBoxLayout(dialog)
         box.addWidget(plain(dialog.windowTitle(), "title"))
+        box.addWidget(plain(wrap_long_words(self.session_title)))
         lines = []
         for key in ("condition", "threshold", "window", "confidence", "basis", "evidence",
                     "false_positives", "recommendation", "explanation"):

@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import logging
+import threading
 from pathlib import Path
 import time
 from typing import Annotated, Literal
@@ -17,7 +18,7 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
-from file_manager import MODEL_PATH
+from file_manager import ID_TO_LABEL, MODEL_PATH
 from .api.guard import LocalGuard
 from .api.network import router as network_router
 from .core.session_key import SessionKeys
@@ -452,11 +453,11 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
 
     @app.get("/api/analysis/jobs")
     async def jobs(request: Request, limit: Limit = 50, offset: Offset = 0, status: JobStatus | None = None,
-                   mode: Mode | None = None, session_list: bool = False,
+                   mode: Mode | None = None, session_list: bool = False, network_only: bool = False,
                    q: Annotated[str | None, Query(max_length=128)] = None):
         rt = runtime(request)
         result = await rt.work(rt.db.read, "jobs", {"limit": limit, "offset": offset, "status": status,
-                                                   "mode": mode, "session_list": session_list, "q": q})
+                                                   "mode": mode, "session_list": session_list, "network_only": network_only, "q": q})
         result["items"] = [rt.jobs.overlay(row) for row in result["items"]]
         return result
 
@@ -532,10 +533,14 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
 
     @app.get("/api/detections/{key}/explanation")
     async def explanation(request: Request, key: int):
-        rt = runtime(request)
+        return await explain_sample(runtime(request), key)
+
+    async def explain_sample(rt, key, job_id=None):
         if not 0 < key < 2**63:
             raise ServiceError('invalid_id', 'ID không hợp lệ', 422)
         row = await rt.work(rt.db.read, 'detection', {'id': key})
+        if job_id is not None and row["job_id"] != job_id:
+            raise ServiceError("report_example", "Mẫu đã chọn thuộc phiên khác.", 409)
         if row['results_provisional']:
             raise ServiceError('not_final', 'Chờ phiên phân tích hoàn tất.', 409)
         vector, frame = rt.jobs.evidence.get(row['job_id'], row['source_row'])
@@ -555,6 +560,9 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
             result['notice'] = 'Không còn đầu vào trong bộ nhớ. Hãy phân tích lại file để xem XAI.'
         elif row['class_id'] is None:
             result['notice'] = 'Không đủ dữ liệu để phân loại.'
+        elif not all(isinstance((row.get('class_probabilities') or {}).get(label), (int, float))
+                     for label in ID_TO_LABEL.values()):
+            result['notice'] = 'Thiếu bộ điểm bốn lớp để đối chiếu giải thích với dự đoán đã lưu.'
         else:
             try:
                 result['explanation'] = await rt.work(rt.engine.explain, vector, row['class_probabilities'])
@@ -565,6 +573,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
     @app.get("/api/detections")
     @app.get("/api/history")
     async def detections(request: Request, limit: Limit = 50, offset: Offset = 0, job_id: UUID | None = None,
+                         flagged: bool = False,
                          expected_class_id: Annotated[int | None, Query(ge=0, le=3)] = None,
                          comparison: Literal['correct','wrong','fp','fn','flood_miss'] | None = None,
                          ascending: bool = False,
@@ -575,7 +584,7 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
         rt = runtime(request)
         start, end = time_range(from_time, to_time)
         return await rt.work(rt.db.read, "detections", {"limit": limit, "offset": offset,
-            "expected_class_id": expected_class_id, "comparison": comparison, "ascending": ascending,
+            "flagged": flagged, "expected_class_id": expected_class_id, "comparison": comparison, "ascending": ascending,
             "job_id": job_id.hex if job_id else None, "class_id": class_id, "mode": mode, "status": status,
             "severity": severity, "include_filename": request.url.path.endswith("/history"),
             "from_time": start, "to_time": end, "include_provisional": include_provisional, 'q':q})
@@ -634,13 +643,13 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
                      class_id: Annotated[int | None, Query(ge=1, le=3)] = None,
                      origin: AlertOrigin | None = None, evidence_status: EvidenceStatus | None = None,
                      job_id: UUID | None = None, q: Annotated[str | None, Query(max_length=128)] = None,
-                     by_detection: bool = False, ascending: bool = False,
+                     by_detection: bool = False, ascending: bool = False, attention: bool = False,
                      from_time: datetime | None = None, to_time: datetime | None = None):
         rt = runtime(request)
         start, end = time_range(from_time, to_time)
         return await rt.work(rt.db.read, "alerts", {"limit":limit, "offset":offset, "status":status, "severity":severity,
             "mode":mode, "class_id":class_id, 'origin':origin, 'evidence_status':evidence_status,
-            'by_detection':by_detection, 'ascending':ascending,
+            'by_detection':by_detection, 'ascending':ascending, 'attention':attention,
             'job_id':job_id.hex if job_id else None, 'q':q, 'from_time':start, 'to_time':end})
 
     @app.get("/api/alerts/{key}")
@@ -681,7 +690,27 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
     @app.post("/api/reports", status_code=201)
     async def create_report(request: Request, body: ReportCreate):
         rt = runtime(request)
-        return await rt.work(rt.reports.create, body.job_id.hex, body.scope, body.format, body.layout)
+        example = None
+        if body.detection_id is not None:
+            example = await explain_sample(rt, body.detection_id, body.job_id.hex)
+            if not example.get("explanation"):
+                raise ServiceError("report_example", example["notice"], 409)
+        model = await rt.work(rt.engine.model_info) if body.layout == "ai_summary" else None
+        cancelled = threading.Event()
+        work = asyncio.create_task(rt.work(
+            rt.reports.create, body.job_id.hex, body.scope, body.format, body.layout,
+            redact_network=body.redact_network, example=example, model=model, cancelled=cancelled,
+        ))
+        try:
+            while not work.done():
+                await asyncio.wait((work,), timeout=.1)
+                if not work.done() and await request.is_disconnected():
+                    cancelled.set()
+            return work.result()
+        finally:
+            if not work.done():
+                cancelled.set()
+                await asyncio.gather(work, return_exceptions=True)
 
     @app.get("/api/reports/{key}")
     async def get_report(request: Request, key: UUID):
@@ -707,7 +736,11 @@ def create_app(config: ServerConfig | None = None, *, engine=None):
     @app.get("/api/settings")
     async def settings(request: Request):
         rt = runtime(request)
-        return {"settings": dict(rt.jobs.settings), "read_only_limits": {
+        tools = await rt.work(rt.streaming.diagnostics.tools)
+        return {"settings": dict(rt.jobs.settings),
+                "tools_found": {name: bool(tools.get(name)) for name in ("tshark", "dumpcap")},
+                "read_only_limits": {
+            "csv_storage_bytes": config.csv_storage_bytes,
             "database_bytes_including_wal_shm": config.db_budget_bytes, "capture_bytes": config.capture_storage_bytes,
             "csv_upload_bytes": config.csv_upload_bytes, "capture_upload_bytes": config.capture_upload_bytes,
             "report_bytes": config.report_storage_bytes, "retained_detections_per_job": config.max_detections_per_job,

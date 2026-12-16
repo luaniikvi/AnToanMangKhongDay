@@ -17,7 +17,7 @@ from ..core.frame_view import saved_frame
 from ..database.store import now
 from .errors import ServiceError
 from .storage import file_bytes
-from . import network_report, pdf_report
+from . import ai_summary, network_report, pdf_report
 from .report_summary import (AUTO_NOTE, LABELS, MODES, PRIORITY, STATES, UNKNOWN, analyze, date_text,
                              percent, summary_rows)
 
@@ -50,12 +50,23 @@ def spreadsheet_text(value):
 
 
 class LimitedOutput(BoundedOutput):
+    cancelled = None
+
+    def write(self, block):
+        check_export(self.cancelled)
+        return super().write(block)
+
     def flush(self):
         self.output.flush()
 
     def __init__(self, output, budget):
         super().__init__(output, budget, ServiceError(
             'report_quota', 'Report byte quota reached; partial export discarded', 507))
+
+
+def check_export(cancelled):
+    if cancelled is not None and cancelled.is_set():
+        raise ServiceError("report_cancelled", "Đã hủy xuất báo cáo.", 409)
 
 
 class Reports:
@@ -74,7 +85,8 @@ class Reports:
                 self.storage.remove_report(part.with_suffix('.csv'))
                 part.unlink(missing_ok=True)
 
-    def create(self, job_id, scope='retained_detections', format='csv', layout='technical'):
+    def create(self, job_id, scope='retained_detections', format='csv', layout='technical',
+               *, redact_network=False, example=None, model=None, cancelled=None):
         if not self._lock.acquire(blocking=False):
             raise ServiceError('report_busy', 'One report export is already active', 429)
         report_id = uuid.uuid4().hex
@@ -82,13 +94,18 @@ class Reports:
         part = target.with_suffix('.part')
         registered = part_created = published = False
         try:
+            check_export(cancelled)
+            presentation = layout == "ai_summary"
+            if ((presentation and scope != "retained_detections") or
+                    (not presentation and (redact_network or example is not None))):
+                raise ServiceError("report_layout", "Nội dung không phù hợp với định dạng báo cáo.", 422)
             if scope not in ('retained_detections','threat_events') or format not in ('csv','pdf','xlsx'):
                 raise ServiceError('report_format', 'Unsupported report scope or format', 422)
             if layout == "analysis" and (format != "csv" or scope != "retained_detections"):
                 raise ServiceError("report_layout", "Dữ liệu phân tích lại chỉ hỗ trợ CSV đặc trưng AWID 2.", 422)
-            if layout not in ('technical','summary','analysis') or (layout=='summary' and (format=='pdf' or scope!='retained_detections')):
+            if layout not in ('technical','summary','analysis','ai_summary') or (layout=='summary' and (format=='pdf' or scope!='retained_detections')):
                 raise ServiceError('report_layout', 'Readable summary requires a CSV or XLSX detection report', 422)
-            if format == 'pdf' and scope != 'threat_events':
+            if format == 'pdf' and scope != 'threat_events' and not presentation:
                 raise ServiceError('report_scope', 'PDF is an event summary; use CSV for retained detection details', 422)
             if format == 'pdf' and not pdf_report.capabilities()['pdf']:
                 raise ServiceError('pdf_unavailable', 'PDF requires ReportLab and local Unicode fonts; CSV is available', 503)
@@ -159,7 +176,16 @@ class Reports:
                     raise ServiceError("analysis_unavailable", "Phiên không có mẫu Wi-Fi AWID 2 để phân tích lại.", 409)
                 metadata.update(scope_items_total=count, scope_items_included=count, all_scope_items_included=True,
                                 all_input_results_included=count == metadata["input_samples"])
-            if layout=='summary':
+            if presentation:
+                metadata.update(redact_network=redact_network,
+                                network_only=job["summary"].get("analysis_mode") in ("network", "insufficient")
+                                or bool(net and job["summary"].get("wireless_samples") == 0),
+                                included_alerts=0, network_events_included=0)
+                if redact_network:
+                    metadata["ssid"] = None
+                if example:
+                    metadata["detection_id"] = example["detection"]["id"]
+            if layout=='summary' or presentation:
                 metadata.update(all_input_results_included=False,scope_items_included=0,all_scope_items_included=False,
                                 summary_covers_all_input=True,technical_rows_included=0)
             self.db.write('report', {'id':report_id, 'job_id':job_id, 'path':str(target),
@@ -168,7 +194,10 @@ class Reports:
             with part.open('xb') as output:
                 part_created = True
                 bounded = LimitedOutput(output, budget)
-                if layout != "analysis" and (layout == "summary" or format == "pdf" or net):
+                bounded.cancelled = cancelled
+                if presentation:
+                    analysis = ai_summary.build(job, metadata, stats, model, example)
+                elif layout != "analysis" and (layout == "summary" or format == "pdf" or net):
                     self._observations(job, stats)
                     if net:
                         analysis = network_report.analyze_network(
@@ -179,30 +208,35 @@ class Reports:
                         analysis = analyze(job, metadata, stats)
                 if layout == "analysis":
                     if self.config.csv_upload_bytes < budget:
-                        bounded = BoundedOutput(output, self.config.csv_upload_bytes, ServiceError(
-                            "analysis_size", "CSV vượt giới hạn nhập lại của dịch vụ. Hãy chọn phiên ngắn hơn.", 413))
+                        bounded.budget = self.config.csv_upload_bytes
+                        bounded.quota_error = ServiceError(
+                            "analysis_size", "CSV vượt giới hạn nhập lại của dịch vụ. Hãy chọn phiên ngắn hơn.", 413)
                     self._analysis_csv(bounded, job, metadata["scope_items_total"])
                 elif format == "pdf":
                     metadata["pages"] = pdf_report.render(bounded, job, metadata, analysis,
-                        self._alerts(job_id, boundary["max_rowid"], included_alerts))
-                elif net:
+                        () if presentation else self._alerts(job_id, boundary["max_rowid"], included_alerts))
+                elif net and not presentation:
                     groups = self._groups(job, analysis, metadata)
                     if format == "xlsx":
                         self._workbook(bounded, groups)
                     else:
                         self._group_csv(bounded, groups)
                 else:
-                    if layout == "summary":
+                    if layout == "summary" or presentation:
                         headers, rows = SUMMARY, summary_rows(analysis)
                     elif scope == "threat_events":
                         headers, rows = EVENTS, self._events(job_id, boundary["max_rowid"])
                     else:
                         headers, rows = DETAIL, self._details(job)
                     if format == "xlsx":
-                        self._excel(bounded, headers, rows)
+                        if presentation:
+                            self._workbook(bounded, [(analysis["title"], headers, rows)])
+                        else:
+                            self._excel(bounded, headers, rows)
                     else:
                         self._csv(bounded, headers, rows)
                 written = bounded.written
+            check_export(cancelled)
             metadata['export_finished_at'] = now()
             os.link(part, target)
             published = True
@@ -426,10 +460,10 @@ class Reports:
             options = dict(constant_memory=True, tmpdir=tmp, strings_to_formulas=False, strings_to_urls=False)
             with xlsxwriter.Workbook(output, options) as book:
                 for name, headers, rows in groups:
-                    self._sheet(book, name, headers, rows)
+                    self._sheet(book, name, headers, rows, getattr(output, "cancelled", None))
 
     @staticmethod
-    def _sheet(book, name, headers, rows):
+    def _sheet(book, name, headers, rows, cancelled=None):
         sheet = book.add_worksheet(name)
         sheet.freeze_panes(1, 0)
         sheet.set_row(0, 28)
@@ -441,6 +475,8 @@ class Reports:
         styles = {}
         last = 0
         for last, (values, key) in enumerate(rows, 1):
+            if last % 128 == 1:
+                check_export(cancelled)
             for col, (h, value) in enumerate(zip(headers, values, strict=True)):
                 style = (key, h in PERCENT, headers == SUMMARY and col == 2)
                 if style not in styles:

@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QLineEdit, QSpinBox, QWidget
 from .design import Card, button, text
 from .network import plain
-from .qt_base import disclosure
+from .qt_base import disclosure, row
 
 ADDRESSES = {"local_networks":"Mạng nội bộ (CIDR)", "trusted_dns":"Máy chủ DNS tin cậy", "gateways":"IP gateway"}
 NUMBERS = {"window":"Cửa sổ phân tích (s)", "cooldown":"Chờ lặp cảnh báo (s)", "flow_timeout":"Hết hạn luồng (s)",
@@ -15,7 +15,7 @@ RULES = {"arp_changes":"Đổi MAC", "arp_replies":"Phản hồi ARP", "gratuito
 
 class DetectorSettings(Card):
     def __init__(self, page):
-        super().__init__("Phạm vi mạng và quy tắc")
+        super().__init__("Quy tắc mạng")
         self.page = page
         self.data = None
         self.inputs = {}
@@ -32,7 +32,9 @@ class DetectorSettings(Card):
         self.box.addWidget(self.options)
         self.save_button = button("Lưu quy tắc", self.save, "check")
         self.save_button.setEnabled(False)
-        self.box.addWidget(self.save_button)
+        self.undo = button("Hủy thay đổi", lambda: self.received(self.data))
+        self.undo.setEnabled(False)
+        self.box.addLayout(row(self.undo, self.save_button))
 
     def load(self):
         if self.data is None:
@@ -57,9 +59,13 @@ class DetectorSettings(Card):
                 self.grid.addWidget(control, i//2, 2*(i%2)+1)
                 self.inputs[key] = control
             self.inputs[key].setValue(value)
-        self.save_button.setEnabled(True)
+        self.undo.setEnabled(True)
+        self.save_button.setEnabled(not self.page.busy_jobs())
 
     def save(self):
+        if self.data is None or self.page.busy_jobs():
+            self.page.app.notify("Chờ tác vụ hoàn tất rồi lưu quy tắc.", True)
+            return
         body = {**self.data, "thresholds":dict(self.data.get("thresholds") or {})}
         for key, item in self.inputs.items():
             if key in ADDRESSES:
@@ -68,7 +74,14 @@ class DetectorSettings(Card):
                 body[key] = item.value()
             else:
                 body["thresholds"][key] = item.value()
+        self.setEnabled(False)
+        def failed(exc):
+            self.setEnabled(True)
+            self.page.app.error(exc)
+
         def saved(data):
+            self.setEnabled(True)
             self.received(data)
             self.page.app.notify("Đã lưu quy tắc cho các phiên mới.")
-        self.page.request("save-detectors", lambda: self.page.app.api.request("PUT", "/api/network/config", body), saved)
+        if not self.page.request("save-detectors", lambda: self.page.app.api.request("PUT", "/api/network/config", body), saved, failed):
+            failed(RuntimeError("Chưa kết nối dịch vụ. Các thay đổi vẫn được giữ."))

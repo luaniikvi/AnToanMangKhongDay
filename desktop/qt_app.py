@@ -1,6 +1,7 @@
 """Native Qt SOC shell. Reuses the existing bounded API/runtime and estimator."""
 
 import json
+from datetime import datetime
 import logging
 import queue
 import sys
@@ -97,7 +98,13 @@ class SentinelWindow(QMainWindow):
         # the background runtime's first heavy imports on Windows.
         from backend.app.core.inference import get_inference_engine
 
-        get_inference_engine().load()
+        from backend.app.core.errors import ArtifactError
+
+        load_error = None
+        try:
+            get_inference_engine().load()
+        except ArtifactError:
+            load_error = "Không nạp được mô hình Wi-Fi. Kiểm tra hai tệp gốc và môi trường Python, sau đó mở lại ứng dụng."
         super().__init__()
         self.host = host
         self.worker = Worker(self)
@@ -111,6 +118,9 @@ class SentinelWindow(QMainWindow):
         self.page_size = 50
         self.limits = {}
         self.health = {}
+        self.load_error = load_error
+        self.last_health = None
+        self.disconnected = False
         self.page = "dashboard"
         self.poll_tick = 0
         self.refresh_at = 0
@@ -126,9 +136,14 @@ class SentinelWindow(QMainWindow):
                 appearance = json.loads(self.appearance_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+        if not isinstance(appearance, dict):
+            appearance = {}
+        if type(appearance.get("font_size")) is not int:
+            appearance["font_size"] = 14
         self.theme_name = appearance.get("theme", "dark")
         self.theme_name = self.theme_name if self.theme_name in ("dark", "light") else "dark"
-        self.font_size = max(12, min(16, int(appearance.get("font_size", 13))))
+        self.font_size = max(12, min(16, int(appearance["font_size"])))
+        self.saved_appearance = self.theme_name, self.font_size
         self.collapsed = bool(appearance.get("collapsed", False))
         self.colors = DARK if self.theme_name == "dark" else LIGHT
         self.setWindowTitle("WiFi Sentinel AI")
@@ -145,7 +160,7 @@ class SentinelWindow(QMainWindow):
         self.sidebar.setObjectName("sidebar")
         self.side = QVBoxLayout(self.sidebar)
         self.side.setContentsMargins(14, 16, 14, 16)
-        self.side.setSpacing(7)
+        self.side.setSpacing(4)
         layout.addWidget(self.sidebar)
         brand = QHBoxLayout()
         brand.setContentsMargins(0, 0, 0, 0)
@@ -153,23 +168,27 @@ class SentinelWindow(QMainWindow):
         self.logo = QLabel()
         self.logo.setFixedSize(40, 40)
         self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.logo.setAccessibleName("WiFi Sentinel")
-        self.brand = text("WiFi Sentinel", "brand")
+        self.logo.setAccessibleName("WiFi Sentinel AI")
+        self.brand = text("WiFi Sentinel AI", "brand")
         brand.addStretch()
         brand.addWidget(self.logo)
         brand.addWidget(self.brand, 0, Qt.AlignmentFlag.AlignVCenter)
         brand.addStretch()
         self.side.addLayout(brand)
-        self.side.addSpacing(10)
+        self.side.addSpacing(8)
+        self.groups = []
         self.nav = {}
         for key, title, _ in PAGES:
-            if key == "model":
-                self.side.addSpacing(22)
+            group = {"analysis": "Phân tích", "history": "Kiểm tra kết quả", "model": "Hệ thống"}.get(key)
+            if group:
+                self.groups.append(text(group, "eyebrow"))
+                self.side.addWidget(self.groups[-1])
             nav = button(title, lambda name=key: self.navigate(name), key)
             nav.setProperty("nav", True)
             nav.setCheckable(True)
             nav.setIconSize(QSize(19, 19))
             nav.setToolTip(title)
+            nav.setAccessibleName(title)
             self.nav[key] = nav
             self.side.addWidget(nav)
         self.side.addStretch()
@@ -181,11 +200,11 @@ class SentinelWindow(QMainWindow):
         layout.addLayout(right, 1)
         header = QFrame()
         header.setObjectName("topbar")
-        header.setFixedHeight(72)
+        header.setFixedHeight(54)
         bar = QHBoxLayout(header)
-        bar.setContentsMargins(26, 0, 26, 0)
+        bar.setContentsMargins(20, 0, 20, 0)
         bar.setSpacing(10)
-        self.breadcrumb = text("", "eyebrow")
+        self.breadcrumb = text("", "title")
         bar.addWidget(self.breadcrumb)
         bar.addStretch()
         self.connection = text("Đang khởi động…", "muted")
@@ -216,6 +235,7 @@ class SentinelWindow(QMainWindow):
         self.pages = {}
         for key, _, kind in PAGES:
             page = kind(self)
+            page.page_heading.hide()
             self.pages[key] = page
             self.stack.addWidget(page)
         self.apply_theme(self.theme_name)
@@ -228,7 +248,21 @@ class SentinelWindow(QMainWindow):
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
-        self.host.start()
+        if load_error:
+            # The shared backend requires this model at startup. Keep local help and images available.
+            self.timer.stop()
+            self.connection.setText("Dịch vụ chưa khởi động")
+            self.ai.setText("AI Wi-Fi chưa nạp")
+            self.pages["model"].info_failed(load_error)
+            self.pages["model"].count.setText("Không thể đối chiếu thứ tự đặc trưng.")
+            self.pages["model"].network_state.setText("Chưa kết nối dịch vụ AI mạng.")
+            self.navigate("model")
+            for key, nav in self.nav.items():
+                nav.setEnabled(key == "model")
+            self.refresh_button.setEnabled(False)
+            self.notify(load_error, True)
+        else:
+            self.host.start()
 
     def zoom(self, delta):
         size = max(12, min(16, self.font_size + delta))
@@ -284,28 +318,33 @@ class SentinelWindow(QMainWindow):
         settings = self.pages["settings"]
         settings.theme.setCurrentIndex(settings.theme.findData(name))
         settings.font.setValue(self.font_size)
-        if self.health:
-            self.health_received(self.health)
+        self.update_sidebar()
+        self.render_health()
         analysis = self.pages["analysis"]
         if analysis.job:
             analysis.heading.setStyleSheet("color:" + c[present_analysis(analysis.job).tone])
         self.toast_label.setStyleSheet("color:" + c["bad" if self.toast.property("error") else "text"])
         if save:
-            self.save_appearance()
+            return self.save_appearance()
+        return True
 
-    def save_appearance(self):
+    def save_appearance(self, *, sidebar_only=False):
+        name, size = self.saved_appearance if sidebar_only else (self.theme_name, self.font_size)
         try:
             self.appearance_path.parent.mkdir(parents=True, exist_ok=True)
             part = self.appearance_path.with_suffix(".tmp")
             part.write_text(
                 json.dumps(
-                    {"theme": self.theme_name, "font_size": self.font_size, "collapsed": self.collapsed}
+                    {"theme": name, "font_size": size, "collapsed": self.collapsed}
                 ),
                 encoding="utf-8",
             )
             part.replace(self.appearance_path)
+            self.saved_appearance = name, size
+            return True
         except OSError as exc:
             self.error(exc)
+            return False
 
     def toggle_theme(self):
         self.apply_theme("light" if self.theme_name == "dark" else "dark", True)
@@ -313,11 +352,12 @@ class SentinelWindow(QMainWindow):
     def toggle_sidebar(self):
         self.collapsed = not self.collapsed
         self.update_sidebar()
-        self.save_appearance()
+        self.save_appearance(sidebar_only=True)
 
     def update_breadcrumb(self):
-        prefix = "KHÔNG GIAN GIÁM SÁT  /  " if self.width() >= 1200 else ""
-        self.breadcrumb.setText(prefix + PAGE_TITLES[self.page].upper())
+        self.breadcrumb.setText(PAGE_TITLES[self.page])
+        self.breadcrumb.setToolTip(self.pages[self.page].accessibleDescription())
+        self.render_health()
 
     def resizeEvent(self, event):
         if hasattr(self, "breadcrumb"):
@@ -325,7 +365,11 @@ class SentinelWindow(QMainWindow):
         super().resizeEvent(event)
 
     def update_sidebar(self):
-        self.sidebar.setFixedWidth(74 if self.collapsed else 236)
+        for group in self.groups:
+            group.setVisible(not self.collapsed)
+        width = max(228, self.brand.fontMetrics().horizontalAdvance(self.brand.text()) + 88,
+                    max(nav.fontMetrics().horizontalAdvance(PAGE_TITLES[key]) + 92 for key, nav in self.nav.items()))
+        self.sidebar.setFixedWidth(74 if self.collapsed else width)
         for key, title, _ in PAGES:
             self.nav[key].setText("" if self.collapsed else title)
         self.brand.setVisible(not self.collapsed)
@@ -345,10 +389,12 @@ class SentinelWindow(QMainWindow):
         self.pages["live"].refresh()
         network = self.pages["network"]
         if network.job_id in keys:
-            network.job_id = None
             network.reset()
 
     def navigate(self, key):
+        if self.load_error and key != "model":
+            self.notify(self.load_error, True)
+            return
         previous = self.page
         self.page = key
         self.stack.setCurrentWidget(self.pages[key])
@@ -371,7 +417,7 @@ class SentinelWindow(QMainWindow):
         message = str(exc)[:1500]
         self.error_log.append(message)
         self.error_log = self.error_log[-30:]
-        logging.getLogger(__name__).warning("Desktop request: %s", message)
+        logging.getLogger(__name__).warning("Yêu cầu desktop thất bại (%s)", type(exc).__name__)
         self.notify(message, True)
 
     def work(self, key, function, callback, on_error=None):
@@ -380,6 +426,8 @@ class SentinelWindow(QMainWindow):
         return self.worker.submit(key, function, callback, on_error or self.error)
 
     def refresh(self):
+        if self.ready and getattr(self, "disconnected", False):
+            SentinelWindow.check_health(self)
         if self.ready:
             self.events.changed.clear()
             self.pages[self.page].refresh()
@@ -408,21 +456,51 @@ class SentinelWindow(QMainWindow):
         # Use the one-second Qt tick directly. Measuring wall time a second time
         # can accidentally skip a refresh when the previous callback ran late.
         if self.poll_tick % 5 == 0:
-            self.work("health", lambda: self.api.get("/api/health"), self.health_received)
+            SentinelWindow.check_health(self)
         if self.poll_tick >= self.refresh_at or self.events.changed.is_set():
             self.refresh()
         self.poll_tick += 1
 
+    def check_health(self):
+        self.work("health", lambda: self.api.get("/api/health"), self.health_received, lambda exc: self.health_failed(exc))
+
+    def health_failed(self, exc):
+        self.disconnected = True
+        self.render_health()
+        self.pages["settings"].update_health()
+        self.error(exc)
+
     def health_received(self, value):
+        reconnect = self.disconnected
         self.health = value
-        healthy = value["status"] == "ok"
-        self.connection.setText("Ứng dụng sẵn sàng" if healthy else "Ứng dụng cần kiểm tra")
+        self.last_health = datetime.now().strftime("%H:%M:%S")
+        self.disconnected = False
+        self.render_health()
+        if self.page == "settings":
+            self.pages["settings"].update_health()
+        if reconnect:
+            self.notify("Đã kết nối lại. Đang đọc dữ liệu mới…")
+            self.refresh()
+
+    def render_health(self):
+        if not self.health and not self.disconnected:
+            return
+        healthy = self.health.get("status") == "ok" and not self.disconnected
+        compact = self.width() < 1200
+        if self.disconnected:
+            stamp = " · " + self.last_health if self.last_health else ""
+            self.connection.setText("Mất kết nối · dữ liệu cũ" + stamp)
+            self.connection.setToolTip("Lần nhận trạng thái gần nhất" + stamp + ". Bấm Làm mới để thử lại.")
+            self.ai.hide()
+        else:
+            self.connection.setText(("Đã kết nối" if compact else "Dịch vụ đã kết nối") if healthy else "Kiểm tra dịch vụ")
+            self.connection.setToolTip("Lần nhận trạng thái dịch vụ gần nhất " + self.last_health)
+            self.ai.show()
+            self.ai.setText("AI Wi-Fi đã nạp" if self.health.get("model_loaded") else "AI Wi-Fi chưa nạp")
+            self.ai.setToolTip("Trạng thái hiện tại của dịch vụ. Mở phiên để xem nhánh phân tích đã chạy.")
         style = "color:" + self.colors["good" if healthy else "warn"]
         if self.connection.styleSheet() != style:
             self.connection.setStyleSheet(style)
-        self.ai.setText("AI Wi-Fi sẵn sàng" if value.get("model_loaded") else "AI Wi-Fi chưa sẵn sàng")
-        if self.page == "settings":
-            self.pages["settings"].update_health()
 
     def closeEvent(self, event):
         if self.closed:
@@ -440,6 +518,13 @@ class SentinelWindow(QMainWindow):
         ):
             return
         self.closing = True
+        self.pages["reports"].cancel()
+        analysis = self.pages["analysis"]
+        if analysis.transfer:
+            analysis.transfer.cancel()
+        for page in self.pages.values():
+            for timer in page.findChildren(QTimer):
+                timer.stop()
         self.notify("Đang dừng tác vụ và đóng dịch vụ local…")
         self.stack.setEnabled(False)
 
@@ -471,7 +556,7 @@ def run(runtime_dir, *, port=0, tshark=None):
     app.setStyle("Fusion")
     app.installEventFilter(StandardDialogStyle(app))
     app.setApplicationName("WiFi Sentinel AI")
-    app.setFont(QFont("Segoe UI", 10))
+    app.setFont(QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans", 10))
     host = LocalRuntime(runtime_dir, port=port, tshark=tshark)
     window = SentinelWindow(host)
     window.show()

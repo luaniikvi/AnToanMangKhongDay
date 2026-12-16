@@ -85,6 +85,10 @@ class LocalClient:
         handle = None
         try:
             headers = {"Accept": "application/json"}
+            if transfer is not None and path == "/api/reports":
+                transfer.connection = conn
+                if transfer.cancelled.is_set():
+                    raise ApiError("Đã hủy xuất báo cáo.", "cancelled")
             if session_token:
                 endpoint = path.split("?")[0]
                 if method != "POST" or not (
@@ -129,7 +133,7 @@ class LocalClient:
     def get(self, path, **params):
         return self.request("GET", path, params=params)
 
-    def download(self, report_id, target):
+    def download(self, report_id, target, *, transfer=None):
         key = uuid.UUID(str(report_id)).hex
         target = Path(target).expanduser()
         if not target.is_absolute() or not target.parent.is_dir():
@@ -141,6 +145,10 @@ class LocalClient:
         part = None
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         try:
+            if transfer is not None:
+                transfer.connection = conn
+                if transfer.cancelled.is_set():
+                    raise ApiError("Đã hủy tải báo cáo.", "cancelled")
             conn.request("GET", self._path("/api/reports/" + key + "/download"))
             response = conn.getresponse()
             if response.status != 200:
@@ -153,20 +161,28 @@ class LocalClient:
             ) as output:
                 part = Path(output.name)
                 while block := response.read(65536):
+                    if transfer is not None and transfer.cancelled.is_set():
+                        raise ApiError("Đã hủy tải báo cáo.", "cancelled")
                     size += len(block)
                     if size > self.MAX_DOWNLOAD:
                         raise ApiError("Báo cáo vượt giới hạn tải xuống")
                     output.write(block)
             if not size or (expected is not None and size != int(expected)):
                 raise ApiError("Báo cáo tải chưa đầy đủ. Hãy thử lưu lại.")
-            os.replace(part, target)
-            part = None
+            if transfer is not None and transfer.cancelled.is_set():
+                raise ApiError("Đã hủy tải báo cáo.", "cancelled")
+            # Publish atomically without overwriting a file created while downloading.
+            os.link(part, target)
             return {"path": str(target), "bytes": size}
+        except FileExistsError as exc:
+            raise ApiError("Tên tệp đã tồn tại. Hãy chọn tên khác.", "report_exists") from exc
         except PermissionError as exc:
-            raise ApiError(f"Không có quyền lưu vào {target.parent}. Chọn thư mục khác hoặc đóng file đang mở.") from exc
+            raise ApiError("Không có quyền lưu ở đây. Chọn thư mục khác hoặc đóng tệp đang mở.") from exc
         except (OSError, http.client.HTTPException) as exc:
-            raise ApiError(f"Không thể lưu báo cáo {target.name}. {exc}") from exc
+            raise ApiError("Không thể lưu báo cáo. Kiểm tra kết nối, dung lượng và hỗ trợ liên kết cứng của ổ lưu.") from exc
         finally:
+            if transfer is not None:
+                transfer.connection = None
             conn.close()
             if part is not None:
                 part.unlink(missing_ok=True)

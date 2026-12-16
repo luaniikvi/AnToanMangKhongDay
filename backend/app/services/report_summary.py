@@ -8,7 +8,11 @@ def report_identity(record):
     stamp = datetime.fromisoformat(record["created_at"]).astimezone()
     ssid = record.get("ssid") or (record.get("metadata") or {}).get("ssid")
     metadata = record.get("metadata") or {}
-    if metadata.get("layout") == "analysis":
+    if metadata.get("layout") == "ai_summary":
+        kind, label = ("TomTatMang", "Tóm tắt mạng") if metadata.get("network_only") else ("TomTatAI", "Tóm tắt AI")
+        if metadata.get("redact_network"):
+            ssid = None
+    elif metadata.get("layout") == "analysis":
         kind, label = "AWID75", "CSV phân tích lại · 75 đặc trưng AWID 2"
     elif record["format"] == "pdf" and metadata.get("analysis_version") == 3:
         kind, label = "PhanTichMang", "Phân tích an toàn mạng"
@@ -23,6 +27,8 @@ def report_identity(record):
     else:
         kind, label = "ChiTietKyThuat", "Chi tiết kỹ thuật"
     prefix = safe_name(ssid or ("Sentinel" if metadata.get("analysis_version") == 3 else "KhongXacDinh"))
+    if metadata.get("redact_network"):
+        prefix, ssid = "WiFiSentinel", "Đã ẩn"
     if len(prefix.encode("utf-8")) > 128:
         prefix = "NhieuMang"
     filename = f"{prefix}_{kind}_{stamp:%Y-%m-%d_%H-%M-%S}.{record['format']}"
@@ -203,7 +209,8 @@ def analyze(job, meta, stats):
 
 
 def summary_rows(report):
-    for group, rows in [("Thông tin giám sát", report["facts"]), ("Tổng quan kết quả", report["metrics"])]:
+    name = "Thông tin phiên" if report.get("title") else "Thông tin giám sát"
+    for group, rows in [(name, report["facts"]), ("Tổng quan kết quả", report["metrics"])]:
         for name, value in rows:
             yield (group, name, value if value is not None else UNKNOWN, None, None, None), None
     for key, count, share, score, n in report["distribution"]:

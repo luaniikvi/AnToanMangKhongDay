@@ -96,10 +96,18 @@ class ReportCreate(Body):
     job_id: UUID
     scope: ReportScope = "retained_detections"
     format: ReportFormat = 'csv'
-    layout: Literal['technical','summary','analysis'] = 'technical'
+    layout: Literal['technical','summary','analysis','ai_summary'] = 'technical'
+    detection_id: Annotated[StrictInt, Field(ge=1, lt=2**63)] | None = None
+    redact_network: StrictBool = False
 
     @model_validator(mode='after')
     def pdf_summary(self):
+        if self.layout == "ai_summary":
+            if self.scope != "retained_detections":
+                raise ValueError("Bản tóm tắt trình chiếu yêu cầu phạm vi mẫu của một phiên.")
+            return self
+        if self.detection_id is not None or self.redact_network:
+            raise ValueError("Chỉ có thể chọn ví dụ hoặc ẩn định danh trong bản tóm tắt trình chiếu.")
         if self.layout == 'analysis' and (self.format != 'csv' or self.scope != 'retained_detections'):
             raise ValueError('CSV dữ liệu phân tích yêu cầu CSV và phạm vi mẫu phân tích.')
         if self.layout == 'summary' and (self.format == 'pdf' or self.scope != 'retained_detections'):

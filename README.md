@@ -8,15 +8,19 @@ Công cụ giám sát thụ động cho đồ án An toàn mạng không dây v�
 
 ## Bắt đầu
 
+Trên desktop, bắt đầu ở **Tổng quan**. Bấm **AI đánh dấu** để xem những dòng bất thường còn lưu, chọn dòng rồi nhấn Enter để đọc giải thích. Esc trở về dòng cũ. Nếu chỉ còn số tổng hợp, mở **Phiên hoàn tất** để xem phạm vi của từng phiên. Xem [bàn giao chín màn hình, kết quả kiểm thử và giới hạn](DESKTOP_HANDOVER.md).
+
 Trên Windows dùng `start.bat`. Trên Kali dùng `.venv/bin/python -B scripts/desktop.py` hoặc `.venv/bin/python -B scripts/serve.py --open-browser`. Chỉ chạy một dịch vụ cho mỗi thư mục dữ liệu. Xem [cài đặt](HUONG_DAN_CHAY.md) và [kịch bản trình diễn ngoại tuyến](DEMO_GUIDE.md).
 
-Mở **Phân tích file**, chọn hoặc kéo thả CSV, PCAP hay PCAPNG. Xem **Kiểm tra tương thích** và **Xem chi tiết đặc trưng** rồi bấm **Bắt đầu phân tích**. Ứng dụng tự nhận diện CSV và sắp đúng 75 đầu vào. Xem [quy tắc nhập và giới hạn](FILE_ANALYSIS.md). Chọn phiên trong **Phân tích mạng** để tra gói, luồng, DNS, ARP, thiết bị, liên kết, cảnh báo và nhóm sự kiện. Mở **Bảo mật Wi-Fi và phạm vi giải mã** để xem SSID, BSSID, AKM, cipher, PMF và khuyến nghị. Chỉ dùng khóa TK hợp lệ của đúng cặp AP và thiết bị thử nghiệm cho một tệp ngoại tuyến trên Linux.
+Mở **Phân tích tệp**, chọn hoặc kéo thả CSV, PCAP hay PCAPNG. Xem **Kiểm tra tương thích** và **Xem chi tiết đặc trưng** rồi bấm **Bắt đầu phân tích**. Ứng dụng tự nhận diện CSV và sắp đúng 75 đầu vào. Xem [quy tắc nhập và giới hạn](FILE_ANALYSIS.md). Chọn phiên trong **Lưu lượng mạng** để tra gói, luồng, DNS, ARP, thiết bị, liên kết, cảnh báo và nhóm sự kiện. Mở **Bảo mật Wi-Fi và phạm vi giải mã** để xem SSID, BSSID, AKM, cipher, PMF và khuyến nghị. Chỉ dùng khóa TK hợp lệ của đúng cặp AP và thiết bị thử nghiệm cho một tệp ngoại tuyến trên Linux.
+
+Để trình chiếu, chọn **Đưa mẫu vào báo cáo** trong hộp thoại giải thích, đối chiếu phiên và nguồn tại **Báo cáo**, rồi chọn **Tóm tắt AI**. Tùy chọn ẩn tên tệp và định danh mạng giữ lại mã phiên và thời gian. Phiên chỉ có TCP/IP dùng **Tóm tắt mạng**.
 
 ## Hai định dạng CSV
 
 | Định dạng trong Báo cáo | Nội dung | Cách dùng |
 |---|---|---|
-| **CSV dữ liệu phân tích** | Đúng 75 tên kỹ thuật theo thứ tự trong `model_features.pkl`. UTF-8, dấu phẩy, CRLF, dấu chấm thập phân, tối đa 9 chữ số có nghĩa cho float32, `?` cho giá trị thiếu. | Tải tệp có `AWID75` trong tên rồi mở trực tiếp trong **Phân tích file**. Giữ nguyên mô hình và ngưỡng để đối chiếu. |
+| **CSV dữ liệu phân tích** | Đúng 75 tên kỹ thuật theo thứ tự trong `model_features.pkl`. UTF-8, dấu phẩy, CRLF, dấu chấm thập phân, tối đa 9 chữ số có nghĩa cho float32, `?` cho giá trị thiếu. | Tải tệp có `AWID75` trong tên rồi mở trực tiếp trong **Phân tích tệp**. Giữ nguyên mô hình và ngưỡng để đối chiếu. |
 | **CSV báo cáo** | UTF-8 BOM, tiêu đề dễ đọc, nhóm thống kê, chi tiết hoặc cảnh báo. Có bảo vệ công thức bảng tính. | Xem bằng Excel hoặc công cụ thống kê. Ứng dụng từ chối khi dùng làm đầu vào AI. |
 
 CSV dữ liệu lấy vector thực sự đã đưa vào mô hình, theo thứ tự khung Wi-Fi hợp lệ. Tệp không chứa nhãn chuẩn, dự đoán, payload hay các cột IP bổ sung. Nhập lại cho phép tái lập phân loại AWID. Để phân tích lại DNS, thời gian, cảnh báo theo cửa sổ thời gian hoặc nguồn gói, cần bản capture gốc. Phiên chỉ có Ethernet/IP hoặc lịch sử cũ thiếu vector không thể xuất CSV này. Khi vượt giới hạn tải CSV, ứng dụng từ chối và hủy tệp tạm.
@@ -30,6 +34,7 @@ CSV dữ liệu lấy vector thực sự đã đưa vào mô hình, theo thứ t
 | Thư mục hoặc tệp | Vai trò |
 |---|---|
 | `desktop/qt_app.py`, `desktop/qt_pages.py` | Cửa sổ Qt, điều hướng, tác vụ nền và danh sách chín trang |
+| `desktop/sample_view.py`, `desktop/model_view.py`, `desktop/reports.py`, `desktop/settings.py` | Hộp thoại TreeSHAP, đánh giá mô hình, chọn phiên xuất và thiết lập |
 | `desktop/inspection.py`, `desktop/wireless.py`, `desktop/network.py` | Phân tích tệp, giải thích từng mẫu, giám sát mạng, Live và Replay |
 | `desktop/design.py`, `desktop/qt_base.py`, `desktop/presentation.py` | Thành phần giao diện, bảng, biểu đồ, phân trang và cách hiển thị dữ liệu |
 | `backend/app/static/` | Giao diện web, CSS, JavaScript và thư viện đi kèm |

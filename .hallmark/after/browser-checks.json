@@ -1,0 +1,347 @@
+{
+  "desktop": [
+    {
+      "route": "dashboard",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Tổng quan"
+    },
+    {
+      "route": "live",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Giám sát mạng"
+    },
+    {
+      "route": "analysis",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Phân tích & phát hiện AI"
+    },
+    {
+      "route": "alerts",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Cảnh báo an ninh"
+    },
+    {
+      "route": "history",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Lịch sử phân loại"
+    },
+    {
+      "route": "model",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Mô hình AI"
+    },
+    {
+      "route": "reports",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Báo cáo"
+    },
+    {
+      "route": "settings",
+      "width": 1440,
+      "client": 1440,
+      "doc": 1440,
+      "body": 1440,
+      "heading": "Cài đặt"
+    }
+  ],
+  "light": {
+    "theme": "light",
+    "bg": "rgb(243, 242, 237)",
+    "text": "rgb(24, 40, 37)",
+    "tableTransform": "none"
+  },
+  "mobile": {
+    "390": [
+      {
+        "route": "dashboard",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Tổng quan"
+      },
+      {
+        "route": "live",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Giám sát mạng"
+      },
+      {
+        "route": "analysis",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Phân tích & phát hiện AI"
+      },
+      {
+        "route": "alerts",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Cảnh báo an ninh"
+      },
+      {
+        "route": "history",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Lịch sử phân loại"
+      },
+      {
+        "route": "model",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Mô hình AI"
+      },
+      {
+        "route": "reports",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Báo cáo"
+      },
+      {
+        "route": "settings",
+        "width": 390,
+        "client": 390,
+        "doc": 390,
+        "body": 390,
+        "heading": "Cài đặt"
+      }
+    ],
+    "320": [
+      {
+        "route": "dashboard",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Tổng quan"
+      },
+      {
+        "route": "live",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Giám sát mạng"
+      },
+      {
+        "route": "analysis",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Phân tích & phát hiện AI"
+      },
+      {
+        "route": "alerts",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Cảnh báo an ninh"
+      },
+      {
+        "route": "history",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Lịch sử phân loại"
+      },
+      {
+        "route": "model",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Mô hình AI"
+      },
+      {
+        "route": "reports",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Báo cáo"
+      },
+      {
+        "route": "settings",
+        "width": 320,
+        "client": 320,
+        "doc": 320,
+        "body": 320,
+        "heading": "Cài đặt"
+      }
+    ]
+  },
+  "firstTab": {
+    "target": "skip-link",
+    "visible": true,
+    "outline": "solid",
+    "top": 14
+  },
+  "responsive": {
+    "1024": [
+      {
+        "route": "dashboard",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024
+      },
+      {
+        "route": "live",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024,
+        "heading": "Giám sát mạng"
+      },
+      {
+        "route": "analysis",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024,
+        "heading": "Phân tích & phát hiện AI"
+      },
+      {
+        "route": "alerts",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024,
+        "heading": "Cảnh báo an ninh"
+      },
+      {
+        "route": "history",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024,
+        "heading": "Lịch sử phân loại"
+      },
+      {
+        "route": "model",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024,
+        "heading": "Mô hình AI"
+      },
+      {
+        "route": "reports",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024,
+        "heading": "Báo cáo"
+      },
+      {
+        "route": "settings",
+        "width": 1024,
+        "client": 1024,
+        "doc": 1024,
+        "body": 1024,
+        "heading": "Cài đặt"
+      }
+    ],
+    "768": [
+      {
+        "route": "dashboard",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Tổng quan"
+      },
+      {
+        "route": "live",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Giám sát mạng"
+      },
+      {
+        "route": "analysis",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Phân tích & phát hiện AI"
+      },
+      {
+        "route": "alerts",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Cảnh báo an ninh"
+      },
+      {
+        "route": "history",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Lịch sử phân loại"
+      },
+      {
+        "route": "model",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Mô hình AI"
+      },
+      {
+        "route": "reports",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Báo cáo"
+      },
+      {
+        "route": "settings",
+        "width": 768,
+        "client": 768,
+        "doc": 768,
+        "body": 768,
+        "heading": "Cài đặt"
+      }
+    ]
+  }
+}

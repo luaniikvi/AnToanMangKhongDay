@@ -1,0 +1,38 @@
+{
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "analyst workbench",
+  "theme": "project brand, ink and jade",
+  "axes": [
+    "Noto Serif interface",
+    "quiet data surfaces",
+    "jade route signal"
+  ],
+  "hero": null,
+  "nav": "existing sidebar, sentence-case label, keyboard skip link",
+  "footer": "existing local-first status footer",
+  "imagery": "the real session chart and evidence tables",
+  "photos": [],
+  "entry": "dashboard",
+  "fingerprint": "wifi-sentinel-ink-jade-serif-v1",
+  "sections": [
+    "Dashboard",
+    "Live monitoring",
+    "File analysis",
+    "Alerts",
+    "History",
+    "AI model",
+    "Reports",
+    "Settings"
+  ],
+  "signature": "jade active-route rule",
+  "waived": [],
+  "prompt": "full visual upgrade of the existing local Wi-Fi security application",
+  "verification": {
+    "browser": "all routes at 1440, 390, 320 px; no horizontal overflow",
+    "css": "tinycss2 parse pass",
+    "tests": "5 AWID-presence tests passed; full suite blocked at Qt test collection",
+    "sloplint": "not run; Node is unavailable"
+  }
+}

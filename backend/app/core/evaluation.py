@@ -197,6 +197,7 @@ def run_evaluation(engine, *, sample: int | None = None, seed: int = 4242) -> di
     """Full held-out report. Deterministic for a fixed sample size and seed."""
     engine.load()
     frame, truth = load_holdout(engine)
+    split_rows = len(frame)
     if sample is not None and len(frame) > sample:
         index = np.random.default_rng(seed).choice(len(frame), size=sample, replace=False)
         index.sort()
@@ -216,6 +217,9 @@ def run_evaluation(engine, *, sample: int | None = None, seed: int = 4242) -> di
     return {
         "evaluated_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "split": "cached_test_split_never_fitted",
+        "model_checksums": engine.model_info()["checksums"],
+        "split_rows": split_rows,
+        "evaluated_rows": evaluated,
         "sample_rows": int(len(frame)),
         "seed": seed,
         "class_order": [ID_TO_LABEL[index] for index in range(classes)],

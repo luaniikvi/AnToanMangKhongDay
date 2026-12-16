@@ -67,8 +67,8 @@ STATUSES = {
     "cancelled": "Đã hủy",
     "ok": "Đã phân loại",
     "predicted": "Đã phân loại",
-    "low_confidence": "Cần kiểm tra thêm",
-    "insufficient_data": "Chưa đủ thông tin",
+    "low_confidence": "Điểm thấp",
+    "insufficient_data": "Không đủ dữ liệu",
     "open": "Chưa xử lý",
     "investigating": "Đang xem xét",
     "resolved": "Đã xử lý",
@@ -81,7 +81,7 @@ STATUSES = {
     "ready": "Sẵn sàng",
     "building": "Đang tạo",
 }
-MODES = {"offline": "File offline", "replay": "Phát lại file", "live": "Thu trực tiếp"}
+MODES = {"offline": "Tệp (Offline)", "replay": "Phát lại (Replay)", "live": "Trực tiếp (Live)"}
 
 
 def number(value):
@@ -240,8 +240,8 @@ def present_analysis(job):
     status = job.get("status", "queued")
     summary = job.get("summary") or {}
     progress = job.get("progress") or {}
-    samples = summary.get("samples", progress.get("processed_samples", 0))
-    source = f"{MODES.get(job.get('mode'), job.get('mode', 'File offline'))}  ·  {job.get('filename', '')}"
+    samples = summary.get("samples", progress.get("processed_samples"))
+    source = f"{MODES.get(job.get('mode'), 'Nguồn chưa xác định')}  ·  {job.get('filename', '')}"
     fraction = progress.get("fraction")
     fraction = (
         min(100.0, max(0.0, fraction * 100))
@@ -277,7 +277,7 @@ def present_analysis(job):
         return AnalysisPresentation(
             STATUSES.get(status, "Đang xử lý"),
             "Đang chờ đến lượt" if status == "queued" else "Đang phân tích file…",
-            "Ứng dụng đang đọc dữ liệu và chạy model trên máy. Bạn có thể hủy tác vụ nếu cần.",
+            "Ứng dụng đang xử lý dữ liệu trên máy. Bạn có thể hủy tác vụ nếu cần.",
             "Kết quả đang xử lý là tạm thời. Hãy chờ thông báo Hoàn tất.",
             "accent",
             source,
@@ -290,18 +290,26 @@ def present_analysis(job):
         return AnalysisPresentation(
             "Hoàn tất", "Đã phân tích lưu lượng mạng",
             f"{number(net.get('packets'))} gói / {number(net.get('flows'))} luồng / {number(dns.get('queries'))} truy vấn DNS.",
-            "Mở Phân tích mạng để xem địa chỉ, giao thức, bằng chứng và cảnh báo.",
+            "Mở Lưu lượng mạng để xem địa chỉ, giao thức, bằng chứng và cảnh báo.",
             source=source, can_report=True,
         )
     counts = summary.get("class_counts") or {}
-    normal = counts.get("normal", 0)
-    groups = [key for key in SIGNS if counts.get(key, 0)]
+    normal = counts.get("normal")
+    insufficient = summary.get("insufficient_samples")
+    uncertain = summary.get("low_confidence_samples")
+    single_value = (summary.get("input_information") or {}).get("single_value_samples")
+    unit = "khung" if summary.get("input_kind", job.get("kind")) in ("pcap", "pcapng") else "dòng"
+    if not all(counts.get(key) is not None for key in CLASSES):
+        return AnalysisPresentation(
+            "Hoàn tất", "Thiếu thống kê phân bố dự đoán",
+            "Phiên này không lưu đủ số đếm của bốn lớp. Có thể tra những mẫu còn lưu.",
+            "Mở chi tiết từng mẫu để kiểm tra.", tone="warn", source=source, can_report=True,
+            metrics=(samples, normal, None, insufficient), action=f"Xem từng {unit}",
+        )
+    groups = [key for key in SIGNS if counts[key]]
     suspicious = sum(counts[key] for key in groups)
     predicted = summary.get("predicted_samples", normal + suspicious)
-    insufficient = summary.get("insufficient_samples", 0)
-    uncertain = summary.get("low_confidence_samples", 0)
-    single_value = (summary.get("input_information") or {}).get("single_value_samples", 0)
-    unit = "khung" if summary.get("input_kind") in ("pcap", "pcapng") else "dòng"
+    wifi_samples = summary.get("wireless_samples", samples)
     notices = []
     if single_value:
         notices.append(
@@ -312,9 +320,11 @@ def present_analysis(job):
     if insufficient:
         notices.append(f"AI chưa thể phân loại {number(insufficient)} {unit} do thiếu dữ liệu.")
     retention = job.get("retention") or {}
-    omitted = retention.get("omitted_rows", max(0, samples - summary.get("retained_detections", samples)))
+    omitted = retention.get("omitted_rows")
+    if omitted is None and wifi_samples is not None and summary.get("retained_detections") is not None:
+        omitted = max(0, wifi_samples - summary["retained_detections"])
     if omitted:
-        notices.append(f"Tóm tắt tính cả file. Có {number(omitted)} {unit} không còn lưu chi tiết.")
+        notices.append(f"Tóm tắt tính cả phiên. Có {number(omitted)} {unit} không còn lưu chi tiết.")
     capture = (summary.get("compatibility") or {}).get("capture") or {}
     if 105 in capture.get("link_types", []):
         notices.append("Bản ghi không kèm thông tin đo sóng Wi-Fi; kết quả phân tích có giới hạn.")
@@ -322,24 +332,24 @@ def present_analysis(job):
     action, predicted_class = f"Xem từng {unit}", None
     if not predicted:
         heading, tone = "Chưa đủ dữ liệu để nhận định", "warn"
-        message = f"Đã đọc {number(samples)} {unit}. AI chưa thể kết luận có dấu hiệu bất thường hay không."
+        message = f"Đã đọc {number(wifi_samples)} {unit} Wi-Fi. AI chưa thể kết luận có dấu hiệu bất thường hay không."
         guidance = "Kiểm tra cấu trúc CSV hoặc chọn bản ghi Wi-Fi đầy đủ hơn."
     elif suspicious:
         tone = "warn"
-        amount = f"{number(suspicious)}/{number(samples)} {unit}"
+        amount = f"{number(suspicious)}/{number(predicted)} {unit} đã phân loại"
         if len(groups) == 1:
             key = groups[0]
-            heading = f"Có dấu hiệu {PLAIN_LABELS[key].lower()} ({key.title()})"
-            message = f"AI đánh dấu {amount}. {SIGNS[key]}"
+            heading = f"AI chọn nhóm {PLAIN_LABELS[key].lower()} ({key.title()})"
+            message = f"AI đánh dấu {amount}."
             action = f"Xem các {unit} thuộc nhóm {key.title()}"
             predicted_class = tuple(CLASSES).index(key)
         else:
-            heading = f"AI đánh dấu {amount} có dấu hiệu bất thường"
+            heading = f"AI đánh dấu {amount}"
             message = "\n".join(f"•  {number(counts[key])} {unit} · {CLASS_FULL[key]}" for key in groups)
         guidance = f"Nhấp đúp một {unit} để xem giải thích của AI."
     elif missed_heading:
         heading, tone = missed_heading, "warn"
-        message = f"AI xếp {number(normal)}/{number(samples)} dòng vào nhóm bình thường."
+        message = f"AI xếp {number(normal)}/{number(predicted)} dòng đã phân loại vào nhóm bình thường."
         guidance = "Mở các dòng bị bỏ sót để xem nhãn gốc và dự đoán của AI."
     elif single_value:
         heading, tone = "Thông tin đầu vào còn hạn chế", "warn"
@@ -347,11 +357,11 @@ def present_analysis(job):
         guidance = "Kiểm tra file nguồn và đọc lưu ý bên dưới trước khi sử dụng kết quả."
     elif uncertain or insufficient:
         heading, tone = "Chưa thấy bất thường · Cần kiểm tra chất lượng dữ liệu", "warn"
-        message = f"AI xếp {number(normal)}/{number(samples)} {unit} vào nhóm bình thường."
+        message = f"AI xếp {number(normal)}/{number(predicted)} {unit} đã phân loại vào nhóm bình thường."
         guidance = "Xem cột Chất lượng để tìm các kết quả cần kiểm tra."
     else:
         heading, tone = "AI chưa thấy dấu hiệu bất thường", "good"
-        message = f"AI xếp {number(normal)}/{number(samples)} {unit} vào nhóm bình thường."
+        message = f"AI xếp {number(normal)}/{number(predicted)} {unit} đã phân loại vào nhóm bình thường."
         guidance = "Bạn có thể xem chi tiết hoặc tạo báo cáo."
     if comparison:
         predicted_class = None

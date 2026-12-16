@@ -63,6 +63,7 @@ def render(output, job, metadata, analysis, alerts):
     canvas = Canvas(output, pagesize=A4, pageCompression=1)
     network = analysis.get("network")
     title = "Báo cáo phân tích an toàn mạng" if network else "Báo cáo phân tích an toàn Wi-Fi"
+    title = analysis.get("title", title)
     canvas.setTitle("WiFi Sentinel • " + title)
     canvas.setAuthor("WiFi Sentinel AI")
     page = y = 0
@@ -108,7 +109,7 @@ def render(output, job, metadata, analysis, alerts):
         p.lineTo(50, height-34)
         p.lineTo(57, height-26)
         canvas.drawPath(p)
-        label(72, height-36, "WiFi Sentinel", 15, "#FFFFFF", True)
+        label(72, height-36, "WiFi Sentinel AI", 15, "#FFFFFF", True)
         label(right, height-34, ("AN TOÀN MẠNG    /    " if network else "AN TOÀN MẠNG WI-FI    /    ") + job["mode"].upper(), 9, "#BCECE7", True, True)
         box(left, 46, span, 1, line)
         label(left, 28, "WiFi Sentinel AI   /   Xuất ngày " + date_text(metadata["export_started_at"]), 8, muted)
@@ -142,7 +143,7 @@ def render(output, job, metadata, analysis, alerts):
     new_page()
     label(left, y, title, 21, ink, True)
     y -= 34
-    section("01", "Thông tin giám sát")
+    section("01", "Thông tin phiên")
     for name, value in analysis["facts"]:
         value = str(value)
         if len(value) > 260:
@@ -249,7 +250,10 @@ def render(output, job, metadata, analysis, alerts):
             label(left, baseline-14, "Đầu khoảng lưu", 8, muted)
             label(left+119, baseline-14, "Cột trắng biểu thị khoảng không có mẫu lưu.", 8, muted)
             label(right, baseline-14, "Cuối khoảng lưu", 8, muted, align_right=True)
-    new_page()
+    if not (network and metadata.get("layout") == "ai_summary"):
+        new_page()
+    else:
+        y -= 12
     for i, (title, observations) in enumerate(analysis["sections"], 3):
         section(f"{i:02}", title, 40 + len(list(lines(observations[0], span-14, 9.4)))*14)
         for value in observations:

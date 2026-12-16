@@ -1,0 +1,38 @@
+{
+  "scanned": "2026-12-15",
+  "findings": {
+    "product": "WiFi Sentinel AI, local-first Wi-Fi intrusion analysis and monitoring",
+    "framework": "FastAPI serves static HTML, CSS, and JavaScript; no frontend build tool or package.json",
+    "views": [
+      "dashboard",
+      "live",
+      "analysis",
+      "alerts",
+      "history",
+      "model",
+      "reports",
+      "settings"
+    ],
+    "charts": "local Chart.js 4.6.2",
+    "type": "local Noto Serif family; monospace tokens for code and diagnostics",
+    "palette": "existing ink, jade, and semantic threat colours; conflicting definitions in app.css and design.css",
+    "motion": "native CSS transitions and stateful progress; no motion library",
+    "workspace": "pre-existing user changes in backend, desktop, README, .gitignore, and tests; kept intact",
+    "preview": "existing local app at 127.0.0.1:34107; captured before changes"
+  },
+  "preserve": [
+    "API endpoints",
+    "business logic",
+    "all eight routes",
+    "existing local assets and Chart.js",
+    "brand mark and semantic class colours",
+    "mobile navigation and theme persistence"
+  ],
+  "introduce": [
+    "single light/dark token sheet",
+    "Noto Serif across interface copy with monospace code",
+    "quiet data surfaces and sentence-case labels",
+    "initial keyboard skip-link focus",
+    "responsive checks at 1440, 390, and 320 pixels"
+  ]
+}

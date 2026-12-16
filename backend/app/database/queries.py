@@ -7,7 +7,9 @@ from .store import detection_record, job_record
 from ..services.defense import recommendations
 
 
-SESSION_LIST = """(SELECT j.id,j.filename,j.mode,j.status,j.created_at,
+SESSION_LIST = """(SELECT j.id,j.filename,j.mode,j.status,j.created_at,j.kind,j.retained_rows,
+    json_extract(j.summary_json,'$.network.retained.packets') AS retained_packets,
+    json_extract(j.summary_json,'$.wireless_samples') AS wireless_samples,
     (SELECT name FROM analysis_sessions WHERE id=j.session_id) AS name,
     json_extract(j.summary_json,'$.analysis_mode') AS analysis_mode,
     EXISTS(SELECT 1 FROM awid_vectors v WHERE v.job_id=j.id) AS has_vectors,
@@ -170,8 +172,10 @@ def query(conn, operation, data):
             # Only read the columns needed for browsing. Resolve names within each
             # capture, preferring its target BSSID over other visible networks.
             table = SESSION_LIST
+            if data.get("network_only"):
+                where.append("(analysis_mode IN ('network','hybrid') OR network_packets>0)")
             search(where, params, data.get('q'), (
-                'filename', 'name', "strftime('%d/%m/%Y %H:%M:%S',session_at,'localtime')",
+                'id', 'filename', 'name', "strftime('%d/%m/%Y %H:%M:%S',session_at,'localtime')",
                 "strftime('%Y-%m-%d %H:%M:%S',session_at,'localtime')", 'mode', 'status',
             ), ssid="COALESCE(ssid,'Không xác định')")
             return page(conn, table, where, params, "*", "created_at DESC,id DESC", data)
@@ -201,15 +205,19 @@ def query(conn, operation, data):
         ssid = None
         fields = ['j.filename', 'd.predicted_label', 'd.job_id', 'CAST(d.source_row AS TEXT)']
         if data.get("include_filename") or data.get("report_detail"):
-            table += """ LEFT JOIN frame_networks f ON f.detection_id=d.id
+            table += """ JOIN analysis_sessions s ON s.id=j.session_id
+                         LEFT JOIN frame_networks f ON f.detection_id=d.id
                          LEFT JOIN capture_networks n ON n.job_id=d.job_id AND n.bssid=f.bssid"""
-            select += ",j.filename,COALESCE(f.ssid,n.ssid) AS ssid,d.timestamp AS detected_at"
+            fields.append("s.name")
+            select += ",j.filename,s.name AS session_name,COALESCE(f.ssid,n.ssid) AS ssid,d.timestamp AS detected_at"
             if data.get("report_detail"):
                 table += " LEFT JOIN wireless_observations w ON w.detection_id=d.id"
                 select += ",f.bssid,w.metadata"
             ssid = "COALESCE(f.ssid,n.ssid)"
         where = [] if data.get("include_provisional") else ["j.status='complete'"]
         params = []
+        if data.get("flagged"):
+            where.append("d.class_id IN (1,2,3) AND d.predicted_label IS NOT NULL")
         if data.get('expected_class_id') is not None:
             where.append('d.expected_class_id=?')
             params.append(data['expected_class_id'])
@@ -252,6 +260,16 @@ def query(conn, operation, data):
         if operation == "alert":
             row = conn.execute(f"SELECT {select} FROM {table} WHERE a.id=?", (data["id"],)).fetchone()
             result = alert_record(row, full=True)
+            # Only actual memberships, never every row between the two endpoints.
+            links = "job_id=? AND (id=? OR automatic_alert_id=?)"
+            args = (result["job_id"], result["detection_id"], result["id"])
+            result["retained_evidence"] = conn.execute(
+                f"SELECT count(*) FROM detections WHERE {links}", args).fetchone()[0]
+            result["linked_samples"] = [dict(r) for r in conn.execute(
+                f"SELECT id,job_id,source_row FROM detections WHERE {links} ORDER BY source_row LIMIT 100", args)]
+            result["network_packets"] = conn.execute(
+                "SELECT json_extract(summary_json,'$.network.packets') FROM analysis_jobs WHERE id=?",
+                (result["job_id"],)).fetchone()[0]
             result['actions'] = [dict(item) for item in conn.execute('SELECT * FROM alert_actions WHERE alert_id=? ORDER BY id DESC LIMIT 20', (data['id'],))]
             return result
         where, params = [], []
@@ -259,10 +277,12 @@ def query(conn, operation, data):
             if data.get(key) is not None:
                 where.append(f"a.{key}=?")
                 params.append(data[key])
+        if data.get('attention'):
+            where += ["a.evidence_status != 'invalidated'", "(a.status != 'resolved' OR a.sample_count > a.reviewed_count)"]
         if data.get('max_rowid') is not None:
             where.append('a.rowid<=?'); params.append(data['max_rowid'])
         filter_time(where, params, data, detected if data.get("by_detection") else "a.updated_at")
-        search(where, params, data.get('q'), ('a.title','a.note','a.id','a.predicted_label','j.filename'), ssid=ssid)
+        search(where, params, data.get('q'), ('a.title','a.note','a.id','a.job_id','a.predicted_label','j.filename'), ssid=ssid)
         order = 'a.created_at ASC,a.id ASC' if data.get('ascending') else 'a.updated_at DESC,a.id DESC'
         if data.get('by_detection'):
             order = 'detected_at ASC,a.id ASC' if data.get('ascending') else 'detected_at DESC,a.id DESC'
@@ -295,21 +315,30 @@ def dashboard(conn):
                            WHERE status='complete' ORDER BY finished_at DESC LIMIT 1000""")
     totals = {"samples": 0, "predicted_samples": 0, "insufficient_samples": 0, "low_confidence_samples": 0, "retained_detections": 0}
     classes = {"normal": 0, "flooding": 0, "impersonation": 0, "injection": 0}
+    incomplete = set()
     timeline = []
     inference_ms = 0.0
     modes = {"offline": 0, "replay": 0, "live": 0}
     for row in rows:
-        summary = json.loads(row["summary_json"])
+        summary = json.loads(row["summary_json"] or "{}") or {}
         for key in ("samples", "predicted_samples", "insufficient_samples", "low_confidence_samples"):
-            totals[key] += summary.get(key, 0)
+            if type(summary.get(key)) is int and summary[key] >= 0:
+                totals[key] += summary[key]
+            else:
+                incomplete.add(key)
         totals["retained_detections"] += row["retained_rows"]
-        counts = summary.get("class_counts", {})
+        counts = summary.get("class_counts") or {}
         for key in classes:
-            classes[key] += counts.get(key, 0)
+            if type(counts.get(key)) is int and counts[key] >= 0:
+                classes[key] += counts[key]
+            else:
+                incomplete.add("class_counts")
+                if key != "normal":
+                    incomplete.add("threat_predictions")
         modes[row["mode"]] += 1
-        inference_ms += summary.get("inference_time_ms", 0)
+        inference_ms += summary.get("inference_time_ms") or 0
         if len(timeline) < 300:
-            timeline.append({"timestamp": row["finished_at"], "mode": row["mode"], "samples": summary.get("samples", 0)})
+            timeline.append({"timestamp": row["finished_at"], "mode": row["mode"], "samples": summary.get("samples")})
 
     # One aggregate supplies the status breakdown and the two alert counters.
     alerts = attention = 0
@@ -325,8 +354,12 @@ def dashboard(conn):
         else:
             alerts += count
             attention += count
+    retained_flagged = conn.execute("""SELECT count(*) FROM detections d JOIN analysis_jobs j ON j.id=d.job_id
+        WHERE j.status='complete' AND d.class_id IN (1,2,3) AND d.predicted_label IS NOT NULL""").fetchone()[0]
     active = conn.execute("SELECT count(*) FROM analysis_jobs WHERE status IN ('queued','running')").fetchone()[0]
-    return {**totals, "scope": "retained_completed_sessions", "completed_sessions": sum(modes.values()),
+    # Keep the original numeric fields for older clients. The desktop suppresses partial totals.
+    return {**totals, "incomplete_counts": sorted(incomplete), "retained_flagged": retained_flagged,
+            "scope": "retained_completed_sessions", "completed_sessions": sum(modes.values()),
             "sessions_by_mode": modes, "class_counts": classes, "active_jobs": active, "active_alerts": alerts,
             'alerts_requiring_attention': attention, 'alerts_by_mode': by_mode,
             "threat_predictions": sum(value for key, value in classes.items() if key != "normal"),

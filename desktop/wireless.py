@@ -3,6 +3,7 @@
 import json
 import sys
 import time
+from html import escape
 from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
@@ -39,10 +40,14 @@ from .design import (
     combo,
     field,
     text,
+    wrap_long_words,
 )
-from .inspection import inspect, label
+from .inspection import label
+from .sample_view import inspect
+from .network import constrained
 from .presentation import (
     CLASSES,
+    MODES,
     cell,
     number,
 )
@@ -99,6 +104,44 @@ CHARTS = [
     ("Nhãn AI · số mẫu", "labels"),
     ("Cảnh báo AI · số tạo / giây UTC", "alerts"),
 ]
+
+
+def stream_line(mode, state):
+    """Trạng thái theo phiên. Số gói có thể lớn hơn số mẫu Wi-Fi."""
+    status = {
+        "replaying": "Đang phát lại", "verifying_network": "Đang xác minh TCP/IP",
+        "verifying_80211": "Đang xác minh 802.11", "blocked": "Chưa thể bắt đầu",
+    }.get(state.get("status"), cell("status", state.get("status")))
+    parts = [MODES[mode], status]
+    if state.get("session_id"):
+        parts.append(state["session_id"][:8])
+    if state.get("status") == "idle":
+        return " · ".join(parts)
+    summary = state.get("summary") or {}
+    elapsed = summary.get("elapsed_seconds")
+    if state.get("active") and state.get("started_at"):
+        try:
+            elapsed = time.time() - datetime.fromisoformat(state["started_at"]).timestamp()
+        except (ValueError, TypeError, OSError, OverflowError):
+            pass
+    if elapsed is not None and elapsed >= 0:
+        parts.append(f"{int(elapsed)//60:02d}:{int(elapsed)%60:02d}")
+    count = summary.get("samples", state.get("processed_samples"))
+    parts.append(f"{number(count)} gói đã xử lý")
+    counts = state.get("class_counts") or {}
+    predicted = summary.get("predicted_samples")
+    if predicted is None and all(isinstance(counts.get(k), int) for k in CLASSES):
+        predicted = sum(counts[k] for k in CLASSES)
+    method = summary.get("analysis_mode") or (state.get("options") or {}).get("analysis_mode")
+    if method == "network":
+        parts.append("TCP/IP")
+    elif predicted is not None:
+        parts.append(f"{number(predicted)} mẫu Wi-Fi đã phân loại")
+    if state.get("active") and not count:
+        parts.append("Đang chờ dữ liệu")
+    if state.get("packet_rate") is not None:
+        parts.append(f"{state['packet_rate']:.2f} gói/s")
+    return " · ".join(parts)
 
 
 def readable(table):
@@ -253,7 +296,8 @@ class WirelessDialog(QDialog):
         self.plot.set([dict(bucket=k, amount=round(v, 3), bar=v / peak) for k, v in series.items()])
 
     def open_frame(self):
-        inspect(self.page, self.tables["frames"].current())
+        current = self.tables["frames"].current
+        inspect(self.page, dict(current() or {}, job_id=self.job["id"]), owner=self, current=current)
 
     def rule_detail(self, r):
         obs = r["evidence"]
@@ -502,7 +546,8 @@ class LiveFrameTable(DataTable):
         frame = self.model.rows[source.row()]
         dialog = QDialog(self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowTitle(f"Khung LIVE #{frame['source_row']}")
+        session = frame.get("job_id") or ""
+        dialog.setWindowTitle(f"Khung Live #{frame['source_row']}" + (f" · Phiên {session[:8]}" if session else ""))
         size_dialog(dialog, 620, 460)
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -547,11 +592,27 @@ class Monitoring(Page):
         )
         self.interfaces = {}
         self.sources = []
+        self.pending_source = None
         self.states = {}
         self.radios = {}
         self.network_message = ""
         self.mode_changing = False
+        self.interface_lost = False
+        self.last_update = None
+        self.disconnected = False
         self.box.setSpacing(14)
+        self.current_status = text("Đang đọc trạng thái Live và Replay…", "muted", True)
+        self.live_stop = button("Dừng giám sát", lambda: self.stop("live"), "stop")
+        self.replay_stop = button("Dừng phát lại", lambda: self.stop("replay"), "stop")
+        for control in (self.live_stop, self.replay_stop):
+            control.hide()
+            control.setEnabled(False)
+        live_bar = row(self.current_status, self.live_stop, self.replay_stop)
+        live_bar.setStretch(0, 1)
+        live_bar.setContentsMargins(20, 8, 20, 0)
+        self.session_bar = QWidget(self)
+        self.session_bar.setLayout(live_bar)
+        self.session_bar.installEventFilter(self)
         self.tabs = QTabWidget()
         self.box.addWidget(self.tabs)
         self.tabs.setDocumentMode(True)
@@ -562,6 +623,24 @@ class Monitoring(Page):
         self.add_session_status()
         self.finish()
 
+    def pin_controls(self):
+        # Keep Stop outside the scrolling form, including when viewing the last frames.
+        bar = self.session_bar
+        height = max(bar.minimumSizeHint().height(), bar.heightForWidth(self.width()))
+        if self.viewportMargins().top() != height:
+            self.setViewportMargins(0, height, 0, 0)
+        bar.setGeometry(0, 0, self.width(), height)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "session_bar"):
+            self.pin_controls()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.LayoutRequest and watched is getattr(self, "session_bar", None):
+            self.pin_controls()
+        return super().eventFilter(watched, event)
+
     def live_tab(self):
         live = ContentTab()
         capture = Card(
@@ -569,7 +648,7 @@ class Monitoring(Page):
             "Chọn mạng được phép giám sát, sau đó chọn card thu. Monitor Mode có thể làm card mất kết nối.",
         )
         self.read_button = button("Đọc mạng && thiết bị", self.discover, "refresh")
-        self.mode_label = text("Chọn USB Wi-Fi", "muted")
+        self.mode_label = text("Chọn USB Wi-Fi", "muted", True)
         self.mode_label.setTextFormat(Qt.TextFormat.PlainText)
         self.mode_button = button("Chuyển sang Monitor", self.switch_mode, "live", "primary")
         self.mode_button.setEnabled(False)
@@ -583,8 +662,9 @@ class Monitoring(Page):
         self.analysis_mode = combo([("Wi-Fi, kết hợp khi đủ dữ liệu", "auto"), ("TCP/IP và DNS (Managed / Ethernet)", "network"),
                                     ("Chỉ Wi-Fi 802.11", "wireless")])
         field(capture.box, "Chế độ phân tích", self.analysis_mode)
-        self.network = NetworkPicker()
-        self.interface = combo([])
+        self.network = constrained(NetworkPicker())
+        self.interface = constrained(combo([]))
+        self.interface.setAccessibleName("Thiết bị thu trực tiếp")
         self.bssid = QLineEdit()
         self.bssid.setPlaceholderText("aa:bb:cc:dd:ee:ff")
         self.frequency = QLineEdit()
@@ -626,20 +706,20 @@ class Monitoring(Page):
         self.bssid.textEdited.connect(self.manual_network)
         self.network.currentIndexChanged.connect(self.network_changed)
         self.live_start = button("Bắt đầu giám sát", self.start_live, "play", "primary")
-        self.live_stop = button("Dừng giám sát", lambda: self.stop("live"), "stop")
-        self.live_stop.setEnabled(False)
-        config.box.addLayout(row(self.live_start, self.live_stop))
+        self.live_start.setEnabled(False)
+        capture.box.addWidget(self.live_start)
         self.live_error = text("", "muted", True)
         self.live_error.setTextFormat(Qt.TextFormat.PlainText)
         self.live_error.hide()
-        config.box.addWidget(self.live_error)
+        capture.box.addWidget(self.live_error)
         live.box.addWidget(config)
         diagnostics = MonitorDetailsCard(
             "Thiết bị và chẩn đoán", "Chưa đọc thiết bị.", "Bằng chứng chẩn đoán", "Chưa có dữ liệu thiết bị."
         )
         self.diagnostic = diagnostics.summary
         self.hardware = diagnostics.body
-        live.box.addWidget(diagnostics)
+        live.box.insertWidget(1, diagnostics)
+        self.live_setup = (capture, config, diagnostics)
         self.frame_session = None
         self.last_frames = []
         self.freeze_frames = QCheckBox("Tạm dừng hiển thị (vẫn thu gói tin)")
@@ -656,9 +736,10 @@ class Monitoring(Page):
         live.box.addWidget(frames)
         return live
 
-    def open_network(self):
-        state = self.states.get("live") or {}
-        self.app.pages["network"].open_session(state.get("session_id"))
+    def open_network(self, mode="live"):
+        key = (self.states.get(mode) or {}).get("session_id")
+        if key:
+            self.app.pages["network"].open_session(key)
 
     def change_analysis(self):
         managed = self.analysis_mode.currentData() == "network"
@@ -676,8 +757,10 @@ class Monitoring(Page):
         )
         self.status = status.summary
         self.details = status.body
-        rate = Card("Lưu lượng quan sát")
-        self.chart = PacketRateChart("Chưa có số đo gói/giây")
+        rate = Card()
+        self.rate_caption = text("Lưu lượng · Đang chờ phiên", "section", True)
+        rate.box.addWidget(self.rate_caption)
+        self.chart = PacketRateChart("Chưa có số đo gói/giây", timestamps=True)
         rate.box.addWidget(self.chart, 1)
         self.add_split(status, rate).setSizes([600, 400])
 
@@ -687,7 +770,9 @@ class Monitoring(Page):
             "Nguồn phát lại", "Phát capture đã lưu. Quá trình này không thu dữ liệu Wi-Fi đang phát."
         )
         source_card.box.setSpacing(10)
-        self.source = combo([])
+        self.source = constrained(combo([]))
+        self.source.setAccessibleName("Tệp nguồn phát lại")
+        self.source.setPlaceholderText("Chưa chọn bản ghi")
         self.speed = combo([(f"{x}×", float(x)) for x in (0.25, 0.5, 1, 2, 4, 8, 16)])
         select_value(self.speed, 1.0)
         controls = QHBoxLayout()
@@ -699,14 +784,17 @@ class Monitoring(Page):
         controls.setStretch(2, 1)
         source_card.box.addLayout(controls)
         self.replay_start = button("Bắt đầu phát lại", self.start_replay, "play", "primary")
-        self.replay_stop = button("Dừng phát lại", lambda: self.stop("replay"), "stop")
         self.replay_remove = button("Xóa nguồn", self.remove_source, "trash", "danger")
+        self.replay_view = button("Mở phiên mạng", lambda: self.open_network("replay"), "network")
+        self.replay_view.hide()
         self.source.currentIndexChanged.connect(self.update_replay_controls)
         self.update_replay_controls()
-        replay_actions = row(self.replay_start, self.replay_stop, self.replay_remove)
+        replay_actions = row(self.replay_start, self.replay_view, self.replay_remove)
         replay_actions.setSpacing(8)
         replay_actions.addStretch()
         source_card.box.addLayout(replay_actions)
+        self.replay_note = text("Chọn một bản ghi được phép để phát lại ngoại tuyến.", "muted", True)
+        source_card.box.addWidget(self.replay_note)
         replay.box.addWidget(source_card)
         return replay
 
@@ -758,7 +846,8 @@ class Monitoring(Page):
             and radio.get("phy") is not None
             and mode in ("managed", "monitor")
         )
-        self.mode_button.setEnabled(bool(eligible) and not active and "discover" not in self.pending_requests)
+        self.mode_button.setEnabled(bool(eligible) and not active and not self.disconnected
+                                    and "discover" not in self.pending_requests)
         self.mode_label.setText(f"{name} · {mode.title()}" if eligible else "Chọn USB Wi-Fi")
         self.mode_button.setText("Về Managed" if mode == "monitor" else "Chuyển sang Monitor")
         self.monitor.setEnabled(mode != "monitor" and self.analysis_mode.currentData() != "network")
@@ -776,6 +865,16 @@ class Monitoring(Page):
         name = device["name"]
         radio = self.radios[name]
         target = "managed" if radio["mode"] == "monitor" else "monitor"
+        if not confirm(
+            self, "Xác nhận đổi chế độ USB",
+            f"Chuyển {name} sang {target.title()} có thể làm thiết bị mất kết nối. "
+            "Chỉ tiếp tục với thiết bị được phép. Ứng dụng sẽ yêu cầu xác thực hệ thống.",
+            action="Đổi chế độ",
+        ):
+            return
+        if not self.mode_button.isEnabled() or self.interface.currentData() != device or self.radios.get(name) != radio:
+            self.app.notify("Trạng thái thiết bị đã thay đổi. Hãy kiểm tra lại.")
+            return
         network = self.network.currentData() or {}
         frequency = (network.get("frequency_mhz") or 0) if target == "monitor" else 0
         self.mode_changing = True
@@ -830,9 +929,11 @@ class Monitoring(Page):
         phy = self.radios.get(old.get("name"), {}).get("phy")
         self.radios = radios
         selected = next(
-            (i for i, x in enumerate(items, 1) if x["id"] == old.get("id") and (x.get("name") in radios or self.analysis_mode.currentData() == "network")), 0
+            (i for i, x in enumerate(items, 1) if x["id"] == old.get("id") and
+             (x.get("name") or self.analysis_mode.currentData() == "network") and
+             (phy is None or radios.get(x.get("name"), {}).get("phy", phy) == phy)), 0
         )
-        if not selected and self.analysis_mode.currentData() != "network":
+        if not selected and not self.interface_lost and self.analysis_mode.currentData() != "network":
             # Follow one physical radio across a rename. Never infer mode from a name suffix.
             candidates = [
                 i
@@ -843,6 +944,8 @@ class Monitoring(Page):
             ]
             if len(candidates) == 1:
                 selected = candidates[0]
+        if old and not selected:
+            self.interface_lost = True
         with QSignalBlocker(self.interface):
             self.interface.clear()
             self.interface.addItem("Chọn thiết bị", None)
@@ -906,10 +1009,14 @@ class Monitoring(Page):
         self.update_network_note()
         self.update_mode_button()
         self.diagnostic.setToolTip("")
-        self.diagnostic.setText(interfaces.get("message") or "Chọn thiết bị để xem khả năng thu.")
+        self.diagnostic.setText(interfaces.get("message") or (
+            "Không còn thấy thiết bị đã chọn. Hãy chọn lại thiết bị thu." if self.interface_lost
+            else "Chọn thiết bị để xem khả năng thu."))
         self.hardware.set(value)
         if self.interface.currentData():
             self.probe()
+        else:
+            self.live_start.setEnabled(False)
 
     def update_network_note(self):
         adapter = (self.interface.currentData() or {}).get("name")
@@ -942,7 +1049,7 @@ class Monitoring(Page):
         self.authorized.setChecked(False)
         # A separate capture card explicitly chosen by the user wins.
         name = network.get("interface_description")
-        if not self.interface.currentData() and self.radios.get(name, {}).get("usb"):
+        if not self.interface_lost and not self.interface.currentData() and self.radios.get(name, {}).get("usb"):
             for index in range(1, self.interface.count()):
                 if self.interface.itemData(index).get("name") == name:
                     self.interface.setCurrentIndex(index)
@@ -953,6 +1060,10 @@ class Monitoring(Page):
         self.ack.setChecked(False)
         self.authorized.setChecked(False)
         item = self.interface.currentData()
+        self.live_start.setEnabled(bool(item) and not self.disconnected and
+                                   not any(s.get("active") for s in self.states.values()))
+        if item:
+            self.interface_lost = False
         self.update_network_note()
         self.update_mode_button()
         self.hardware.clear()
@@ -1008,12 +1119,13 @@ class Monitoring(Page):
             f = packet["fields"]
             try:
                 clock = datetime.fromtimestamp(float(f["frame.time_epoch"])).strftime("%H:%M:%S.%f")[:-3]
-            except (KeyError, ValueError, OverflowError, OSError):
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
                 clock = "—"
             rows.append(
                 dict(
                     packet,
                     id=packet["source_row"],
+                    job_id=session,
                     clock=clock,
                     kind=f.get("type"),
                     src=f.get("wlan.sa") or f.get("wlan.ta"),
@@ -1028,12 +1140,19 @@ class Monitoring(Page):
     def start_live(self):
         try:
             from backend.app.api.schemas import CaptureStart
+            from pydantic import ValidationError
 
             item = self.interface.currentData()
             if not item:
                 raise ValueError("Chọn thiết bị thu.")
             mode = self.analysis_mode.currentData()
             managed = mode == "network"
+            if not self.authorized.isChecked():
+                raise ValueError("Cần xác nhận quyền giám sát thụ động trên mạng đã chọn.")
+            if not managed and not self.ack.isChecked():
+                raise ValueError("Cần xác nhận tác động của chế độ Monitor lên kết nối của thiết bị.")
+            if not managed and self.frequency.text().strip() and not self.frequency.text().strip().isdecimal():
+                raise ValueError("Tần số đối chiếu phải là số nguyên theo MHz.")
             body = CaptureStart(
                 analysis_mode=mode,
                 interface_id=item["id"],
@@ -1045,7 +1164,10 @@ class Monitoring(Page):
                 frequency_mhz=int(self.frequency.text()) if not managed and self.frequency.text().strip() else None,
                 duration_seconds=self.duration.value(),
             ).model_dump()
-        except Exception as exc:
+        except ValidationError:
+            self.app.error(ValueError("Kiểm tra lại thiết bị, BSSID đơn hướng và tần số từ 2300 đến 7125 MHz."))
+            return
+        except ValueError as exc:
             self.app.error(exc)
             return
         self.request(
@@ -1071,6 +1193,10 @@ class Monitoring(Page):
             self.upload_source(path)
 
     def upload_source(self, path):
+        def added(item):
+            self.pending_source = item["id"]
+            self.refresh()
+
         self.request(
             "source",
             lambda: self.app.api.request(
@@ -1080,7 +1206,7 @@ class Monitoring(Page):
                 upload=path,
                 max_upload=self.app.limits.get("capture_upload_bytes"),
             ),
-            lambda _: self.refresh(),
+            added,
         )
 
     def start_replay(self):
@@ -1105,39 +1231,73 @@ class Monitoring(Page):
             )
 
     def refresh(self):
-        self.request(
-            "refresh",
-            lambda: (
-                self.app.api.get("/api/capture/status", include_frames="true"),
-                self.app.api.get("/api/replay/status"),
-                self.app.api.get("/api/replay/sources", limit=100),
-            ),
-        )
+        def read():
+            try:
+                live = self.app.api.get("/api/capture/status", include_frames="true")
+                replay = self.app.api.get("/api/replay/status")
+            except (ApiError, OSError, HTTPException) as exc:
+                return exc
+            try:
+                sources = self.app.api.get("/api/replay/sources", limit=100)
+            except (ApiError, OSError, HTTPException) as exc:
+                sources = exc
+            return live, replay, sources
+        self.request("refresh", read)
 
     def update_replay_controls(self, *_):
         replay_active = (self.states.get("replay") or {}).get("active", False)
         live_active = (self.states.get("live") or {}).get("active", False)
         has_source = bool(self.source.currentData())
-        self.replay_start.setEnabled(has_source and not replay_active and not live_active)
+        self.source.setToolTip(escape(self.source.currentText()))
+        can_edit = has_source and self.source.isEnabled() and not self.disconnected and not replay_active
+        self.replay_start.setEnabled(can_edit and not live_active)
         self.replay_stop.setEnabled(replay_active)
-        self.replay_remove.setEnabled(has_source and not replay_active)
+        self.replay_remove.setEnabled(can_edit)
 
     def update_sources(self, items):
-        if items == self.sources:
+        if items == self.sources and not self.pending_source:
             return
-        selected = (self.source.currentData() or {}).get("id")
+        selected = self.pending_source or (self.source.currentData() or {}).get("id")
+        self.pending_source = None
         with QSignalBlocker(self.source):
             self.source.clear()
             for index, item in enumerate(items):
                 self.source.addItem(item["filename"], item)
                 if item["id"] == selected:
                     self.source.setCurrentIndex(index)
+            if selected and not any(item["id"] == selected for item in items):
+                self.source.setCurrentIndex(-1)
         self.sources = items.copy()
 
     def received(self, value):
+        self.disconnected = isinstance(value, Exception)
+        if self.disconnected:
+            when = f" Dữ liệu cũ lúc {self.last_update}." if self.last_update else ""
+            self.current_status.setText(f"Không đọc được trạng thái mới.{when} Thử lại bằng nút Làm mới.")
+            self.current_status.setToolTip(escape(str(value)))
+            self.pin_controls()
+            for control in (self.live_start, self.replay_start, self.replay_remove, self.mode_button):
+                control.setEnabled(False)
+            return
         live, replay, sources = value
         live = live.copy()
         self.states = {"live": live, "replay": replay}
+        self.last_update = datetime.now().strftime("%H:%M:%S")
+        if not self.interface.count():
+            self.interface.setPlaceholderText("Chưa đọc thiết bị")
+        current = live if live["active"] else replay if replay["active"] else None
+        active_mode = "live" if live["active"] else "replay"
+        self.live_stop.setVisible(live["active"])
+        self.replay_stop.setVisible(replay["active"])
+        for area in self.live_setup:
+            area.setEnabled(current is None)
+        self.source.setEnabled(not replay["active"] and not isinstance(sources, Exception))
+        self.speed.setEnabled(not replay["active"])
+        self.replay_view.setVisible(bool(replay.get("session_id")))
+        self.current_status.setText(stream_line(active_mode, current) if current else
+                                    "Không có phiên đang chạy. Chọn nguồn và bấm Bắt đầu khi đã sẵn sàng.")
+        self.current_status.setToolTip(escape((current or {}).get("session_id") or ""))
+        self.pin_controls()
         self.show_frames(live.get("session_id"), live.pop("recent_frames", []))
         error = live.get("error") or {}
         message = error.get("message", "")
@@ -1173,17 +1333,23 @@ class Monitoring(Page):
             )
         self.live_error.setText(message)
         self.live_error.setVisible(bool(message))
-        self.update_sources(sources["items"])
+        if not isinstance(sources, Exception):
+            self.update_sources(sources["items"])
+        note = []
+        if replay.get("session_id"):
+            name = (replay.get("source") or {}).get("filename")
+            note.append(stream_line("replay", replay))
+            if name:
+                note.append(wrap_long_words(name))
+            if replay.get("error"):
+                note.append(replay["error"]["message"])
+        if isinstance(sources, Exception):
+            note.append(f"Không đọc được danh sách bản ghi. {sources}")
+        self.replay_note.setText("\n".join(note) or "Chọn một bản ghi được phép để phát lại ngoại tuyến.")
         self.update_replay_controls()
         lines = []
         for name, state in self.states.items():
-            rate = state.get("packet_rate")
-            parts = [name.upper(), cell("status", state["status"])]
-            if state["status"] != "idle":
-                parts.append(f"{number(state.get('processed_samples', 0))} mẫu")
-                if rate is not None:
-                    parts.append(f"{rate:.2f} gói/giây")
-            lines.append(" · ".join(parts))
+            lines.append(stream_line(name, state))
             if name == "live" and state["status"] != "idle":
                 verified = "đã xác minh" if state.get("capture_verified") else "chưa xác minh"
                 lines.append(f"Đường thu TCP/IP: {verified}" if managed else f"Đường thu 802.11: {verified}")
@@ -1202,10 +1368,13 @@ class Monitoring(Page):
         self.status.setText("\n".join(lines))
         self.details.set(self.states)
         self.live_stop.setEnabled(live["active"])
-        self.live_start.setEnabled(not live["active"] and not replay["active"])
+        self.live_start.setEnabled(bool(self.interface.currentData()) and current is None)
         self.update_mode_button()
-        current = live if live["active"] else replay if replay["active"] else None
-        if self.chart.last_sample and self.chart.last_sample[0] not in (live.get("session_id"), replay.get("session_id")):
+        if self.chart.last_sample and (not current or self.chart.last_sample[0] != current.get("session_id")):
             self.chart.last_sample = None
             self.chart.set([], [])
+        self.rate_caption.setText(
+            ("Live" if live["active"] else "Replay") + " · gói/s theo giờ xử lý"
+            if current else "Lưu lượng · Đang chờ phiên"
+        )
         self.chart.sample(current)

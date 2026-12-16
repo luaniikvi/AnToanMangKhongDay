@@ -11,6 +11,7 @@ from PySide6.QtCore import (
     QAbstractTableModel,
     QEvent,
     QItemSelectionModel,
+    QPoint,
     QPointF,
     QRectF,
     QSignalBlocker,
@@ -58,7 +59,7 @@ DARK = dict(
     good="#79d4a5",
     warn="#f1be69",
     bad="#ff9499",
-    primary="#167c6d",
+    primary="#52dfc1",
     on="#09221d",
 )
 LIGHT = dict(
@@ -137,18 +138,18 @@ def stylesheet(c, font=13):
     primary_hover, primary_down = ("#42c8ad", "#36b49d") if dark else ("#00584f", "#004940")
     danger_hover, danger_down = ("#ff8189", "#f16e79") if dark else ("#992736", "#81202e")
     return f'''
-    QWidget {{ color:{c["text"]}; font-family:"DejaVu Serif", "Georgia", serif; font-size:{font}px; }}
+    QWidget {{ color:{c["text"]}; font-family:"Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; font-size:{font}px; }}
     QMainWindow, #shell, #page {{ background:{c["bg"]}; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background:transparent; border:0; }}
     #sidebar {{ background:{c["side"]}; border-right:1px solid {c["line"]}; }}
     #topbar {{ background:{c["side"]}; border-bottom:1px solid {c["line"]}; }}
     QLabel {{ background:transparent; border:0; }}
     QLabel[role="muted"] {{ color:{c["muted"]}; }}
-    QLabel[role="eyebrow"] {{ color:{c["muted"]}; font-size:10px; font-weight:600; letter-spacing:1.2px; }}
-    QLabel[role="title"] {{ font-family:"DejaVu Serif", "Georgia", serif; font-size:25px; font-weight:600; }}
-    QLabel[role="section"] {{ font-size:14px; font-weight:600; }}
+    QLabel[role="eyebrow"] {{ color:{c["muted"]}; font-size:{max(12,font-1)}px; font-weight:600; padding:6px 12px 0px; }}
+    QLabel[role="title"] {{ font-family:"Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; font-size:{font+9}px; font-weight:600; }}
+    QLabel[role="section"] {{ font-size:{font+2}px; font-weight:600; }}
     QLabel[role="metric"] {{ font-size:29px; font-weight:650; }}
-    QLabel[role="brand"] {{ font-family:"DejaVu Serif", "Georgia", serif; font-size:17px; font-weight:700; }}
+    QLabel[role="brand"] {{ font-family:"Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; font-size:17px; font-weight:700; }}
     QLabel[role="good"] {{ color:{c["good"]}; }} QLabel[role="warn"] {{ color:{c["warn"]}; }} QLabel[role="bad"] {{ color:{c["bad"]}; }}
     #card {{ background:{c["panel"]}; border:1px solid {c["line"]}; border-radius:7px; }}
     #inset {{ background:{c["inset"]}; border:1px solid {c["line"]}; border-radius:6px; }}
@@ -159,12 +160,20 @@ def stylesheet(c, font=13):
     QPushButton:pressed {{ background:{c["selected"]}; padding-top:9px; padding-bottom:7px; }}
     QPushButton:focus, QToolButton:focus {{ border:2px solid {c["accent"]}; }}
     QPushButton:disabled, QToolButton:disabled {{ color:{c["muted"]}; background:{c["inset"]}; border-color:{c["line"]}; }}
+    QPushButton#counter {{ padding:0; border-radius:8px; }}
+    QPushButton#counter:hover {{ border-color:{c["accent"]}; background:{c["hover"]}; }}
+    QPushButton#counter:pressed {{ padding:0; background:{c["selected"]}; }}
     QPushButton[variant="primary"] {{ background:{c["primary"]}; border-color:{c["primary"]}; color:{c["on"]}; }}
     QPushButton[variant="primary"]:hover {{ background:{c["accent"]}; border-color:{c["accent"]}; }}
     QPushButton[variant="primary"]:disabled {{ background:{c["inset"]}; color:{c["muted"]}; border-color:{c["line"]}; }}
     QPushButton[variant="danger"] {{ color:{c["bad"]}; }}
     QPushButton[variant="ghost"], QToolButton {{ background:transparent; border:0; }}
-    QPushButton[nav="true"] {{ background:transparent; text-align:left; border:0; border-radius:7px; padding:11px 14px; color:{c["muted"]}; font-weight:500; }}
+    QPushButton[nav="true"] {{ background:transparent; text-align:left; border:0; border-radius:7px; padding:9px 12px; color:{c["muted"]}; font-weight:500; }}
+    QPushButton[nav="true"]:focus, QToolButton#disclosure:focus, QPushButton[variant="ghost"]:focus, QTableView:focus {{ border:1px solid {c["accent"]}; }}
+    QPushButton[variant="primary"]:focus {{ border:2px solid {c["text"]}; }}
+    QMenu {{ background:{c["panel"]}; border:1px solid {c["line"]}; }}
+    QMenu::item {{ padding:7px 16px; }}
+    QMenu::item:selected {{ background:{c["selected"]}; color:{c["accent"]}; }}
     QPushButton[nav="true"]:checked {{ background:{c["selected"]}; color:{c["accent"]}; font-weight:650; }}
     QPushButton[nav="true"]:hover {{ background:{c["hover"]}; color:{c["text"]}; }}
     QToolButton#disclosure {{ background:transparent; border:0; text-align:left; padding:5px 4px; color:{c["text"]}; font-weight:600; }}
@@ -201,7 +210,7 @@ def stylesheet(c, font=13):
     QTableView {{ background:{c["panel"]}; alternate-background-color:{c["panel"]}; border:0; gridline-color:{c["line"]}; selection-background-color:{c["selected"]}; selection-color:{c["text"]}; outline:0; }}
     QTableView::item {{ border-bottom:1px solid {c["line"]}; padding:5px 10px; }}
     QTableView::item:hover {{ background:{c["hover"]}; }}
-    QHeaderView::section {{ background:{c["inset"]}; color:{c["muted"]}; padding:10px; border:0; border-bottom:1px solid {c["line"]}; font-size:11px; font-weight:650; }}
+    QHeaderView::section {{ background:{c["inset"]}; color:{c["muted"]}; padding:10px; border:0; border-bottom:1px solid {c["line"]}; font-size:{max(12,font-1)}px; font-weight:600; }}
     QTableView#liveFrames::item {{ border:0; padding:5px; }}
     QTableView#liveFrames QHeaderView::section:horizontal {{ padding:7px 8px; border-right:1px solid {c["line"]}; }}
     QTableView#results QHeaderView {{ border:0; }}
@@ -247,6 +256,7 @@ def stylesheet(c, font=13):
 
 def text(value="", role=None, wrap=False):
     widget = QLabel(str(value))
+    widget.setTextFormat(Qt.TextFormat.PlainText)
     if role:
         widget.setProperty("role", role)
     widget.setWordWrap(wrap)
@@ -256,6 +266,12 @@ def text(value="", role=None, wrap=False):
 
 def button(title, action, glyph=None, variant=None):
     widget = QPushButton(title)
+    widget.setAutoDefault(False)
+    if not title:
+        name = {"sun": "Đổi giao diện", "refresh": "Làm mới", "close": "Đóng thông báo",
+                "back": "Quay lại", "chevron": "Mở chi tiết", "trash": "Xóa", "edit": "Chỉnh sửa"}.get(glyph, "Chi tiết")
+        widget.setAccessibleName(name)
+        widget.setToolTip(name)
     if glyph:
         widget.setIcon(icon(glyph))
         widget.setProperty("glyph", glyph)
@@ -278,6 +294,7 @@ def combo(items):
 def field(layout, title, widget):
     box = QVBoxLayout()
     box.setSpacing(6)
+    widget.setAccessibleName(title)
     box.addWidget(text(title, "muted"))
     box.addWidget(widget)
     layout.addLayout(box)
@@ -317,21 +334,52 @@ class Card(QFrame):
             self.box.addWidget(heading)
 
 
+class CounterButton(QPushButton):
+    """Qt sizes a regular button by its text, ignoring the two labels inside it."""
+
+    def sizeHint(self):
+        return self.layout().sizeHint() if self.layout() else super().sizeHint()
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            self.click()
+        else:
+            super().keyPressEvent(event)
+
+
 class Metrics(QWidget):
-    def __init__(self, titles, notes=None):
+    def __init__(self, titles, notes=None, actions=None):
         super().__init__()
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(14)
+        self.titles = titles
         self.cards = []
         self.values = []
         self.columns = 0
         for i, title in enumerate(titles):
-            card = Card()
-            card.box.setSpacing(9)
-            card.box.addWidget(text(title, "muted"))
+            if actions:
+                card = CounterButton()
+                card.setAutoDefault(False)
+                card.setCursor(Qt.CursorShape.PointingHandCursor)
+                card.clicked.connect(actions[i])
+                card.setObjectName("counter")
+                card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+                card.box = QVBoxLayout(card)
+                card.box.setContentsMargins(16, 12, 16, 12)
+                card.setAccessibleName(title)
+            else:
+                card = Card()
+            card.box.setSpacing(8)
+            card.box.addWidget(text(title + ("   ›" if actions else ""), "muted"))
             value = text("—", "metric")
             card.box.addWidget(value)
+            if actions:
+                for label in card.findChildren(QLabel):
+                    label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             if notes:
                 card.setToolTip(notes[i])
             self.cards.append(card)
@@ -347,8 +395,11 @@ class Metrics(QWidget):
         super().resizeEvent(event)
 
     def set(self, values):
-        for widget, value in zip(self.values, values):
+        for title, card, widget, value in zip(self.titles, self.cards, self.values, values):
             widget.setText(number(value))
+            if isinstance(card, QPushButton):
+                card.setAccessibleName(f"{title} {number(value)}")
+                card.setEnabled(value is not None)
 
 
 def dig(row, key):
@@ -359,12 +410,23 @@ def dig(row, key):
     return row
 
 
+NUMERIC_COLUMNS = {
+    "samples", "source_row", "sample_count", "prediction_score", "available_features",
+    "support", "bytes", "packets", "count", "feature_coverage", "precision", "recall",
+    "f1", "awid_index", "number", "length", "duration", "response_ms", "score", "queries",
+    "baseline_bps", "latest_bps", "src_port", "dst_port", "normal", "flooding", "impersonation", "injection",
+}
+
+
 class Rows(QAbstractTableModel):
     def __init__(self, columns):
         super().__init__()
         self.columns = columns
         self.rows = []
-        self.alignments = {}
+        self.alignments = {
+            key: Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
+            for key, *_ in columns if key in NUMERIC_COLUMNS
+        }
 
     def rowCount(self, parent=None):
         return len(self.rows)
@@ -746,14 +808,15 @@ class ResultsTable(DataTable):
         self.visible_rows = visible_rows
         self.columns = columns
         self.page_viewport = page_viewport
+        self.pager_bounds = None
         self.layout().setSpacing(6)
         self.stack.widget(1).layout().setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        self.model.alignments = {
+        self.model.alignments.update({
             key: Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
             if key in ("title", "filename", "report_content") or (key == "ssid" and color_by == "status")
             else Qt.AlignmentFlag.AlignCenter
-            for key, *_ in columns
-        }
+            for key, *_ in columns if key not in NUMERIC_COLUMNS
+        })
         self.table.setObjectName("results")
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -774,6 +837,11 @@ class ResultsTable(DataTable):
         if super().set(rows):
             self.fit_rows()
 
+    def keep_pager_visible(self, content, pager):
+        self.pager_bounds = content, pager
+        content.installEventFilter(self)
+        self.stack.installEventFilter(self)
+
     def fit_rows(self, *_):
         if not isValid(self.proxy):
             return
@@ -790,9 +858,16 @@ class ResultsTable(DataTable):
             height += bar.sizeHint().height()
         # Leave the filters and pager in view on short windows.
         limit = self.visible_rows or max(4, self.page_viewport.height() // (3 * row_height))
+        if self.pager_bounds:
+            content, pager = self.pager_bounds
+            top = self.stack.mapTo(content, QPoint(0, 0)).y()
+            available = self.page_viewport.height() - top - height - pager.sizeHint().height() - 16
+            limit = max(2, available // row_height)
         self.stack.setFixedHeight(height + min(count, limit) * row_height)
 
     def eventFilter(self, watched, event):
+        if self.pager_bounds and event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Move):
+            self.fit_rows()
         if event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange, QEvent.Type.Show):
             if watched is self.table.viewport():
                 self.fit_columns(watched.width())
@@ -958,6 +1033,9 @@ class Chart(QWidget):
 
     def set(self, values, labels=None):
         values = values[-300:]
+        # Keep a missing observation distinct from a measured zero.
+        if any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
+            values, labels = [], []
         labels = (labels or [])[-300:]
         if values != self.values or labels != self.labels:
             if self.kind == "donut":

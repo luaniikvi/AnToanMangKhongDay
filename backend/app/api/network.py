@@ -72,7 +72,7 @@ async def config(request: Request):
 @router.put("/api/network/config")
 async def save(request: Request, body: NetworkConfig):
     rt = request.app.state.runtime
-    return await rt.work(rt.db.write, "network_config", body.model_dump())
+    return await rt.work(rt.jobs.update_network_settings, body.model_dump())
 
 
 @router.patch("/api/analysis/jobs/{key}")
