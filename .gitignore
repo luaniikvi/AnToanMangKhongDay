@@ -1,0 +1,67 @@
+# Python environments and generated caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local editor settings
+.vscode/
+.idea/
+
+# Secrets and local environment configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa
+id_ed25519
+
+# Local datasets/runtime only; keep backend/app/core/data/awid2_schema.json
+/data/
+/datasets/
+/work/
+/runtime/
+/captures/
+/redteam/captures/
+/uploads/
+/reports/
+/saved_models/preprocessed_data.joblib
+/saved_models/checkpoint_latest.txt
+
+# Captured traffic, local databases and operational logs
+*.pcap
+*.pcapng
+*.cap
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+
+# Nested duplicate from the extracted download
+/AnToanMangKhongDay-main/
+
+# Runtime-only distribution: keep development material locally, outside Git.
+/AGENTS.md
+/PROGRESS.md
+/PROJECT_PLAN.md
+/FINAL_AUDIT.md
+/docs/
+/requirements-dev.txt
+/requirements-lock.txt
+
+# Generated Windows packages
+/dist/

@@ -1,0 +1,19 @@
+# Runtime for the Qt desktop, local API and CSV prediction CLI.
+numpy>=2,<3
+pandas>=2.2,<4
+lightgbm>=4.7,<5
+# Matches the version recorded in the supplied trusted model pickle.
+scikit-learn==1.9.1
+joblib>=1.4,<2
+tqdm>=4.66,<5
+fastapi>=0.115,<1
+uvicorn>=0.35,<1
+pydantic>=2.10,<3
+websockets>=15,<17
+anyio>=4.1,<5
+# Lazily imported for bounded Unicode PDF summaries only.
+reportlab>=4.5,<5
+# Streaming Excel export with formatted cells and filters.
+XlsxWriter>=3.2,<4
+# Native SOC desktop; Essentials excludes Qt WebEngine and the large Addons bundle.
+PySide6-Essentials>=6.12,<6.13
