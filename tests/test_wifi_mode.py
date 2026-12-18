@@ -51,7 +51,9 @@ class ModeSwitchTest(unittest.TestCase):
         switch = self.app.host.switch_wifi_mode
         switch.assert_called_once_with(DEVICE, RADIO, 'monitor', 2437)
         self.assertEqual(p.mode_button.text(), 'Về Managed')
-        self.assertFalse(p.authorized.isChecked() or p.ack.isChecked())
+        # Switching the card mode does not change the destination BSSID, so the
+        # operator does not have to tick the two boxes again.
+        self.assertTrue(p.authorized.isChecked() and p.ack.isChecked())
         self.assertEqual(p.network.currentData()['bssid'], NETWORK['bssid'])
         self.assertIn('Lần đọc trước', p.network.currentText())
         p.mode_button.click()
@@ -153,3 +155,119 @@ class HelperTest(unittest.TestCase):
             helper.change('wlan0', 4, 0, 'monitor', 2437)
         self.assertEqual(self.mode, 'managed')
         self.assertEqual(self.commands[-1], ('nmcli', 'device', 'set', 'wlan0', 'managed', 'yes'))
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux USB controls')
+class StartOffersModeSwitchTest(unittest.TestCase):
+    """Pressing Bắt đầu giám sát while the card is Managed asks for the switch."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qt = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.app = Mock()
+        self.app.api.get.return_value = dict(
+            monitor_mode='supported', current_mode='managed',
+            supported_link_types_current_mode=['EN10MB'], blockers=[], evidence={})
+        self.page = p = Monitoring(self.app)
+        self.addCleanup(p.deleteLater)
+        self.addCleanup(p.close)
+        self.done = []
+        p.request = lambda key, fn, callback=None: self.done.append((key, fn, callback))
+        p.read_inventory = Mock(return_value=inventory(monitor=True))
+        p.discovery(inventory())
+        self.done.clear()
+        p.network.setCurrentIndex(1)
+        self.done.clear()
+        self.assertEqual(p.radios['wlan0']['mode'], 'managed')
+
+    def run_request(self, wanted=None):
+        for index, (key, fn, callback) in enumerate(self.done):
+            if wanted and key != wanted:
+                continue
+            self.done.pop(index)
+            result = fn()
+            if callback:
+                callback(result)
+            return key
+        raise AssertionError(f'{wanted} not queued; have {[k for k, _, _ in self.done]}')
+
+    def test_declining_the_confirmation_leaves_everything_untouched(self):
+        p = self.page
+        p.authorized.setChecked(True)
+        p.ack.setChecked(True)
+        with patch('desktop.wireless.confirm', return_value=False) as ask:
+            p.start_live()
+        ask.assert_called_once()
+        self.assertIn('Xác nhận đổi chế độ', ask.call_args.args[1])
+        self.assertIn('sang Monitor', ask.call_args.args[2])
+        self.app.host.switch_wifi_mode.assert_not_called()
+        self.app.api.request.assert_not_called()
+        self.assertEqual(p.radios['wlan0']['mode'], 'managed')
+        self.assertTrue(p.authorized.isChecked() and p.ack.isChecked())
+
+    def test_accepting_switches_the_mode_and_then_starts(self):
+        p = self.page
+        p.authorized.setChecked(True)
+        p.ack.setChecked(True)
+        with patch('desktop.wireless.confirm', return_value=True):
+            p.start_live()
+        self.assertIn('mode-switch', [key for key, _, _ in self.done])
+        self.run_request('mode-switch')
+        self.app.host.switch_wifi_mode.assert_called_once_with(DEVICE, RADIO, 'monitor', 2437)
+        self.assertTrue(p.authorized.isChecked())
+        self.assertTrue(p.ack.isChecked())
+        # The start continues by itself, on the mode the refresh just verified.
+        self.assertIn('start', [key for key, _, _ in self.done])
+        self.run_request('start')
+        body = self.app.api.request.call_args.args[-1]
+        self.assertTrue(body['monitor_mode'])
+        self.assertEqual(body['network_bssid'], NETWORK['bssid'])
+
+    def test_missing_consent_is_reported_before_the_mode_prompt(self):
+        p = self.page
+        with patch('desktop.wireless.confirm') as ask:
+            p.start_live()
+        ask.assert_not_called()
+        self.assertIn('quyền giám sát', str(self.app.error.call_args.args[0]))
+        self.assertFalse([key for key, _, _ in self.done if key == 'mode-switch'])
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux USB controls')
+class ModeSwitchKeepsCaptureOptionsTest(unittest.TestCase):
+    """The two checkboxes are preferences about the network, not the card."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qt = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.enterContext(patch('desktop.wireless.confirm', return_value=True))
+        self.app = Mock()
+        self.page = p = Monitoring(self.app)
+        self.addCleanup(p.deleteLater)
+        p.request = lambda key, fn, callback=None: callback(fn())
+        self.app.api.get.return_value = {}
+        p.discovery(inventory())
+        p.network.setCurrentIndex(1)
+        p.read_inventory = Mock(side_effect=[inventory(monitor=True), inventory()])
+
+    def test_record_option_is_never_cleared(self):
+        p = self.page
+        p.record.setChecked(True)
+        p.mode_button.click()
+        self.assertTrue(p.record.isChecked())
+        p.mode_button.click()
+        self.assertTrue(p.record.isChecked())
+        p.discovery(inventory())
+        self.assertTrue(p.record.isChecked())
+
+    def test_confirmations_survive_a_mode_round_trip(self):
+        p = self.page
+        p.authorized.setChecked(True)
+        p.ack.setChecked(True)
+        p.mode_button.click()
+        self.assertTrue(p.authorized.isChecked() and p.ack.isChecked())
+        p.mode_button.click()
+        self.assertTrue(p.authorized.isChecked() and p.ack.isChecked())

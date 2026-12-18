@@ -59,7 +59,11 @@ class TestMonitorContract(unittest.TestCase):
         page.discovery(({"items": []}, {"items": []}))
         page.discovery(({"items": [dict(usb, id="other")]}, inventory))
         self.assertIsNone(page.interface.currentData())
-        self.assertFalse(page.authorized.isChecked())
+        # The card was replaced and then lost, but the destination BSSID did not
+        # change, so the acknowledgement still stands; capture itself is blocked
+        # because there is no device to capture with.
+        self.assertTrue(page.authorized.isChecked())
+        self.assertFalse(page.live_start.isEnabled())
         self.assertIn("chọn lại", page.diagnostic.text())
         page.app.api.request.assert_not_called()
 

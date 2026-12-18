@@ -44,9 +44,12 @@ class NetworkPickerTests(unittest.TestCase):
         self.assertEqual(page.bssid.text(), '02:00:00:00:00:02')
         self.assertEqual(page.frequency.text(), '5180')
         page.authorized.setChecked(True)
+        page.ack.setChecked(True)
         page.discovery((listing, networks(HIGH, LOW)))
+        # HIGH keeps index 1 and the same BSSID was chosen, so both ticks hold.
         self.assertEqual(page.network.currentIndex(), 1)
-        self.assertFalse(page.authorized.isChecked())
+        self.assertTrue(page.authorized.isChecked())
+        self.assertTrue(page.ack.isChecked())
         page.discovery((listing, networks(LOW)))
         self.assertEqual(page.bssid.text(), '02:00:00:00:00:02')
         self.assertIn('Lần đọc trước', page.network.currentText())
@@ -149,7 +152,8 @@ class NetworkPickerTests(unittest.TestCase):
         self.assertEqual(page.frequency.text(), '2437')
         self.assertIn('kênh 10', page.network_note.text())
         self.assertIn('kênh 6', page.network_note.text())
-        self.assertFalse(page.authorized.isChecked() or page.ack.isChecked())
+        # Swapping the capture card keeps the same BSSID, so both ticks hold.
+        self.assertTrue(page.authorized.isChecked() and page.ack.isChecked())
 
     def test_refresh_retries_the_os_list_only_when_a_managed_radio_exists(self):
         managed = {'ok': True, 'output': 'phy#0\n Interface wlan0\n type managed'}
@@ -221,11 +225,31 @@ class WifiPageTest(unittest.TestCase):
         self.assertEqual(self.app.error.call_count, 2)
         self.app.api.request.assert_not_called()
 
-    def test_refresh_clears_ack(self):
-        self.page.ack.setChecked(True)
+    def test_refresh_keeps_ack_for_the_same_destination(self):
+        page = self.page
+        page.network.addItem("Mạng Wi-Fi", dict(ssid="wifi", bssid="02:00:00:00:00:01",
+                                                interface_description="wlan0", frequency_mhz=2437))
+        page.network.setCurrentIndex(1)
+        page.ack.setChecked(True)
+        page.authorized.setChecked(True)
         self.app.api.get.side_effect = [dict(current_mode="managed")]
-        self.page.discovery(self.listing)
-        self.assertFalse(self.page.ack.isChecked())
+        page.discovery(self.listing)
+        self.assertTrue(page.ack.isChecked())
+        self.assertTrue(page.authorized.isChecked())
+        self.assertEqual(page.bssid.text(), "02:00:00:00:00:01")
+
+    def test_new_bssid_withdraws_consent_to_monitor(self):
+        page = self.page
+        page.network.addItem("Mạng thứ hai", dict(ssid="other", bssid="02:00:00:00:00:02",
+                                                  interface_description="wlan0", frequency_mhz=5180))
+        page.network.setCurrentIndex(1)
+        self.assertEqual(page.bssid.text(), "02:00:00:00:00:02")
+        page.authorized.setChecked(True)
+        page.ack.setChecked(True)
+        page.network.setCurrentIndex(0)
+        self.assertFalse(page.authorized.isChecked())
+        self.assertTrue(page.ack.isChecked())
+        self.assertEqual(page.bssid.text(), "")
 
     def test_controls(self):
         p = self.page

@@ -649,7 +649,7 @@ class Monitoring(Page):
         self.read_button = button("Đọc mạng và thiết bị", self.discover, "refresh")
         self.mode_label = text("Chọn USB Wi-Fi", "muted", True)
         self.mode_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.mode_button = button("Chuyển sang Monitor", self.switch_mode, "live")
+        self.mode_button = button("Chuyển sang Monitor", lambda: self.switch_mode(), "live")
         self.mode_button.setEnabled(False)
         self.mode_button.setVisible(sys.platform == "linux")
         self.mode_label.setVisible(sys.platform == "linux")
@@ -852,7 +852,7 @@ class Monitoring(Page):
                 "Dùng USB chưa kết nối. Khi đã chọn mạng, USB sẽ chuyển đến kênh của mạng đó."
             )
 
-    def switch_mode(self):
+    def switch_mode(self, then_start=False):
         if self.mode_changing or not self.mode_button.isEnabled():
             return
         device = self.interface.currentData()
@@ -911,6 +911,11 @@ class Monitoring(Page):
             else:
                 channel = f" · Kênh {actual['channel']}" if actual.get("channel") else ""
                 self.app.notify(f"{name} đã chuyển sang {target.title()}{channel}")
+                if then_start and target == "monitor":
+                    # The operator pressed Bắt đầu giám sát and accepted the mode
+                    # change from that dialog, so the start continues without a
+                    # second press. start_live re-validates the mode it now sees.
+                    self.start_live()
 
         if self.request("mode-switch", change, done) is False:
             self.mode_changing = False
@@ -967,11 +972,12 @@ class Monitoring(Page):
         return " · ".join(parts)
 
     def discovery(self, value):
-        self.ack.setChecked(False)
-        self.authorized.setChecked(False)
+        authorized_before = self.authorized.isChecked()
+        ack_before = self.ack.isChecked()
         interfaces, networks = value
         self.refresh_interfaces(interfaces["items"], networks.get("radios", {}))
         previous = self.network.currentData()
+        bssid_before = self.bssid.text()
         items = networks.get("items", [])
         cached = networks.get("status") == "cached"
         self.network_message = networks.get("message", "")
@@ -1002,6 +1008,7 @@ class Monitoring(Page):
                 self.network.setCurrentIndex(self.network.count() - 1)
         if previous:
             self.network_changed()
+        self.keep_confirmations(bssid_before, authorized_before, ack_before)
         self.update_network_note()
         self.update_mode_button()
         self.diagnostic.setToolTip("")
@@ -1037,6 +1044,22 @@ class Monitoring(Page):
             self.frequency.clear()
             self.update_network_note()
 
+    def keep_confirmations(self, bssid_before, authorized, ack):
+        """Restore the consent ticks after a refresh that kept the same destination.
+
+        Both ticks describe the network being monitored, not the card doing the
+        monitoring: re-reading the device list, switching the USB out of and back
+        into monitor mode, or picking a different capture card leaves the target
+        BSSID alone and so leaves the acknowledgement standing. The consent is
+        withdrawn when the destination itself changes — a different BSSID, or
+        none at all — because that is a different network than the one the
+        operator agreed to monitor.
+        """
+        now = self.bssid.text().strip()
+        same = now.lower() == (bssid_before or "").strip().lower()
+        self.authorized.setChecked(bool(authorized) and same and bool(now))
+        self.ack.setChecked(ack and bool(now))
+
     def network_changed(self):
         network = self.network.currentData() or {}
         self.bssid.setText(network.get("bssid", ""))
@@ -1052,8 +1075,6 @@ class Monitoring(Page):
         self.update_network_note()
 
     def probe(self):
-        self.ack.setChecked(False)
-        self.authorized.setChecked(False)
         item = self.interface.currentData()
         self.live_start.setEnabled(bool(item) and not self.disconnected and
                                    not any(s.get("active") for s in self.states.values()))
@@ -1152,15 +1173,24 @@ class Monitoring(Page):
             item = self.interface.currentData()
             if not item:
                 raise ValueError("Chọn thiết bị thu.")
-            radio = self.radios.get(item.get("name"), {})
-            if sys.platform == "linux" and (not radio.get("usb") or radio.get("mode") != "monitor"):
-                raise ValueError("Chọn USB Wi-Fi và bấm Chuyển sang Monitor trước khi bắt đầu.")
+            # Everything that does not depend on the card mode is validated first,
+            # so the mode prompt is never the thing standing between the operator
+            # and an unrelated error message.
             if not self.authorized.isChecked():
                 raise ValueError("Cần xác nhận quyền giám sát thụ động trên mạng đã chọn.")
             if not self.ack.isChecked():
                 raise ValueError("Cần xác nhận tác động của chế độ Monitor lên kết nối của thiết bị.")
             if self.frequency.text().strip() and not self.frequency.text().strip().isdecimal():
                 raise ValueError("Tần số đối chiếu phải là số nguyên theo MHz.")
+            radio = self.radios.get(item.get("name"), {})
+            if sys.platform == "linux" and radio.get("usb") and radio.get("mode") != "monitor":
+                # Starting is the moment the operator expects capture to begin, so
+                # ask for the mode change here rather than sending them back to a
+                # separate button. Declining leaves everything as it was.
+                if not self.mode_button.isEnabled():
+                    raise ValueError("Chưa đổi được chế độ USB. Hãy đọc lại thiết bị rồi thử lại.")
+                self.switch_mode(then_start=True)
+                return
             body = CaptureStart(
                 analysis_mode="auto", usb_monitor_only=sys.platform == "linux",
                 interface_id=item["id"],
