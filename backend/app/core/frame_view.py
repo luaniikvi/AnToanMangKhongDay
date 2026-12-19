@@ -10,8 +10,28 @@ EXTRA = {
     'wlan.fc':'FT_UINT16', 'wlan.fc.tods':'FT_BOOLEAN', 'wlan.fc.fromds':'FT_BOOLEAN',
     'wlan.seq':'FT_UINT16', 'wlan.ssid':'FT_BYTES', 'wlan_radio.channel':'FT_UINT32',
     'wlan.rsn.akms.type':'FT_UINT8', 'wlan.rsn.pcs.type':'FT_UINT8',
+    # Display-only RSSI. Not a model feature; the operator reads it in the frame table.
+    'radiotap.dbm_antsignal':'FT_INT8',
     **{'wlan.'+k:'FT_ETHER' for k in ('sa','da','ta','ra','bssid')},
 }
+RSSI_FIELD = 'radiotap.dbm_antsignal'
+RSSI_VALUE = re.compile(r'-?[0-9]{1,3}')
+
+
+def rssi(text):
+    """One dBm figure from a possibly multi-antenna radiotap value.
+
+    radiotap repeats the field once per antenna, so TShark emits '-63,-63'.
+    Report the strongest antenna rather than leaving the column blank.
+    """
+    if not isinstance(text, str):
+        return None
+    parts = [part for part in text.split(',') if RSSI_VALUE.fullmatch(part)]
+    if not parts:
+        return None
+    return max(int(part) for part in parts)
+
+
 FIELDS = ('frame.time_epoch','frame.len','frame.cap_len','wlan.fc.type','wlan.fc.subtype','wlan.fc','wlan.fc.ds',
           'wlan.fc.tods','wlan.fc.fromds','wlan.fc.retry','wlan.fc.protected','wlan.seq','wlan.frag',
           'wlan.sa','wlan.da','wlan.ta','wlan.ra','wlan.bssid','wlan.ssid','wlan.ds.current_channel',
@@ -45,6 +65,11 @@ def project(fields, *, capture=True):
             if not MAC.fullmatch(value):
                 continue
             value = value.lower()
+        if key == RSSI_FIELD:
+            measured = rssi(value)
+            if measured is None:
+                continue
+            value = str(measured)
         result[key] = value
     ds = result.get('wlan.fc.ds')
     if ds and re.fullmatch(r'(?:0x0*)?[0-3]',ds):

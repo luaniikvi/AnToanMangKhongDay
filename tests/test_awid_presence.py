@@ -8,9 +8,27 @@ from backend.app.core.awid_mapping import (
     schema_document,
 )
 from backend.app.core.preprocessing import prepare_raw_awid
+from backend.app.core.frame_view import project, rssi
 
 
 class RadiotapPresenceTests(unittest.TestCase):
+    def test_frame_table_rssi_is_never_blank(self):
+        # The frame table reads radiotap.dbm_antsignal straight off the
+        # projection. radiotap repeats the field once per antenna, so TShark
+        # emits "-63,-63"; leaving that raw value meant the dBm column showed
+        # nothing for every multi-antenna frame.
+        self.assertEqual(rssi("-63,-63"), -63)
+        self.assertEqual(rssi("-72,-55"), -55)
+        self.assertEqual(rssi("-55"), -55)
+        for raw in ("", "?", None, "abc", " 63"):
+            self.assertIsNone(rssi(raw))
+        # A partially malformed value still yields the antenna that measured.
+        self.assertEqual(rssi("-63,abc"), -63)
+        projected = project({"frame.number": "1", "radiotap.dbm_antsignal": "-72,-55"})
+        self.assertEqual(projected["radiotap.dbm_antsignal"], "-55")
+        # A frame with no radiotap signal keeps no key at all rather than "—".
+        self.assertNotIn("radiotap.dbm_antsignal", project({"frame.number": "1"}))
+
     def test_repeated_flags(self):
         # radiotap.present.* left the model schema, but the parser still owns the
         # repeated-boolean rule, so the entries are built by hand.

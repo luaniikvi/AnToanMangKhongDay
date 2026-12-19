@@ -215,6 +215,7 @@ export function mount(app, root, ctx) {
         detail('Gói rơi tại queue',number(state.dropped_packets)),detail('Gói rơi tại driver/kernel','Chưa đo được')));
     if(state.recording_note)target.append(notice(state.recording_note,'warn'));
     if(state.visibility_note)target.append(notice(state.visibility_note));
+    if(state.traffic_note)target.append(notice(state.traffic_note,'warn'));
     if(state.last_prediction)target.append(el('div',{class:'section-gap'},el('h3',{},'Dự đoán gần nhất'),el('div',{class:'actions section-gap'},category(state.last_prediction),score(state.last_prediction.prediction_score),status(state.last_prediction.status)),
       el('p',{class:'subtext section-gap'},'Score chưa hiệu chỉnh · '+(state.active?'Kết quả tạm của phiên đang chạy':'Kết quả phiên đã kết thúc'))));
     const captureError=state.capture_error||state.summary?.capture_error;

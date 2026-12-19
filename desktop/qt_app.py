@@ -8,7 +8,8 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, QSize, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import (QLoggingCategory, QObject, QSettings, QSize, Qt,
+                            QTimer, Signal, Slot)
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -554,7 +555,21 @@ class SentinelWindow(QMainWindow):
             self.error(RuntimeError("Chưa xác nhận dọn sạch tác vụ. Hãy kiểm tra và thử đóng lại."))
 
 
+def silence_atspi_warnings():
+    """Drop Qt's at-spi text-event warnings, which are noise, not a fault.
+
+    When an accessibility bus is running (QT_ACCESSIBILITY=1, or GNOME's
+    toolkit-accessibility setting), Qt bridges every widget to AT-SPI. The
+    bridge emits "Received text event for invalid interface" for widgets it
+    looked up after the object was already replaced, and each one is printed to
+    stderr by qWarning. The tool has no text-input widget that hits this, so
+    the message carries no information about the app's state.
+    """
+    QLoggingCategory.setFilterRules("qt.accessibility.atspi.warning=false")
+
+
 def run(runtime_dir, *, port=0, tshark=None):
+    silence_atspi_warnings()
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setStyle("Fusion")
     app.installEventFilter(StandardDialogStyle(app))

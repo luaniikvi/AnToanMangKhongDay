@@ -1367,7 +1367,7 @@ class Monitoring(Page):
                 "Đối chiếu BSSID và kênh với cấu hình điểm phát của bạn. "
                 "Ô Tần số (MHz) chỉ dùng để đối chiếu, không đổi kênh của card."
             )
-        message = "\n".join(filter(None, (message or live.get("visibility_note"), live.get("recording_note"))))
+        message = "\n".join(filter(None, (message or live.get("visibility_note"), live.get("traffic_note"), live.get("recording_note"))))
         self.live_error.setText(message)
         self.live_error.setVisible(bool(message))
         if not isinstance(sources, Exception):

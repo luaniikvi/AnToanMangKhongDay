@@ -307,6 +307,7 @@ class Streaming:
         summary['continuous_live'] = duration is None
         recorded_packets = 0
         recording_full = False
+        silent_warned = False
 
         def record(block):
             # DumpcapPump supplies a header, then one complete PCAP record at a time.
@@ -363,8 +364,30 @@ class Streaming:
                                  rate_sampled_at=now(), dropped_packets=evidence['queue']['dropped_packets'], queue=evidence['queue'])
                     last_rate_at, last_count = now_mono, pump.captured
                     self._publish('live')
-                if duration is not None and not pump.captured and now_mono-started >= self.config.live_no_traffic_seconds:
-                    raise AnalysisError('no_observed_traffic', 'No frames observed within the startup timeout. Wrong channel, quiet traffic and hardware/driver causes remain unconfirmed.')
+                silent_for = now_mono-started
+                if not pump.captured and silent_for >= self.config.live_no_traffic_seconds:
+                    if duration is not None:
+                        raise AnalysisError('no_observed_traffic', 'No frames observed within the startup timeout. Wrong channel, quiet traffic and hardware/driver causes remain unconfirmed.')
+                    # An open-ended session is never terminated for silence, so the
+                    # operator would otherwise watch a running capture that shows
+                    # zero frames and no reason. Report it once and clear it when
+                    # frames start arriving.
+                    if not silent_warned:
+                        silent_warned = True
+                        channel = capability.get('current_channel')
+                        where = f' trên kênh {channel}' if channel else ''
+                        self._update('live', traffic_note=(
+                            f'Chưa thu được khung nào khớp BSSID sau {int(silent_for)} giây{where}. '
+                            'Card vẫn ở Monitor nhưng Dumpcap không nhận được gói. '
+                            'Đối chiếu kênh của card với kênh thật của AP (ô Tần số chỉ để đối chiếu, '
+                            'không đổi kênh) và kiểm tra lại BSSID. '
+                            'Nếu card AR9271 vừa bị treo, rút ra cắm lại hoặc chạy: '
+                            'sudo modprobe -r ath9k_htc && sudo modprobe ath9k_htc.'))
+                        self._publish('live')
+                elif silent_warned and pump.captured:
+                    silent_warned = False
+                    self._update('live', traffic_note=None)
+                    self._publish('live')
                 if pump.done.is_set() and pump.queue.stats()['items'] == 0: break
             if packets: self._live_batch(key, pump.header, packets, options, summary)
             pump.stop()
