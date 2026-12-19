@@ -4,7 +4,7 @@
 
 Trên desktop, trang **Phân tích tệp** chia thành **Chọn dữ liệu → Kiểm tra tương thích → Đọc kết quả**. Có thể chọn nhiều tệp. Đọc lý do từ chối của từng tệp, kiểm tra số tệp hợp lệ trên nút bắt đầu và xem nhánh phân tích trước khi chạy. Sau khi hoàn tất, chọn một dòng rồi mở **Giải thích dự đoán**. Esc đưa về dòng vừa xem. Nút **Lưu ý** trong phần kết quả mở nội dung đối chiếu và giới hạn của phiên. Với bản ghi kết hợp, **Khung Wi-Fi** và **Lưu lượng mạng** cùng mở dữ liệu của phiên này. Khi có nhãn, liên kết trong ma trận **Sai số AI** lọc đồng thời nhãn thật và dự đoán. Bộ lọc **AI đánh dấu** bao gồm ba lớp bất thường và có thể giao với nhóm điểm thấp.
 
-Từ hộp thoại có TreeSHAP, chọn **Đưa mẫu vào báo cáo**. Một bản tóm tắt chỉ kèm tối đa một ví dụ đúng phiên. CSV báo cáo chỉ dùng để đọc. CSV dữ liệu phân tích chứa đúng 75 cột theo thứ tự mô hình, có thể nhập lại khi còn vector hợp lệ.
+Từ hộp thoại có TreeSHAP, chọn **Đưa mẫu vào báo cáo**. Một bản tóm tắt chỉ kèm tối đa một ví dụ đúng phiên. CSV báo cáo chỉ dùng để đọc. CSV dữ liệu phân tích chứa đúng 67 cột theo thứ tự mô hình, có thể nhập lại khi còn vector hợp lệ.
 
 Trong **Phân tích tệp**, chọn hoặc kéo thả tệp, xem **Kiểm tra tương thích**, mở **Chi tiết kiểm tra và lưu ý** để xem phạm vi đã đọc hoặc **Bảng đặc trưng** để đối chiếu trường đầu vào rồi bấm **Bắt đầu phân tích**. Nhấn **Hủy tác vụ** hoặc đổi lựa chọn để bỏ lần kiểm tra cũ. Desktop và web dùng chung API, mô hình và kho kết quả của dịch vụ đang chạy.
 
@@ -25,7 +25,7 @@ Chỉ nhận phần mở rộng cuối là `.csv`, `.pcap` hoặc `.pcapng`, kh�
 |---|---|
 | AWID 2 nguyên bản | 154 trường, hoặc 155 với nhãn cuối. Nếu có tiêu đề, khớp nguyên văn và đúng vị trí trong [lược đồ AWID](backend/app/core/data/awid2_schema.json). Tên `wlan.qos.buf_state_indicated` lặp ở cột 150 và 153, đếm từ 1. Không thêm hậu tố để phân biệt. |
 | AWID 2 thiếu tiêu đề | Kiểm tra hai dòng đầu theo vị trí và giữ cả hai làm dữ liệu. Cần độ dài khung và số byte thu hợp lý, loại và phân loại khung hoặc mã kết hợp nhất quán, cùng độ dài Radiotap hợp lý hoặc MAC Wi-Fi đúng dạng. Nếu không đủ căn cứ, dùng tiêu đề chuẩn. Kiểm tra độ rộng, giá trị và nhãn tiếp tục trên các dòng sau. |
-| CSV đã chuẩn bị | Cần đủ 75 tên trong `model_features.pkl`. Có thể đảo vị trí và thêm một cột `class` ở bất kỳ vị trí nào. Cột phụ không xung đột được liệt kê và bỏ qua. Thiếu tên sẽ hiện danh sách cụ thể. Từ chối cột trùng, nguồn kỹ thuật cạnh tranh với `feat_N` và 75/76 cột không tiêu đề. |
+| CSV đã chuẩn bị | Cần đủ 67 tên trong `model_features.pkl`. Có thể đảo vị trí và thêm một cột `class` ở bất kỳ vị trí nào. Cột phụ không xung đột được liệt kê và bỏ qua. Thiếu tên sẽ hiện danh sách cụ thể. Từ chối cột trùng, nguồn kỹ thuật cạnh tranh với `feat_N` và 67/68 cột không tiêu đề. |
 | CSV Wireshark/TShark | Cần tiêu đề trường kỹ thuật được ánh xạ, gồm trường WLAN hoặc Radiotap. Có thể chỉ ánh xạ được một phần. Nếu có `frame.protocols`, ngăn xếp phải thể hiện WLAN hoặc Radiotap. Một dòng chỉ có độ dài chung cần bằng chứng lớp Wi-Fi. Bảng `No., Time, Source, Destination, Protocol, Length, Info` không đủ. |
 | PCAP, PCAPNG | Chữ ký phải khớp đuôi. Kiểm tra cấu trúc, interface, kiểu liên kết, trường và phiên bản TShark. Link type 105 nhận IEEE 802.11 thuần, 127 có Radiotap. Chỉ các khung đủ điều kiện mới vào AWID. **Tự nhận diện** tách các lớp trong bản ghi hỗn hợp. **Chỉ Wi-Fi** từ chối bản ghi có liên kết ngoài Wi-Fi. **Chỉ phân tích mạng** không dùng AWID. |
 
@@ -57,8 +57,8 @@ Một tệp nằm dưới giới hạn đầu vào vẫn có thể chạm hạn 
 
 ## Đọc kết quả
 
-- **Ánh xạ** đếm vị trí có nguồn hợp lệ trong lược đồ 75 đặc trưng. **Độ phủ** bằng tổng ô có dữ liệu chia cho số mẫu Wi-Fi đã kiểm tra nhân 75. **Có / 75** là số giá trị thực có trên từng mẫu. Trạng thái phân biệt cột không có, giá trị thiếu, trường không áp dụng khi xác định được và trường chưa rõ nguyên nhân.
-- Một giá trị đã đủ cho phép suy luận theo mô hình hiện có. Mẫu 0/75 được đánh dấu thiếu dữ liệu. Độ phủ thấp và điểm lớp chưa hiệu chỉnh đều cần đối chiếu thêm. Không kết luận mạng an toàn hoặc bị xâm nhập từ một dự đoán đơn lẻ.
+- **Ánh xạ** đếm vị trí có nguồn hợp lệ trong lược đồ 67 đặc trưng. **Độ phủ** bằng tổng ô có dữ liệu chia cho số mẫu Wi-Fi đã kiểm tra nhân 67. **Có / 67** là số giá trị thực có trên từng mẫu. Trạng thái phân biệt cột không có, giá trị thiếu, trường không áp dụng khi xác định được và trường chưa rõ nguyên nhân.
+- Một giá trị đã đủ cho phép suy luận theo mô hình hiện có. Mẫu 0/67 được đánh dấu thiếu dữ liệu. Độ phủ thấp và điểm lớp chưa hiệu chỉnh đều cần đối chiếu thêm. Không kết luận mạng an toàn hoặc bị xâm nhập từ một dự đoán đơn lẻ.
 - **Accuracy** bằng số đúng chia số có nhãn và có dự đoán, kể cả dự đoán điểm thấp. Hiển thị riêng số bị loại. Không có mẫu hợp lệ thì không hiển thị Accuracy. Ma trận dùng hàng là nhãn thật và cột là nhãn dự đoán. FP từng lớp là tổng cột trừ đường chéo, FN là tổng hàng trừ đường chéo. FP/FN gộp chỉ xét nhầm lẫn giữa Normal và ba lớp bất thường.
 - Macro F1 trung bình bốn lớp theo quy ước cũ, chỉ số lớp không có mẫu số được quy về 0 khi lấy trung bình. Weighted F1 dùng số mẫu thật mỗi lớp làm trọng số. Tổng mẫu bất thường và số sự kiện sau khi gom là hai số riêng. CSV dùng cửa sổ theo dòng, capture dùng thời gian nguồn. TreeSHAP giải thích đầu ra trên thang log-odds của mô hình.
 

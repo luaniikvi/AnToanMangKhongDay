@@ -18,6 +18,7 @@ from urllib.request import urlopen
 from desktop.api import LocalClient
 from desktop.runtime import LocalRuntime
 from tests.network_fixtures import ethernet, radiotap
+from backend.app.config import MODEL_FEATURE_COUNT
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = shutil.which("chromium") or shutil.which("chromium-browser")
@@ -137,7 +138,7 @@ class RoundTrip(unittest.TestCase):
 
     def verify(self, file):
         with file.open(encoding="utf-8-sig", newline="") as handle:
-            self.assertEqual([len(row) for row in csv.reader(handle)], [75, 75])
+            self.assertEqual([len(row) for row in csv.reader(handle)], [MODEL_FEATURE_COUNT, MODEL_FEATURE_COUNT])
         jobs = self.finished(3)
         result = next(item for item in jobs if item["filename"] == file.name)
         self.assertEqual(result["samples"], 1)
@@ -181,7 +182,7 @@ class RoundTrip(unittest.TestCase):
         names = self.api.get("/api/model/info")["schema"]["names"]
         header = ",".join(["class", *reversed(names), "note"])
         row = ",".join(["normal", "0", *(["?"] * 74), "first"])
-        missing = ",".join(["injection", *(["?"] * 75), "second"])
+        missing = ",".join(["injection", *(["?"] * MODEL_FEATURE_COUNT), "second"])
         data = "\n".join([header, row, missing, ""])
         browser.select_files(self.wifi)
         # Change the selection while TShark may still own the prior capture.
@@ -189,7 +190,7 @@ class RoundTrip(unittest.TestCase):
         wait(lambda: js(submit + ".disabled===false"))
         self.assertEqual(js(preview + ".querySelectorAll('.file-preview').length"), 1)
         text = js(preview + ".innerText")
-        for expected in ("nguon.CSV", "Tương thích", "75/75", "1/75", "Cột bỏ qua"):
+        for expected in ("nguon.CSV", "Tương thích", f"{MODEL_FEATURE_COUNT}/{MODEL_FEATURE_COUNT}", f"1/{MODEL_FEATURE_COUNT}", "Cột bỏ qua"):
             self.assertIn(expected, text)
         self.assertNotIn(self.wifi.name, text)
         self.assertEqual(self.api.get("/api/analysis/jobs")["total"], 0)
@@ -198,7 +199,7 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual(self.api.get("/api/reports")["total"], 0)
         self.assertEqual(self.api.get("/api/dashboard/stats")["completed_sessions"], 0)
         js(preview + ".querySelector('button').click()")
-        self.assertEqual(js("document.querySelectorAll('.feature-preview tbody tr').length"), 75)
+        self.assertEqual(js("document.querySelectorAll('.feature-preview tbody tr').length"), MODEL_FEATURE_COUNT)
         self.assertEqual(js("[...document.querySelectorAll('.feature-preview tbody tr')].map(tr=>tr.cells[0].innerText)"),
                          names)
         for width in (390, 1024):
@@ -233,8 +234,8 @@ class RoundTrip(unittest.TestCase):
             self.assertIn(field, text)
         self.assertEqual(js("document.querySelectorAll('#file-evaluation tbody tr').length"), 8)
         self.assertEqual(js("document.querySelectorAll('.class-distribution>div').length"), 4)
-        self.assertIn("0/75", js("document.querySelector('.analysis-results').innerText"))
-        self.assertIn("1/75", js("document.querySelector('.analysis-results').innerText"))
+        self.assertIn(f"0/{MODEL_FEATURE_COUNT}", js("document.querySelector('.analysis-results').innerText"))
+        self.assertIn(f"1/{MODEL_FEATURE_COUNT}", js("document.querySelector('.analysis-results').innerText"))
         js("location.hash='#/analysis'")
         wait(lambda: js("!!document.querySelector('#analysis-file')"))
         browser.drop("missing.csv", header + "\n" + missing + "\n")
@@ -379,7 +380,7 @@ class RoundTrip(unittest.TestCase):
         wait(lambda: analysis.start_button.isEnabled(), self.pump)
         self.assertEqual(self.api.get("/api/analysis/jobs")["total"], 0)
         self.assertEqual(len(analysis.previews), 2)
-        self.assertEqual(len(analysis.previews[1]["features"]), 75)
+        self.assertEqual(len(analysis.previews[1]["features"]), MODEL_FEATURE_COUNT)
         analysis.start_button.click()
         jobs = self.finished(2)
         keys = {j["analysis_mode"]:j["id"] for j in jobs}
@@ -408,7 +409,7 @@ class RoundTrip(unittest.TestCase):
         analysis.set_files([file])
         wait(lambda: analysis.start_button.isEnabled(), self.pump)
         self.assertEqual(self.api.get("/api/analysis/jobs")["total"], 2)
-        self.assertEqual(analysis.previews[0]["mapped_count"], 75)
+        self.assertEqual(analysis.previews[0]["mapped_count"], MODEL_FEATURE_COUNT)
         self.assertFalse(analysis.previews[0]["has_labels"])
         analysis.start_button.click()
         self.verify(file)

@@ -165,6 +165,48 @@ class JobManager:
                 if exc.code != "database_busy" or attempt == 4: raise
                 time.sleep(.05)
 
+    @staticmethod
+    def _rule_records(run, chunk, records):
+        """Address-rule assertions for this chunk, shaped like policy input.
+
+        The classifier row for the same frame stays untouched; these are extra
+        records carrying `rule_id`, which the policy routes separately. A frame
+        the model already called impersonation is skipped because the model row
+        is stronger evidence and would otherwise double-count the sample.
+        """
+        hits = getattr(run, "rule_hits", None)
+        if hits is None or chunk.inference is None:
+            return []
+        by_row = {record["source_row"]: record for record in records}
+        out = []
+        for row, findings in hits().items():
+            base = by_row.get(row)
+            for finding in findings:
+                if base and base.get("class_id") == 2 and base.get("status") == "predicted":
+                    continue
+                out.append({
+                    "source_row": row,
+                    "source_timestamp": base["source_timestamp"] if base else None,
+                    "timestamp": base["timestamp"] if base else None,
+                    "class_id": 2,
+                    "predicted_label": "impersonation",
+                    "prediction_score": None,
+                    "status": "insufficient_data",
+                    "available_features": 0,
+                    "feature_coverage": 0.0,
+                    "expected_class_id": None,
+                    "class_probabilities": None,
+                    "mode": "offline",
+                    "rule_id": finding["rule"],
+                    "rule_name": finding["reason"],
+                    "rule_severity": finding["severity"],
+                    "rule_expected": finding["expected"],
+                    "rule_evidence": finding["evidence"],
+                    "bssid": finding["bssid"],
+                    "ssid": finding["ssid"],
+                })
+        return out
+
     def _serve(self):
         while True:
             try:
@@ -198,10 +240,11 @@ class JobManager:
                     # All observed predictions reach the bounded policy, even
                     # after detailed history retention fills. No second model.
                     records = list(chunk.rows())
-                    if records or time.monotonic() - last_update >= 1:
+                    rule_records = self._rule_records(run, chunk, records)
+                    if records or rule_records or time.monotonic() - last_update >= 1:
                         frames = (csv_frames(chunk.raw_csv, len(records)) if getattr(chunk, 'raw_csv', None) is not None
                                   else getattr(chunk, 'frames', ()))
-                        appended = self.db.write("append_batch", {"id": key, "records": records, "progress": chunk.progress,
+                        appended = self.db.write("append_batch", {"id": key, "records": records, "rule_records": rule_records, "progress": chunk.progress,
                             "networks": [network_fields(frame) for frame in frames],
                             "frames": pack_frames(frames) if retained < self.config.max_detections_per_job else [],
                             "summary": run.summary if session else None,

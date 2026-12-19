@@ -68,11 +68,13 @@ def apply_policy(conn, job, records, data, timestamp, encode):
     for item in changes:
         event = item['event']
         old = conn.execute('SELECT * FROM alerts WHERE id=?', (event['id'],)).fetchone()
+        ruled = event.get('origin') == 'rule_based'
         evidence = {**event, 'policy': policy_info(), 'model_checksum': data['model_checksum'],
                     'feature_schema_checksum': data['feature_schema_checksum'], 'mode': job['mode'],
                     'input_provenance': summary.get('provenance', 'offline_user_file'),
                     'source_id': summary.get('source_id'), 'network_scope_bssid': summary.get('network_scope_bssid'),
                     'attack_confirmed': False, 'independent_evaluation_performed': False,
+                    'detection_source': 'address_rule' if ruled else 'classifier_window',
                     'aggregation_scope': 'Session and classifier category; no inferred sender/device identity'}
         raw = encode(evidence)
         if len(raw.encode('utf8')) > 16 * 1024:
@@ -80,13 +82,21 @@ def apply_policy(conn, job, records, data, timestamp, encode):
         if old is None:
             if conn.execute('SELECT count(*) FROM alerts').fetchone()[0] >= ALERT_LIMIT:
                 raise ServiceError('alert_quota', 'At most 1000 retained alerts; analysis stopped instead of silently losing alerts', 507)
-            anchor = conn.execute('SELECT id FROM detections WHERE job_id=? AND source_row=?', (job['id'], event['first_source_row'])).fetchone()
+            # detection_id is UNIQUE: one detection cannot anchor two alerts.
+            # Two rules can fire on the same frame, and the model alert may
+            # already own it, so the anchor is optional rather than assumed.
+            anchor = conn.execute(
+                'SELECT id FROM detections WHERE job_id=? AND source_row=? AND automatic_alert_id IS NULL',
+                (job['id'], event['first_source_row'])).fetchone()
             conn.execute("""INSERT INTO alerts(id,detection_id,job_id,mode,origin,status,severity,title,note,created_at,updated_at,
                 class_id,predicted_label,sample_count,first_source_row,last_source_row,last_observed_at,evidence_status,
                 policy_version,basis,policy_severity,evidence_json)
                 VALUES (?,?,?,?,'automatic_policy','open',?,?,?,?,?,?,?,?,?,?,?,'provisional',?,?,?,?)""",
                 (event['id'], anchor[0] if anchor else None, job['id'], job['mode'], event['policy_severity'],
-                 event['predicted_label'].title()+' prediction cluster', 'Policy-generated triage; not a confirmed attack.',
+                 (f"{event.get('rule_id') or 'Identity rule'} · {event.get('first_ssid') or event.get('first_bssid') or ''}".strip(' ·')
+                  if ruled else event['predicted_label'].title()+' prediction cluster'),
+                 ('Deterministic address-relationship rule; still not a confirmed attack.'
+                  if ruled else 'Policy-generated triage; not a confirmed attack.'),
                  timestamp, timestamp, event['class_id'], event['predicted_label'], event['sample_count'],
                  event['first_source_row'], event['last_source_row'], event['last_observed_at'], VERSION,
                  event['basis'], event['policy_severity'], raw))

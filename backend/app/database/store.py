@@ -342,6 +342,9 @@ class Store:
             if row is None: raise missing("Analysis job")
             if row["status"] != "running": raise ServiceError("job_state", "Job is no longer running", 409)
             incoming = data.get('records', [])
+            # Rule assertions are not predictions: no vector, no score, no
+            # detections row. They reach the policy as policy-only input.
+            rule_incoming = data.get('rule_records', [])
             if len(incoming) > 512: raise ServiceError("database_request_limit", "At most 512 observations per transaction", 413)
             self._prune(conn, needed_rows=min(len(incoming), self.config.max_detections_per_job - row["retained_rows"]))
             count = conn.execute("SELECT count(*) FROM detections").fetchone()[0]
@@ -380,7 +383,12 @@ class Store:
             if data.get('summary') is not None:
                 conn.execute('UPDATE analysis_jobs SET summary_json=? WHERE id=?', (encode(data['summary']), data['id']))
             if op == 'append_batch':
-                changes = apply_policy(conn, row, incoming, data, now(), encode) if incoming else {"count":0}
+                # The policy advances a monotonic source-row cursor, so rule
+                # records must interleave with the predictions they belong to
+                # instead of being appended after them.
+                policy_input = sorted(incoming + rule_incoming,
+                                      key=lambda item: (item['source_row'], 1 if item.get('rule_id') else 0))
+                changes = apply_policy(conn, row, policy_input, data, now(), encode) if policy_input else {"count":0}
                 return {'retained_rows': len(records), 'alert_changes': changes}
             return len(records)
         if op == "finish":

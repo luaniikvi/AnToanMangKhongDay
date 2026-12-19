@@ -51,8 +51,9 @@ class DesktopInspection(unittest.TestCase):
                 page = window.pages["analysis"]
                 names = window.api.get("/api/model/info")["schema"]["names"]
                 fixture = folder / "Kiểm thử có dấu.csv"
-                fixture.write_text(",".join(names) + "\n" + ",".join(["0"] + ["?"] * 74) + "\n"
-                                   + ",".join(["?"] * 75) + "\n", encoding="utf-8")
+                width = len(names)
+                fixture.write_text(",".join(names) + "\n" + ",".join(["0"] + ["?"] * (width - 1)) + "\n"
+                                   + ",".join(["?"] * width) + "\n", encoding="utf-8")
                 empty = folder / "Tệp rỗng.csv"
                 empty.touch()
                 page.set_files([empty, fixture])
@@ -63,7 +64,7 @@ class DesktopInspection(unittest.TestCase):
                 self.assertIn("1 tệp hợp lệ", page.start_button.text())
                 page.preview_file.setCurrentIndex(1)
                 self.assertFalse(page.preview_notes.isVisible())
-                self.assertIn("75 cột", page.preview_summary.text())
+                self.assertIn(f"{width} cột", page.preview_summary.text())
                 page.preview_more.click()
                 self.assertTrue(page.preview_notes.isVisible())
                 self.assertIn("Thiếu dữ liệu", page.preview_notes.toPlainText())
@@ -90,7 +91,7 @@ class DesktopInspection(unittest.TestCase):
                 self.assertEqual(dialog.record["id"], selected["id"])
                 self.assertEqual(dialog.record["job_id"], page.job_id)
                 self.assertEqual(len(dialog.scores), 4)
-                self.assertEqual(len(dialog.xai["features"]), 75)
+                self.assertEqual(len(dialog.xai["features"]), width)
                 self.assertEqual(len(dialog.factors), 3)
                 reference_xai, reference_scores = dialog.xai, dialog.scores
                 for entry in dialog.xai["classes"].values():
@@ -152,7 +153,7 @@ class DesktopInspection(unittest.TestCase):
                 expected = (selected["class_id"] + 1) % 4
                 target = ("normal", "flooding", "impersonation", "injection")[expected]
                 labeled.write_text(",".join(["class", *names]) + "\n"
-                                   + ",".join([target, "0"] + ["?"] * 74) + "\n", encoding="utf-8")
+                                   + ",".join([target, "0"] + ["?"] * (len(names) - 1)) + "\n", encoding="utf-8")
                 page.set_file(labeled)
                 self.wait(page.start_button.isEnabled)
                 page.start_button.click()
@@ -275,7 +276,10 @@ class DesktopInspection(unittest.TestCase):
         """Opt-in, clearly labelled rendering check without any personal identifiers."""
         target = ROOT / "work/desktop-20261216/xai-contract.png"
         target.parent.mkdir(parents=True, exist_ok=True)
-        dialog.identity.setText("Tệp (Offline)   ·   Phiên kiểm thử cách ly   ·   1/75 đặc trưng quan sát được")
+        from backend.app.core.inference import get_inference_engine
+
+        width = len(get_inference_engine().schema.names)
+        dialog.identity.setText(f"Tệp (Offline)   ·   Phiên kiểm thử cách ly   ·   1/{width} đặc trưng quan sát được")
         image = dialog.grab()
         canvas = QPixmap(image.width(), image.height() + 48)
         canvas.fill(QColor("#f1be69"))

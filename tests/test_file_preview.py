@@ -23,7 +23,7 @@ from tests.test_csv_roundtrip import LocalAPICase
 
 def table(rows=1, *, labels=False, reverse=False, label="normal"):
     names = list(get_inference_engine().schema.names)
-    data = ["0"] * 75
+    data = ["0"] * len(names)
     if reverse:
         names.reverse()
         data.reverse()
@@ -71,18 +71,20 @@ class PreviewAPI(LocalAPICase):
     def test_read_only_quality_details_and_single_use(self):
         with self.backend() as rt:
             before = rt.db.read("dashboard")
-            body = table(1, labels=True) + (",".join(["?"] * 5 + ["normal"] + ["?"] * 69 + ["0"]) +
-                                           "\n" + ",".join(["?"] * 5 + ["normal"] + ["?"] * 70)).encode()
+            width = len(rt.engine.schema.names)
+            body = table(1, labels=True) + (",".join(["?"] * 5 + ["normal"] + ["?"] * (width - 6) + ["0"]) +
+                                           "\n" + ",".join(["?"] * 5 + ["normal"] + ["?"] * (width - 5))).encode()
             with patch.object(rt.engine, "_predict", side_effect=AssertionError("preview made a prediction")):
                 path, p = self.preview("data.CsV", body)
             self.assertEqual(p["sha256"], sha256(body).hexdigest())
             self.assertEqual(p["status"], "Tương thích")
             self.assertTrue(p["complete_scan"] and p["can_start"] and p["has_labels"])
-            self.assertEqual((p["column_count"], p["mapped_count"], p["missing_count"]), (76, 75, 0))
+            self.assertEqual((p["column_count"], p["mapped_count"], p["missing_count"]), (width + 1, width, 0))
             self.assertEqual((p["total_rows"], p["checked_rows"], p["checked_samples"]), (3, 3, 3))
             self.assertEqual(p["single_value_samples"], 1)
             self.assertEqual(p["insufficient_samples"], 1)
-            self.assertAlmostEqual(p["coverage"], 76 / 225)
+            # The first sample is complete, the second carries one value, the third none.
+            self.assertAlmostEqual(p["coverage"], (width + 1) / (3 * width))
             self.assertEqual([r["name"] for r in p["features"]], list(rt.engine.schema.names))
             self.assertTrue(all(r["meaning"] and r["source"] == r["name"] for r in p["features"]))
             self.assertEqual(p["features"][-1]["coverage"], 2/3)
@@ -137,7 +139,7 @@ class PreviewAPI(LocalAPICase):
             path, ok = self.preview("technical.csv",
                 b"frame.number,wlan.fc.type,wlan.fc.retry,notes\n5,2,True,text\n")
             self.assertEqual(ok["status"], "Tương thích một phần")
-            self.assertEqual((ok["mapped_count"], ok["missing_count"]), (2, 73))
+            self.assertEqual((ok["mapped_count"], ok["missing_count"]), (2, len(names) - 2))
             self.assertEqual(ok["ignored_columns"], ["notes"])
             self.assertTrue(ok["can_start"])
             key = self.start(path)
@@ -149,7 +151,7 @@ class PreviewAPI(LocalAPICase):
             self.assertEqual(s["compatibility"]["layout"], "tshark")
             self.assertEqual(s["input_information"]["minimum_observed_values"], 2)
             self.assertIsNone(s["metrics"])
-            blank = table(0, labels=True) + (",".join(["?"] * 5 + ["normal"] + ["?"] * 70) + "\n").encode()
+            blank = table(0, labels=True) + (",".join(["?"] * 5 + ["normal"] + ["?"] * (len(names) - 5)) + "\n").encode()
             path, p = self.preview("no-values.csv", blank)
             self.assertEqual(p["insufficient_samples"], 1)
             metrics = self.terminal(self.start(path))["summary"]["metrics"]

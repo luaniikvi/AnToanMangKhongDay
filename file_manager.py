@@ -9,6 +9,8 @@ import zipfile
 import joblib
 import numpy as np
 import pandas as pd
+
+from backend.app.core.derived import ADDRESS_FIELDS, derive
 from tqdm import tqdm
 from tqdm.utils import CallbackIOWrapper
 
@@ -21,7 +23,7 @@ TEST_FILE = os.path.join(DATA_DIR, "AWID-CLS-R-Tst.csv")
 DATASET_ARCHIVE = os.path.join(DATA_DIR, "DATASET.tar.gz")
 
 CACHE_FILE = os.path.join(MODEL_DIR, "preprocessed_data.joblib")
-CACHE_VERSION = 2  # Tăng version khi thay đổi logic chọn cột/tiền xử lý
+CACHE_VERSION = 3  # v3: bỏ 16 feature thu, thêm 8 feature địa chỉ dẫn xuất
 
 # Các cột rò rỉ phiên đo hoặc gây học vẹt theo phiên:
 # - 3: frame.time_epoch (timestamp tuyệt đối)
@@ -33,6 +35,17 @@ CACHE_VERSION = 2  # Tăng version khi thay đổi logic chọn cột/tiền x�
 # - 106: wlan.fixed.timestamp (TSF timer của AP)
 # - 139, 141: wlan.wep.iv & wlan.wep.icv (giá trị ngẫu nhiên/CRC 24-32 bit dễ học vẹt)
 SESSION_LEAKAGE_COLS = {3, 4, 5, 6, 37, 74, 81, 106, 139, 141}
+
+# AWID stores frame addresses and SSID as text. The numeric parser drops them,
+# which left the model blind to who was transmitting; derive identity features
+# from these columns instead of discarding them.
+ADDRESS_COLUMNS = {"wlan.ra": 75, "wlan.da": 76, "wlan.ta": 77, "wlan.sa": 78, "wlan.bssid": 79}
+SSID_COLUMN = 118
+TEXT_COLUMNS = {*ADDRESS_COLUMNS.values(), SSID_COLUMN}
+DERIVED_FEATURE_NAMES = (
+    "d_ta_mcast", "d_ta_local", "d_ra_mcast", "d_ra_local",
+    "d_da_mcast", "d_sa_local", "d_ta_eq_bssid", "d_sa_eq_ta",
+)
 MODEL_PATH = os.path.join(MODEL_DIR, "wifi_ids_lgbm.pkl")
 FEATURES_PATH = os.path.join(MODEL_DIR, "model_features.pkl")
 CHECKPOINT_BOOSTER_PATH = os.path.join(MODEL_DIR, "checkpoint_latest.txt")
@@ -260,15 +273,32 @@ def read_csv_chunks(filepath: str, desc: str, chunksize: int = CSV_CHUNK_ROWS):
             yield chunk
 
 
+def _canonical_columns() -> list[str]:
+    """Schema order: positional AWID features ascending, then derived features."""
+    from backend.app.core.awid_mapping import schema_document
+
+    document = schema_document()
+    names = [entry["feature"] for entry in document["features"]]
+    names += [entry["feature"] for entry in document.get("derived", ())]
+    return names
+
+
 def _read_split(path: str, name: str, chunksize: int, columns: pd.Index | None = None):
-    """A malformed column in any chunk excludes it from the entire split."""
+    """A malformed column in any chunk excludes it from the entire split.
+
+    Address and SSID columns are text, so they bypass the numeric parser and
+    become derived features. Every split is projected onto the schema order so
+    train and test cannot disagree about column identity.
+    """
     parts, labels = [], []
     training = columns is None
-    rejected = set(SESSION_LEAKAGE_COLS)
+    rejected = set(SESSION_LEAKAGE_COLS) | TEXT_COLUMNS
     for chunk in read_csv_chunks(path, f"Đọc {name} CSV", chunksize):
         labels.append(chunk.iloc[:, -1].astype(str).str.strip())
         if columns is None:
-            columns = chunk.columns[:-1]
+            # Raw positional indices; names are assigned after the split is built
+            # so train and test cannot disagree about column identity.
+            columns = list(chunk.columns[:-1])
         converted = {}
         for col in columns:
             if col in rejected:
@@ -279,19 +309,95 @@ def _read_split(path: str, name: str, chunksize: int, columns: pd.Index | None =
             elif not training or parsed.notna().any():
                 # A sparse training field can first appear in a later chunk.
                 converted[col] = parsed
-        parts.append(pd.DataFrame(converted, index=chunk.index))
+        frame = pd.DataFrame(converted, index=chunk.index)
+        for feature, octet in derive_columns(chunk).items():
+            frame[feature] = octet
+        parts.append(frame)
         width = chunk.shape[1]
-        del chunk, converted
+        del chunk, converted, frame
 
     # Restore the original order after joining chunks with different sparse columns.
     features = pd.concat(parts, ignore_index=True)
     del parts
-    kept = [col for col in columns if col in features and col not in rejected]
+    # A column rejected in a later chunk is still present in the joined frame
+    # under its positional integer label; project onto the surviving columns so
+    # no positional label survives into the feature frame.
+    kept = [col for col in columns if col in features.columns and col not in rejected]
+    derived_present = [c for c in features.columns if isinstance(c, str) and c.startswith("d_")]
+    features = features.rename(columns={col: f"feat_{col}" for col in kept})
+    features = features[[f"feat_{col}" for col in kept] + derived_present]
+    if derived_present:
+        # Match the positional columns so the vector stays a single float32 block.
+        features = features.astype({name: np.float32 for name in derived_present})
     if training:
-        kept = [col for col in kept if features[col].nunique(dropna=True) > 1]
-    features = features[kept]
+        positional = [c for c in features.columns if not c.startswith("d_")]
+        keep = [c for c in positional if features[c].nunique(dropna=True) > 1]
+        keep += [c for c in features.columns if c.startswith("d_")]
+        features = features[keep]
+    canonical = _canonical_columns()
+    ordered = [c for c in canonical if c in features.columns]
+    positional_present = [c for c in ordered if not c.startswith("d_")]
+    if positional_present:
+        missing = [c for c in canonical if c not in features.columns]
+        if missing:
+            print(f"[!] {name}: thiếu {len(missing)} đặc trưng theo schema: {missing[:6]}")
+        # Keep the derived columns too: they are in `features` but not canonical.
+        ordered += [c for c in features.columns if c.startswith("d_") and c not in ordered]
+        features = features[ordered]
+    # A split that shares no name with the publisher schema is not AWID data
+    # (a narrow test or legacy fixture); its own column order is preserved.
     print(f"Kích thước tập {name} gốc: ({len(features):,}, {width})")
     return features, pd.concat(labels, ignore_index=True)
+
+
+def derive_columns(chunk: pd.DataFrame) -> dict:
+    """Derived identity features for one CSV chunk, computed column-wise.
+
+    A split narrower than the publisher schema has no address columns; every
+    derived feature is then genuinely absent rather than zero.
+    """
+    import numpy as np
+
+    if chunk.shape[1] <= max(TEXT_COLUMNS):
+        empty = pd.Series([np.nan] * len(chunk), index=chunk.index, dtype="float64")
+        return {name: empty for name in DERIVED_FEATURE_NAMES}
+    sources = {name: chunk[index] for name, index in ADDRESS_COLUMNS.items()}
+    ta = sources["wlan.ta"].astype("string").str.strip().str.lower()
+    sa = sources["wlan.sa"].astype("string").str.strip().str.lower()
+    bssid = sources["wlan.bssid"].astype("string").str.strip().str.lower()
+
+    def octet0(series):
+        head = series.str.split(":", n=1).str[0].str.lower()
+        valid = head.str.fullmatch(r"[0-9a-f]{2}")
+        return pd.Series(
+            [int(t, 16) if ok else np.nan for t, ok in zip(head, valid.fillna(False))],
+            index=series.index, dtype="float64",
+        )
+
+    octets = {name: octet0(series) for name, series in sources.items()}
+
+    def bit(name, flag):
+        column = octets[name]
+        # Integer test on the first octet; NaN survives so "field absent" stays
+        # distinguishable from "bit clear".
+        return np.where(column.isna(), np.nan, ((column.fillna(0).astype(int) // flag) % 2).astype(float))
+
+    def text(value):
+        return value.where(value.notna() & (value.astype(str).str.len() > 0))
+
+    ta_text, sa_text, bssid_text = text(ta), text(sa), text(bssid)
+    return {
+        "d_ta_mcast": bit("wlan.ta", 1),
+        "d_ta_local": bit("wlan.ta", 2),
+        "d_ra_mcast": bit("wlan.ra", 1),
+        "d_ra_local": bit("wlan.ra", 2),
+        "d_da_mcast": bit("wlan.da", 1),
+        "d_sa_local": bit("wlan.sa", 2),
+        "d_ta_eq_bssid": np.where(ta_text.isna() | bssid_text.isna(), np.nan,
+                                  (ta_text == bssid_text).astype(float)),
+        "d_sa_eq_ta": np.where(sa_text.isna() | ta_text.isna(), np.nan,
+                               (sa_text == ta_text).astype(float)),
+    }
 
 
 def _encode_split(features, labels):
@@ -300,7 +406,6 @@ def _encode_split(features, labels):
     if not valid.all():
         features = features.loc[valid].reset_index(drop=True)
         encoded = encoded.loc[valid].reset_index(drop=True)
-    features.columns = [f"feat_{col}" for col in features.columns]
     return features, encoded.astype(np.int32)
 
 
@@ -336,9 +441,11 @@ def load_and_preprocess_data(use_cache: bool = True, chunksize: int = CSV_CHUNK_
 
     print("\n[*] Đang đọc và tối ưu bộ nhớ dữ liệu Train & Test (float32, giữ NaN gốc cho LightGBM)...")
     train, train_labels = _read_split(TRAIN_FILE, "Train", chunksize)
-    test, test_labels = _read_split(TEST_FILE, "Test", chunksize, train.columns)
-    X_train, y_train_encoded = _encode_split(train[test.columns], train_labels)
-    X_test, y_test_encoded = _encode_split(test, test_labels)
+    shared = [int(name.split("_", 1)[1]) for name in train.columns if name.startswith("feat_")]
+    test, test_labels = _read_split(TEST_FILE, "Test", chunksize, shared)
+    kept = [name for name in train.columns if name in test.columns]
+    X_train, y_train_encoded = _encode_split(train[kept], train_labels)
+    X_test, y_test_encoded = _encode_split(test[kept], test_labels)
     del train, test, train_labels, test_labels
 
     print("[*] Đang xáo trộn (Shuffle) tập Train...")

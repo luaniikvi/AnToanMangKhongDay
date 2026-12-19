@@ -149,6 +149,7 @@ class SessionKeyTests(unittest.TestCase):
             import pandas as pd
         except ImportError:
             self.skipTest("This integration test requires the project runtime")
+        from backend.app.config import MODEL_FEATURE_COUNT
         from backend.app.core.file_analysis import FileAnalyzer
         from backend.app.core.multilayer import CaptureSession
         from backend.app.config import PROJECT_ROOT
@@ -172,7 +173,7 @@ class SessionKeyTests(unittest.TestCase):
                 self.assertEqual(run.summary["status"], "complete")
                 self.assertEqual(run.summary["wireless_samples"], 4)
                 vectors = pd.concat([call.args[0] for call in wrapper.call_args_list])
-                self.assertEqual(vectors.shape, (4, 75))
+                self.assertEqual(vectors.shape, (4, MODEL_FEATURE_COUNT))
                 self.assertFalse(key.hex() in json.dumps([run.summary, records]))
                 return run.summary, records, vectors
 

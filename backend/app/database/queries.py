@@ -55,12 +55,20 @@ def alert_record(row, full=False):
     if row is None: raise missing('Alert')
     value = dict(row)
     value['evidence'] = json.loads(value.pop('evidence_json'))
-    value['detection_source'] = 'AI · LightGBM' if value['origin']=='automatic_policy' else 'Manual review · LightGBM'
     value['verification'] = 'unverified'
     evidence = value['evidence']
+    anchored = value['origin'] == 'automatic_policy' and value.get('basis') != 'address_rule'
+    # An address rule carries no classifier score; reporting one would invent a
+    # number the row never had. The label is the rule, not the model.
+    value['detection_source'] = ('AI · LightGBM' if anchored else
+                                 'Manual review · LightGBM' if value['origin'] == 'manual_review' else
+                                 'Quy tắc danh tính Wi-Fi')
     anchor_score = value.pop('anchor_score', None)
-    value['prediction_score'] = (evidence['score_sum'] / value['sample_count'] if 'score_sum' in evidence
-                                 else evidence.get('score_mean', anchor_score))
+    if anchored:
+        value['prediction_score'] = (evidence['score_sum'] / value['sample_count'] if 'score_sum' in evidence
+                                     else evidence.get('score_mean', anchor_score))
+    else:
+        value['prediction_score'] = None
     value['source_row'] = value['first_source_row']
     value['results_provisional'] = value['evidence_status'] == 'provisional'
     value['severity_overridden'] = bool(value['severity_overridden'])

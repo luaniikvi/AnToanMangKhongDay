@@ -4,10 +4,25 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Sequence
 
 from ..config import AWID_FIELD_COUNT, AWID_WIDTHS, MODEL_FEATURE_COUNT
 from .errors import ArtifactError
+
+DERIVED_PREFIX = "d_"
+
+
+@lru_cache(maxsize=1)
+def derived_names() -> tuple[str, ...]:
+    """Names the publisher schema declares under `derived`.
+
+    Derived features are computed from frame addresses and SSID, which AWID
+    stores as text; the numeric column parser drops those columns entirely.
+    """
+    from .awid_mapping import schema_document
+
+    return tuple(entry["feature"] for entry in schema_document().get("derived", ()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,7 +46,13 @@ class FeatureSchema:
         if len(names) != MODEL_FEATURE_COUNT:
             raise ArtifactError(f"The supplied model requires {MODEL_FEATURE_COUNT} feature names")
         indices = []
+        allowed_derived = derived_names()
         for name in names:
+            if isinstance(name, str) and name.startswith(DERIVED_PREFIX):
+                if name not in allowed_derived:
+                    raise ArtifactError(f"Unknown derived feature name: {name!r}")
+                indices.append(-1)
+                continue
             if not isinstance(name, str) or not re.fullmatch(r"feat_(0|[1-9]\d*)", name):
                 raise ArtifactError(f"Invalid positional AWID feature name: {name!r}")
             index = int(name.split("_", 1)[1])
@@ -49,6 +70,7 @@ class FeatureSchema:
         return {
             "count": len(self.names),
             "names": list(self.names),
+            "derived_names": [name for name in self.names if name.startswith(DERIVED_PREFIX)],
             "awid_column_indices_zero_based": list(self.column_indices),
             "raw_column_counts": list(AWID_WIDTHS),
             "checksum": self.checksum,

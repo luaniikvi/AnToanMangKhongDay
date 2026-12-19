@@ -25,6 +25,7 @@ from backend.app.main import create_app
 from backend.app.server_config import ServerConfig
 from backend.app.services.pdf_report import capabilities
 from tests.network_fixtures import ethernet, mixed, radiotap, wifi
+from backend.app.config import MODEL_FEATURE_COUNT
 
 
 class LocalAPICase(unittest.TestCase):
@@ -118,7 +119,7 @@ class LocalAPICase(unittest.TestCase):
         while True:
             rows = runtime.db.read("analysis_vectors", {"job_id": key, "after": after, "limit": 200})
             if not rows:
-                return np.frombuffer(b"".join(vectors), dtype="<f4").reshape(-1, 75)
+                return np.frombuffer(b"".join(vectors), dtype="<f4").reshape(-1, MODEL_FEATURE_COUNT)
             vectors.extend(raw for _, raw in rows)
             after = rows[-1][0]
 
@@ -127,7 +128,7 @@ class LocalAPICase(unittest.TestCase):
         body = self.export(key)
         data = list(csv.reader(io.StringIO(body.decode("utf-8"))))
         self.assertEqual(tuple(data[0]), get_inference_engine().schema.names)
-        self.assertTrue(all(len(row) == 75 for row in data))
+        self.assertTrue(all(len(row) == MODEL_FEATURE_COUNT for row in data))
         count = job["summary"]["wireless_samples"]
         self.assertEqual(len(data), count + 1)
         self.assertIn(b"?", body)
@@ -136,7 +137,7 @@ class LocalAPICase(unittest.TestCase):
         self.assertEqual(reimported["summary"]["samples"], count)
         self.assertEqual(reimported["summary"]["compatibility"]["layout"], "features")
         before, after = self.vectors(runtime, key), self.vectors(runtime, other)
-        self.assertEqual(before.shape, (count, 75))
+        self.assertEqual(before.shape, (count, MODEL_FEATURE_COUNT))
         np.testing.assert_equal(after, before)
         detections = self.detections(key)
         self.assertEqual(len(detections), min(count, runtime.config.max_detections_per_job))
@@ -178,7 +179,7 @@ class RoundTripTests(LocalAPICase):
             self.export(job["id"], fmt="xlsx", expected=422)
         with self.backend() as runtime:
             self.assertEqual(self.export(job["id"]), body)
-            self.assertEqual(self.vectors(runtime, job["id"]).shape, (205, 75))
+            self.assertEqual(self.vectors(runtime, job["id"]).shape, (205, MODEL_FEATURE_COUNT))
         with self.backend(csv_upload_bytes=1024):
             self.assertEqual(self.export(job["id"], expected=413), "analysis_size")
             self.assertFalse(list(self.runtime.rglob(".sentinel-report-*.part")))
@@ -187,7 +188,7 @@ class RoundTripTests(LocalAPICase):
         engine = get_inference_engine()
         lines = [",".join(engine.schema.names)]
         for row in range(517):
-            values = [str((row + i) % 17) if i % 4 else "?" for i in range(75)]
+            values = [str((row + i) % 17) if i % 4 else "?" for i in range(MODEL_FEATURE_COUNT)]
             lines.append(",".join(values))
         with self.backend(max_detections_per_job=2) as runtime:
             job = self.ingest("named.csv", "\n".join(lines).encode())

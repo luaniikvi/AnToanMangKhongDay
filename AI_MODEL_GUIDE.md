@@ -2,7 +2,7 @@
 
 ## Phạm vi
 
-Mô hình Wi-Fi dùng LightGBM AWID 2, 75 đặc trưng theo thứ tự đã lưu và bốn lớp Normal, Flooding, Impersonation, Injection. Các tệp ở gốc `saved_models/` và lược đồ AWID được giữ nguyên. Xem [hướng dẫn chạy](HUONG_DAN_CHAY.md) để đánh giá lại khi có tập kiểm tra phù hợp.
+Mô hình Wi-Fi dùng LightGBM AWID 2, 67 đặc trưng theo thứ tự đã lưu và bốn lớp Normal, Flooding, Impersonation, Injection. Các tệp ở gốc `saved_models/` và lược đồ AWID được giữ nguyên. Xem [hướng dẫn chạy](HUONG_DAN_CHAY.md) để đánh giá lại khi có tập kiểm tra phù hợp.
 
 Mô hình mạng phân loại có giám sát từng **luồng đã đóng**. Chưa có tập luồng được phép sử dụng kèm nhãn độc lập trong dự án. Trạng thái mặc định là `untrained`. Không có lớp hoặc chỉ số đánh giá thực địa để công bố. Bộ kiểm thử dùng dữ liệu tạm để kiểm tra kỹ thuật, xóa mô hình thử nghiệm sau khi chạy. Quy tắc và thống kê vẫn hoạt động khi chưa có mô hình hoặc phát hiện lỗi nạp.
 
@@ -14,7 +14,7 @@ Mô hình mạng phân loại có giám sát từng **luồng đã đóng**. Ch�
 | CSV báo cáo | Dành cho đọc thống kê, điều tra và bảng tính. Các nhóm có tiêu đề riêng. Không đưa các dòng dự đoán trở lại mô hình. |
 | CSV huấn luyện luồng | Do lệnh export phía dưới tạo, dùng độc lập với AWID. Phải gán nhãn theo thông tin đã xác minh trước khi huấn luyện. |
 
-CSV dữ liệu phân tích dùng UTF-8, dấu phẩy, một tiêu đề đúng thứ tự 75 tên `feat_N`, số float32 ghi bằng tối đa 9 chữ số có nghĩa, `?` cho giá trị thiếu. Không thêm nhãn, mã luồng, nội dung gói, khóa hay kết quả dự đoán. Với phiên kết hợp chỉ các hàng Wi-Fi hợp lệ được xuất. Các khối vector lưu riêng với bảng lịch sử chi tiết nên giới hạn hiển thị không cắt ngắn tệp. Nếu phiên cũ thiếu vector, khác lược đồ hoặc vượt giới hạn tải CSV của backend, cần phân tích lại nguồn phù hợp. Không ghi tệp dở dang.
+CSV dữ liệu phân tích dùng UTF-8, dấu phẩy, một tiêu đề đúng thứ tự 67 tên đặc trưng, số float32 ghi bằng tối đa 9 chữ số có nghĩa, `?` cho giá trị thiếu. Không thêm nhãn, mã luồng, nội dung gói, khóa hay kết quả dự đoán. Với phiên kết hợp chỉ các hàng Wi-Fi hợp lệ được xuất. Các khối vector lưu riêng với bảng lịch sử chi tiết nên giới hạn hiển thị không cắt ngắn tệp. Nếu phiên cũ thiếu vector, khác lược đồ hoặc vượt giới hạn tải CSV của backend, cần phân tích lại nguồn phù hợp. Không ghi tệp dở dang.
 
 Để kiểm tra, đối chiếu số mẫu Wi-Fi, thứ tự các lớp, điểm từng lớp và tổng phân bố trước và sau nhập. Giữ nguyên phiên bản mô hình và ngưỡng. Tệp đặc trưng không khôi phục PCAP, dòng nguồn, nhãn tham chiếu, địa chỉ hoặc toàn bộ phân tích mạng. Không lưu lại qua Excel trước khi kiểm tra vì phần mềm có thể đổi dấu phân cách và độ chính xác số.
 

@@ -205,107 +205,11 @@
       "conversion": "scalar"
     },
     {
-      "feature": "feat_8",
-      "awid_index": 8,
-      "awid_field": "frame.cap_len",
-      "tshark_field": "frame.cap_len",
-      "tshark_type": "FT_UINT32",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_13",
-      "awid_index": 13,
-      "awid_field": "radiotap.length",
-      "tshark_field": "radiotap.length",
-      "tshark_type": "FT_UINT16",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_14",
-      "awid_index": 14,
-      "awid_field": "radiotap.present.tsft",
-      "tshark_field": "radiotap.present.tsft",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_15",
-      "awid_index": 15,
-      "awid_field": "radiotap.present.flags",
-      "tshark_field": "radiotap.present.flags",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_17",
-      "awid_index": 17,
-      "awid_field": "radiotap.present.channel",
-      "tshark_field": "radiotap.present.channel",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_19",
-      "awid_index": 19,
-      "awid_field": "radiotap.present.dbm_antsignal",
-      "tshark_field": "radiotap.present.dbm_antsignal",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_25",
-      "awid_index": 25,
-      "awid_field": "radiotap.present.antenna",
-      "tshark_field": "radiotap.present.antenna",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_28",
-      "awid_index": 28,
-      "awid_field": "radiotap.present.rxflags",
-      "tshark_field": "radiotap.present.rxflags",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
       "feature": "feat_46",
       "awid_index": 46,
       "awid_field": "radiotap.datarate",
       "tshark_field": "radiotap.datarate",
       "tshark_type": "FT_FLOAT",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_47",
-      "awid_index": 47,
-      "awid_field": "radiotap.channel.freq",
-      "tshark_field": "radiotap.channel.freq",
-      "tshark_type": "FT_UINT32",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_49",
-      "awid_index": 49,
-      "awid_field": "radiotap.channel.type.cck",
-      "tshark_field": "radiotap.channel.flags.cck",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_50",
-      "awid_index": 50,
-      "awid_field": "radiotap.channel.type.ofdm",
-      "tshark_field": "radiotap.channel.flags.ofdm",
-      "tshark_type": "FT_BOOLEAN",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_60",
-      "awid_index": 60,
-      "awid_field": "radiotap.dbm_antsignal",
-      "tshark_field": "radiotap.dbm_antsignal",
-      "tshark_type": "FT_INT8",
       "conversion": "scalar"
     },
     {
@@ -743,45 +647,11 @@
       "conversion": "scalar"
     },
     {
-      "feature": "feat_137",
-      "awid_index": 137,
-      "awid_field": "wlan_mgt.tcprep.trsmt_pow",
-      "tshark_field": "wlan.tpcrep.trsmt_pow",
-      "tshark_type": "FT_INT8",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_138",
-      "awid_index": 138,
-      "awid_field": "wlan_mgt.tcprep.link_mrg",
-      "tshark_field": "wlan.tpcrep.link_mrg",
-      "tshark_type": "FT_INT8",
-      "conversion": "legacy_tpc_margin",
-      "alternate_field": "wlan.tpcrep.reserved",
-      "alternate_type": "FT_INT8"
-    },
-    {
       "feature": "feat_140",
       "awid_index": 140,
       "awid_field": "wlan.wep.key",
       "tshark_field": "wlan.wep.key",
       "tshark_type": "FT_UINT8",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_142",
-      "awid_index": 142,
-      "awid_field": "wlan.tkip.extiv",
-      "tshark_field": "wlan.tkip.extiv",
-      "tshark_type": "FT_STRING",
-      "conversion": "scalar"
-    },
-    {
-      "feature": "feat_143",
-      "awid_index": 143,
-      "awid_field": "wlan.ccmp.extiv",
-      "tshark_field": "wlan.ccmp.extiv",
-      "tshark_type": "FT_STRING",
       "conversion": "scalar"
     },
     {
@@ -816,5 +686,74 @@
       "tshark_type": "FT_INT32",
       "conversion": "scalar"
     }
-  ]
+  ],
+  "derived": [
+    {
+      "feature": "d_ta_mcast",
+      "sources": [
+        "wlan.ta"
+      ],
+      "expression": "first_octet & 1",
+      "meaning": "Địa chỉ phát là multicast"
+    },
+    {
+      "feature": "d_ta_local",
+      "sources": [
+        "wlan.ta"
+      ],
+      "expression": "first_octet & 2",
+      "meaning": "Địa chỉ phát được gán cục bộ (MAC ảo/giả)"
+    },
+    {
+      "feature": "d_ra_mcast",
+      "sources": [
+        "wlan.ra"
+      ],
+      "expression": "first_octet & 1",
+      "meaning": "Địa chỉ nhận là multicast"
+    },
+    {
+      "feature": "d_ra_local",
+      "sources": [
+        "wlan.ra"
+      ],
+      "expression": "first_octet & 2",
+      "meaning": "Địa chỉ nhận được gán cục bộ"
+    },
+    {
+      "feature": "d_da_mcast",
+      "sources": [
+        "wlan.da"
+      ],
+      "expression": "first_octet & 1",
+      "meaning": "Địa chỉ đích là multicast"
+    },
+    {
+      "feature": "d_sa_local",
+      "sources": [
+        "wlan.sa"
+      ],
+      "expression": "first_octet & 2",
+      "meaning": "Địa chỉ nguồn được gán cục bộ"
+    },
+    {
+      "feature": "d_ta_eq_bssid",
+      "sources": [
+        "wlan.ta",
+        "wlan.bssid"
+      ],
+      "expression": "ta == bssid",
+      "meaning": "Khung phát từ chính AP"
+    },
+    {
+      "feature": "d_sa_eq_ta",
+      "sources": [
+        "wlan.sa",
+        "wlan.ta"
+      ],
+      "expression": "sa == ta",
+      "meaning": "Nguồn trùng địa chỉ phát"
+    }
+  ],
+  "derived_note": "Derived from frame addresses and SSID, which AWID 2 stores as text and the numeric parser discards. These carry the identity signal that keeps impersonation detectable off the training testbed. Computed identically for CSV replay and live capture."
 }

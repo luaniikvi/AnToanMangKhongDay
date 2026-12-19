@@ -88,7 +88,7 @@ class PresentationTests(LocalAPICase):
     def test_summary_export_and_example(self):
         with self.backend() as runtime:
             names = runtime.engine.schema.names
-            data = ("\n".join(",".join(row) for row in (names, ["1"]*75, ["?"]*75)) + "\n").encode()
+            data = ("\n".join(",".join(row) for row in (names, ["1"]*len(names), ["?"]*len(names))) + "\n").encode()
             job = self.ingest("PrivateName.csv", data)
             key = job["id"]
             rows = self.request("/detections?job_id=" + key + "&ascending=true")["items"]

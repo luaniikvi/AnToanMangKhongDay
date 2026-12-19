@@ -18,6 +18,7 @@ from .errors import InputValidationError
 from .evaluation import per_class
 from .explanations import MAX_EXPLAINED_ROWS, explain_predictions
 from .explanations import VERSION as EXPLANATION_VERSION
+from .identity_rules import VERSION as IDENTITY_RULES_VERSION, IdentityRules
 from .inference import InferenceEngine, get_inference_engine
 from .pcap_analysis import iter_pcap_chunks, mapping_for
 from .multilayer import CaptureSession
@@ -145,6 +146,9 @@ class AnalysisRun:
         self._metrics = LabelMetrics()
         self._samples = []
         self._explain_done = False
+        # Passive address-relationship checks run in parallel with the model on
+        # the same projected frames; they never feed predictions.
+        self._identity = IdentityRules() if kind != "csv" else None
         self._summary = {
             "status": "pending",
             "mode": "offline",
@@ -184,6 +188,19 @@ class AnalysisRun:
     @property
     def summary(self):
         return deepcopy(self._summary)
+
+    def rule_hits(self):
+        """source_row -> findings for rows this run's identity rules flagged.
+
+        Exposed separately from the classifier output so a consumer can tell a
+        rule assertion from a model prediction instead of conflating them.
+        """
+        if self._identity is None:
+            return {}
+        hits = {}
+        for finding in self._identity.snapshot()["findings"]:
+            hits.setdefault(finding["source_row"], []).append(finding)
+        return hits
 
     def _explain_samples(self, block, inference):
         """Explain a few real anomalous packets instead of asserting a result.
@@ -357,6 +374,14 @@ class AnalysisRun:
                     if total_packets
                     else min(1.0, block.bytes_processed / summary["source_bytes"]),
                 }
+                if self._identity is not None and block.frames:
+                    from .wireless import security
+
+                    for frame, source_row in zip(block.frames, block.source_rows):
+                        if frame:
+                            frame = {**frame, "_security": security(frame)}
+                            self._identity.feed(frame, source_row)
+                    self._summary["identity_rules"] = self._identity.snapshot()
                 yield AnalysisChunk(
                     inference,
                     block.source_rows,

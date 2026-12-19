@@ -105,8 +105,8 @@ trưng đóng góp mạnh nhất và bảng tổng theo nhóm đặc trưng.
 
 Lưu ý khi đọc:
 - Đơn vị là **log-odds margin**, không phải xác suất.
-- Bảng 8 đặc trưng là tập con của 75, nên tổng của nó nhỏ hơn Σ đóng góp. Muốn tự kiểm tra
-  đẳng thức, dùng bảng "Theo nhóm đặc trưng" vì 8 nhóm phủ đủ 75 đặc trưng.
+- Bảng 8 đặc trưng là tập con của 67, nên tổng của nó nhỏ hơn Σ đóng góp. Muốn tự kiểm tra
+  đẳng thức, dùng bảng "Theo nhóm đặc trưng" vì 8 nhóm phủ đủ 67 đặc trưng.
 - Nếu file không có gói nào đạt ngưỡng, panel ghi rõ "Chưa có giải thích" thay vì tạo mẫu giả.
 
 Có thể lấy cùng dữ liệu qua API:
@@ -174,7 +174,7 @@ Giới hạn CSV mặc định là 384 MiB mỗi tệp. Muốn thay đổi, đ�
 
 1. Mở **Phân tích tệp**, chọn PCAP, PCAPNG hoặc CSV tương thích. Để tự nhận diện nếu chưa biết kiểu liên kết. Khi dùng TK thử nghiệm trên Linux, chọn đúng một capture, nhập BSSID và MAC thiết bị được phép rồi xác nhận. Không đưa khóa vào dòng lệnh.
 2. Mở **Lưu lượng mạng** để xem gói, luồng, DNS, thiết bị và bằng chứng. Trong **Cài đặt**, chỉ khai báo mạng nội bộ, gateway và DNS tin cậy khi biết rõ. Thay đổi áp dụng cho phiên sau.
-3. Chọn phiên đã hoàn tất ở **Báo cáo**. Dùng **CSV dữ liệu phân tích** để xuất lại 75 đặc trưng AWID. Tải tệp rồi mở nguyên trạng trong **Phân tích tệp**. Dùng **CSV báo cáo**, PDF hoặc Excel để trình bày kết quả.
+3. Chọn phiên đã hoàn tất ở **Báo cáo**. Dùng **CSV dữ liệu phân tích** để xuất lại 67 đặc trưng AWID. Tải tệp rồi mở nguyên trạng trong **Phân tích tệp**. Dùng **CSV báo cáo**, PDF hoặc Excel để trình bày kết quả.
 4. Trong **Giám sát mạng** trên Kali, đọc danh sách thiết bị, chọn USB Wi-Fi và mạng được phép giám sát. Bấm **Chuyển sang Monitor** nếu cần. Có thể nhập BSSID thủ công nếu USB đã ở Monitor. Xác nhận quyền và bấm **Bắt đầu giám sát**. Không cần kết nối Wi-Fi hay nhập mật khẩu. Phiên Live chờ cả khi chưa có gói và tiếp tục đến khi bạn bấm nút đỏ **Dừng giám sát**. Trên desktop, nút nằm ở đầu trang và luôn hiện khi cuộn. Trên web, nút nằm ở góc dưới bên phải.
 
    Khi bật lưu PCAP, Sentinel ghi các gói đầu tiên vừa giới hạn tệp (mặc định 64 MiB) và thông báo khi tệp đầy. Phiên vẫn phân tích các gói tiếp theo. Số liệu tổng hợp bao quát các gói đã xử lý. Lịch sử chi tiết và tệp CSV đặc trưng của phiên liên tục chỉ gồm phần được lưu.

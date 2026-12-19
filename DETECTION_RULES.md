@@ -24,6 +24,51 @@
 | DNS-02 | `dns_tunnel` = 25 | Cụm truy vấn cùng thiết bị và hậu tố có nhãn khác thường, độ đa dạng cao và tín hiệu bổ sung. |
 | DNS-03 | `dns_flood` = 200 | Nhiều truy vấn tới cùng máy chủ DNS. |
 
+## Quy tắc danh tính Wi-Fi (BSSID ↔ SSID)
+
+[IdentityRules](backend/app/core/identity_rules.py) chạy trên beacon và probe response, độc lập với
+mô hình. Lý do tồn tại: trên bộ đặc trưng sạch, model phân loại Impersonation chỉ đạt recall
+**7.3%** vì tín hiệu duy nhất phân biệt lớp đó trong AWID là RSSI — tức vị trí phòng đo, không
+phải hành vi. Quan hệ địa chỉ là phần chuyển được giữa các tập, nên nó được kiểm tra tất định
+thay vì hỏi model.
+
+Mỗi phát hiện là một phát biểu khẳng định được về **hai** quan sát. Không suy luận từ im lặng,
+từ trường thiếu, hay từ một khung đơn lẻ.
+
+| Mã | Điều kiện | Mức | Vì sao |
+|---|---|---|---|
+| `SSID_TWIN_SAME_CHANNEL` | Cùng SSID, **cùng kênh**, BSSID khác **OUI nhà sản xuất** | high | Hình dạng của evil twin. Cùng SSID khác kênh là cặp 2.4/5 GHz hợp lệ; cùng OUI là AP nhiều BSSID ảo hợp lệ — cả hai bị loại. |
+| `BSSID_SECURITY_CHANGED` | Cùng BSSID công bố cấu hình bảo mật khác lần trước | medium, **high** nếu tụt cấp | WPA2 → WEP hoặc WPA2 → mở là tấn công hạ cấp. Nâng cấp WEP → WPA2 là đổi cấu hình bình thường. |
+| `BSSID_MULTIPLE_SSIDS` | Một BSSID quảng bá nhiều SSID | medium | AP nhiều BSSID ảo hợp lệ cũng làm điều này; cần đối chiếu cấu hình. |
+| `BSSID_CHANNEL_MOVED` | Cùng BSSID đổi kênh | low | Roaming, DFS, đổi cấu hình. Tín hiệu yếu, không tự kết luận. |
+
+Cấp bảo mật được so theo **thứ hạng**, không phải boolean: `Privacy=1` đơn thuần là WEP, yếu hơn
+WPA2. Chuỗi rỗng nghĩa là khung không mang trường bảo mật nào — **chưa quan sát được**, không
+phải mạng mở, nên không tạo phát hiện.
+
+Mỗi phát hiện vào cùng `threat_policy` với dự đoán của model, nhưng qua nhánh riêng: một phát
+hiện là một bằng chứng, không phải một mẫu thống kê, nên `MIN_RULE_SAMPLES = 1` thay vì 3. Alert
+mang `origin = rule_based`, `basis = address_rule`, `class_id = 2` và giữ `attack_confirmed = False`.
+
+Trạng thái có giới hạn: 4096 BSSID, 2048 SSID, 256 phát hiện mỗi phiên. Bộ đếm
+`bssids_dropped`/`ssids_dropped` báo phần bị loại thay vì quên im lặng.
+
+### Kết quả đo trên capture thật
+
+| Capture | Nội dung | Phát hiện |
+|---|---|---|
+| `mon0test.pcapng` | 474 khung, có beacon FLOODTEST từ BSSID của "Nhat Phat Tokyo" | 2 (`BSSID_MULTIPLE_SSIDS`, `BSSID_SECURITY_CHANGED`) |
+| `inj.pcapng` | 11.418 khung, cùng beacon giả | 2, cùng loại |
+| `t.pcapng` | 1.296 khung lưu lượng sạch | **0** |
+| `ours_only.pcapng` | 3.767 probe response | **0** (không có beacon/probe response mang ESS) |
+| `real_bssid.pcapng` | 6.885 khung, 96 quảng bá, 40 mạng thật | **0** |
+
+Hai điểm đáng chú ý. Thứ nhất, `real_bssid.pcapng` chứa 40 BSSID thật, gồm nhiều cặp 2.4/5 GHz
+cùng SSID và nhiều cụm BSSID ảo cùng OUI — phiên bản đầu của luật bắn 4 cảnh báo giả trên chính
+cặp đó. Sau khi thêm điều kiện cùng-kênh và khác-OUI, nó về 0. Thứ hai, `ours_only.pcapng` là
+probe response tiếp thị không mang `wlan.fixed.capabilities.ess`, nên bị loại đúng — một khung
+không tự nhận là AP thì không có tư cách gì để so danh tính.
+
 ## Cách đọc bằng chứng
 
 **ARP.** Bảng lưu MAC công bố gần nhất, thời điểm và lịch sử quan sát trong phiên, tách interface và VLAN. Loại địa chỉ nguồn 0.0.0.0 khỏi học ánh xạ. Đối chiếu MAC cũ, MAC mới và lần đổi gần nhất với nhật ký DHCP, gateway dự phòng, proxy ARP và thay đổi thiết bị. Phiên mới cần quan sát lại cơ sở. Đừng dùng bảng này để tự động chặn MAC.

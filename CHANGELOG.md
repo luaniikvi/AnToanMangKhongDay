@@ -25,7 +25,7 @@ So với mã gốc `bc1b46b` và các tệp cục bộ đã có lúc bắt đầ
 
 ## Phân tích file ngoại tuyến
 
-- Thêm bước xem trước chung cho PySide6 và web, nút bắt đầu riêng và bảng 75 đặc trưng. Tự nhận diện AWID, cột `feat_N` và trường TShark theo nội dung.
+- Thêm bước xem trước chung cho PySide6 và web, nút bắt đầu riêng và bảng 67 đặc trưng. Tự nhận diện AWID, cột `feat_N` và trường TShark theo nội dung.
 - Dùng một bản sao tạm có thời hạn, xác minh SHA-256 và kiểm tra toàn bộ các lô khi chạy. Tăng mặc định CSV từ 32 lên 384 MiB mỗi tệp. Giữ giới hạn capture, Live, Replay, lịch sử và báo cáo.
 - Bổ sung FP/FN mỗi lớp, tách mẫu thiếu dữ liệu và số sự kiện sau khi gom. [Danh sách tệp và hợp đồng dữ liệu](FILE_ANALYSIS.md) mô tả phạm vi bản nâng cấp này.
 
@@ -36,7 +36,7 @@ So với mã gốc `bc1b46b` và các tệp cục bộ đã có lúc bắt đầ
 - Hỗ trợ TK ngoại tuyến trên Linux. Giới hạn lượt đọc có khóa theo AP và thiết bị, không nhận mật khẩu mạng.
 - Thêm quy trình huấn luyện và kiểm tra mô hình luồng độc lập. Trạng thái ban đầu là `untrained`. Không tải dataset, không đưa mô hình thử vào kho vận hành.
 - SQLite v5 lưu vector AWID và metadata chọn lọc. Màn hình lịch sử, chi tiết và TreeSHAP có thể dùng dữ liệu còn giữ sau khởi động lại.
-- Xuất **CSV dữ liệu phân tích** 75 cột để nhập lại. Tách **CSV báo cáo** khỏi dữ liệu mô hình. Mở rộng PDF và Excel cho cả hai nhánh.
+- Xuất **CSV dữ liệu phân tích** 67 cột để nhập lại. Tách **CSV báo cáo** khỏi dữ liệu mô hình. Mở rộng PDF và Excel cho cả hai nhánh.
 - Web và desktop có chế độ giám sát mạng, chọn nhiều tệp, tra cứu theo phiên, IP và luồng, cấu hình bộ phát hiện, trạng thái mô hình và cảnh báo thiếu dữ liệu.
 
 ## Lỗi tìm thấy trong quá trình kiểm tra

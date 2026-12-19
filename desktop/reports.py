@@ -6,6 +6,7 @@ from html import escape
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QCheckBox, QLineEdit, QWidget
 
+from backend.app.config import MODEL_FEATURE_COUNT
 from backend.app.services.report_summary import report_identity
 from .api import UploadProgress
 from .design import Card, ResultsTable, button, combo, field, text
@@ -54,7 +55,7 @@ class Reports(PaginatedPage):
             ("Chi tiết kỹ thuật", "retained_detections"), ("Cảnh báo chi tiết", "threat_events"),
         ])
         self.format = combo([("CSV báo cáo", "csv"), ("PDF (A4)", "pdf"), ("Excel (XLSX)", "xlsx"),
-                             ("CSV 75 đặc trưng · nhập lại", "analysis")])
+                             (f"CSV {MODEL_FEATURE_COUNT} đặc trưng · nhập lại", "analysis")])
         options = row()
         field(options, "Nội dung", self.scope)
         field(options, "Định dạng", self.format)
@@ -218,7 +219,7 @@ class Reports(PaginatedPage):
                 select_value(self.scope, "threat_events")
             for index in (1, 2):
                 self.scope.model().item(index).setEnabled(not pdf)
-            self.scope.setItemText(2, "75 đặc trưng AWID 2" if analysis else "Chi tiết kỹ thuật")
+            self.scope.setItemText(2, f"{MODEL_FEATURE_COUNT} đặc trưng AWID 2" if analysis else "Chi tiết kỹ thuật")
             self.scope.setItemText(3, "Phân tích an toàn mạng" if pdf else "Cảnh báo chi tiết")
         self.update_actions()
 
@@ -315,10 +316,11 @@ class Reports(PaginatedPage):
         self.capability.setVisible(bool(problem))
         self.reimport.setVisible(not problem)
         self.reimport.setText({
-            "analysis": "CSV nhập lại giữ thứ tự 75 đặc trưng, không kèm nhãn hay định danh mạng.",
+            "analysis": f"CSV nhập lại giữ thứ tự {MODEL_FEATURE_COUNT} đặc trưng, "
+                        "không kèm nhãn hay định danh mạng.",
             "csv": "CSV dùng để đọc thống kê mạng." if network else
                    "CSV báo cáo chỉ để đọc. Phiên này không còn dữ liệu để nhập lại." if not job.get("has_vectors", True) else
-                   "CSV chỉ để đọc. Để nhập lại, chọn CSV 75 đặc trưng.",
+                   f"CSV chỉ để đọc. Để nhập lại, chọn CSV {MODEL_FEATURE_COUNT} đặc trưng.",
             "xlsx": "Bảng Excel giữ số liệu và các nhóm đã chọn.",
             "pdf": "PDF khổ A4. Bản tóm tắt chỉ gồm số liệu và ví dụ đã chọn." if summary else
                    f'PDF khổ A4, tối đa {self.capabilities.get("pdf_event_limit", "—")} cảnh báo.',

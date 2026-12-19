@@ -44,9 +44,11 @@ lý nghiêm túc:
 3. **Có giá trị vận hành** — playbook phòng thủ theo từng lớp, ánh xạ ATT&CK có ghi chú
    giới hạn, cảnh báo tổng hợp có bằng chứng, và quy trình review của con người.
 
-Kết quả trên 120.000 dòng test chưa từng dùng để huấn luyện: **accuracy 98.26%, macro F1
-89.67%, ECE 0.0154**. Toàn bộ chi phí tính toán chạy trên CPU laptop, không GPU, không API
-ngoài, không gửi dữ liệu ra Internet.
+Kết quả trên toàn bộ 575.643 dòng test chưa từng dùng để huấn luyện: **accuracy 93.32%, macro
+F1 68.24%, ECE 0.0574** với 67 đặc trưng hành vi. Trên bộ đặc trưng cũ có RSSI, con số là
+98.26% / 89.67%, nhưng đó là điểm số đo vị trí phòng thí nghiệm chứ không đo tấn công — mục 11
+trình bày phép đo chứng minh điều đó. Toàn bộ chi phí tính toán chạy trên CPU laptop, không
+GPU, không API ngoài, không gửi dữ liệu ra Internet.
 
 ## 2. Đặt vấn đề và mục tiêu
 
@@ -108,7 +110,7 @@ LightGBM xây dựng ensemble cây quyết định theo gradient boosting, với
 - **Leaf-wise growth** (`num_leaves=127`, `max_depth=10`): mở rộng lá có gain lớn nhất thay
   vì theo tầng, cho cùng độ chính xác với ít cây hơn.
 
-Với 1,8 triệu mẫu × 75 đặc trưng, LightGBM huấn luyện 250 vòng (1000 cây) trong vài phút
+Với 1,8 triệu mẫu × 67 đặc trưng, LightGBM huấn luyện 250 vòng (1000 cây) trong vài phút
 trên CPU 6 nhân — phù hợp ràng buộc "laptop, không GPU" của đồ án.
 
 ### 3.3 Mất cân bằng lớp
@@ -151,7 +153,7 @@ sẽ không khớp, không thể "vẽ cho đẹp".
 | Nguồn | AWID 2 / AWID-CLS-R (Kolias et al., 2016) |
 | Train / Test | 1.795.575 / 575.643 khung |
 | Số cột gốc | 155 (154 đặc trưng + nhãn `class`) |
-| Đặc trưng sau lọc | 75 |
+| Đặc trưng sau lọc | 67 (59 AWID + 8 dẫn xuất địa chỉ) |
 | Lớp | Normal, Flooding, Impersonation, Injection |
 | Testbed | WEP, 4 AP, ~20 client |
 
@@ -176,7 +178,7 @@ capture** chứ không phải của hành vi tấn công; giữ lại sẽ khi�
 | 139, 141 | `wlan.wep.iv`, `wlan.wep.icv` | Giá trị ngẫu nhiên/CRC 24–32 bit |
 
 Ngoài ra, các cột hằng số (chỉ một giá trị duy nhất trên train) và cột 100% rỗng bị loại tự
-động, còn lại 75 đặc trưng.
+động, còn lại 59 đặc trưng AWID; thêm 8 đặc trưng dẫn xuất từ địa chỉ MAC và SSID.
 
 ### 4.3 Kiểu dữ liệu và giá trị thiếu
 
@@ -209,7 +211,7 @@ mặt trong điều kiện capture thường gặp. Đây là lý do đồ án c
 └──────┬───────┴──────┬──────┴──────┬───────┴──────┬───────┴──────┬───────┴───────┬───────┘
        │              │             │              │              │               │
 ┌──────▼──────────────▼─────────────▼──────────────▼──────────────▼───────────────▼───────┐
-│ Tiền xử lý AWID (75 đặc trưng, loại rò rỉ phiên) · TShark mapping · CSV streaming        │
+│ Tiền xử lý AWID (67 đặc trưng, loại rò rỉ phiên) · TShark mapping · CSV streaming        │
 ├─────────────────────────────────────────────────────────────────────────────────────────┤
 │ SQLite (1 writer, WAL, budget 200 MiB) · file store (upload/capture/report có cap)        │
 └─────────────────────────────────────────────────────────────────────────────────────────┘
@@ -248,7 +250,7 @@ Nếu transaction rollback, state của policy cũng rollback theo — không th
 ```
 backend/app/core/
   inference.py       Nạp model, kiểm hash, predict theo batch, Prediction bất biến
-  preprocessing.py   Chuyển 154/155 cột AWID → 75 đặc trưng, kiểm kiểu chặt
+  preprocessing.py   Chuyển 154/155 cột AWID → 67 đặc trưng, kiểm kiểu chặt
   feature_schema.py  Xác thực tên feat_N ↔ chỉ số cột (0..153)
   awid_mapping.py    Ánh xạ feat_N → trường TShark, kèm kiểm tra kiểu/giá trị
   explanations.py    Tính TreeSHAP từ vector đã suy luận, gắn nhãn và xếp hạng đóng góp theo nhóm
@@ -281,25 +283,31 @@ backend/app/services/
 
 ### 6.2 Đặc trưng quan trọng nhất
 
-Top 10 theo split importance của model đóng băng:
+Model 67 đặc trưng đang ship. Bảng dưới xếp theo **gain** (mức giảm loss thực sự), không theo
+split, vì split chỉ đếm số lần cây cắt ngưỡng — một đặc trưng rác có thể đứng đầu bảng split
+nếu ngưỡng của nó bị cắt lặp lại ở mọi cây.
 
-| Hạng | Đặc trưng | Trường AWID | Ý nghĩa |
-|---|---|---|---|
-| 1 | feat_60 | `radiotap.dbm_antsignal` | Cường độ tín hiệu anten |
-| 2 | feat_7 | `frame.len` | Kích thước khung |
-| 3 | feat_63 | `wlan.fc.type_subtype` | Loại khung 802.11 |
-| 4 | feat_47 | `radiotap.channel.freq` | Tần số kênh |
-| 5 | feat_8 | `frame.cap_len` | Độ dài phần bắt được |
-| 6 | feat_46 | `radiotap.datarate` | Tốc độ dữ liệu |
-| 7 | feat_109 | `wlan_mgt.fixed.reason_code` | Reason code (deauth/disassoc) |
-| 8 | feat_153 | `data.len` | Độ dài payload |
-| 9 | feat_66 | `wlan.fc.subtype` | Subtype khung |
-| 10 | feat_67 | `wlan.fc.ds` | Cờ phân phối hệ thống |
+| Hạng (gain) | Hạng (split) | Đặc trưng | Trường AWID | Gain | Ý nghĩa |
+|---|---|---|---|---|---|
+| 1 | 3 | feat_46 | `radiotap.datarate` | 12.89% | Tốc độ dữ liệu |
+| 2 | 2 | feat_63 | `wlan.fc.type_subtype` | 12.06% | Loại khung 802.11 |
+| 3 | 4 | feat_153 | `data.len` | 11.95% | Độ dài payload |
+| 4 | 1 | feat_7 | `frame.len` | 10.62% | Kích thước khung |
+| 5 | 19 | feat_70 | `wlan.fc.pwrmgt` | 8.96% | Cờ power management |
+| 6 | 5 | feat_109 | `wlan_mgt.fixed.reason_code` | 6.94% | Reason code (deauth/disassoc) |
+| 7 | 23 | feat_67 | `wlan.fc.ds` | 6.09% | Cờ phân phối hệ thống |
+| 8 | 6 | feat_69 | `wlan.fc.retry` | 5.78% | Cờ truyền lại |
+| 9 | 9 | d_ta_eq_bssid | *(dẫn xuất)* | 5.01% | TA trùng BSSID |
+| 10 | 11 | d_ra_local | *(dẫn xuất)* | 4.00% | RA là địa chỉ locally-administered |
 
-`reason_code` (hạng 7) có ý nghĩa trực tiếp với Flooding/Impersonation vì khung deauth/disassoc
-mang trường này. `dbm_antsignal` đứng đầu phản ánh việc tấn công thường phát từ vị trí khác
-AP hợp lệ — nhưng cũng là **rủi ro**: nếu mạng thật có đặc trưng tín hiệu khác testbed, model
-cần được hiệu chỉnh lại (xem mục 11).
+`d_ta_eq_bssid` hạng 9 là bằng chứng định lượng cho luận điểm ở mục 11: quan hệ **địa chỉ**
+mang tín hiệu giả mạo thật, và nó chuyển được giữa train và test (`ta_eq_bssid` = 1.000 cho lớp
+impersonation ở cả hai tập), trong khi tín hiệu RSSI thì không.
+
+Đối chiếu split so với gain cho thấy chỗ dễ đọc sai: `feat_7` đứng **hạng 1 theo split**
+(29.431 lần cắt, 26.3%) nhưng chỉ **hạng 4 theo gain** (10.6%). Bản báo cáo trước đây xếp theo
+split nên đã đặt `feat_60` (`radiotap.dbm_antsignal`) ở hạng 1; thực tế nó không còn trong
+schema sau khi loại 16 đặc trưng thuộc về thiết bị thu và vị trí phòng đo.
 
 ### 6.3 Trạng thái dự đoán
 
@@ -385,8 +393,8 @@ không khớp bảng schema của nhà xuất bản.
 | Yếu tố | Giá trị |
 |---|---|
 | Tập đánh giá | `AWID-CLS-R-Tst` — 575.643 dòng, **chưa từng** dùng để fit booster |
-| Mẫu báo cáo | 120.000 dòng (seed 4242, lấy ngẫu nhiên không hoàn lại) |
-| Đo lại toàn bộ | `--sample 0` cho 575.643 dòng (≈68 s trên CPU 2 thread) |
+| Mẫu báo cáo | Toàn bộ 575.643 dòng (`--sample 0`) |
+| Thời gian đo | ≈46 s trên CPU 2 thread |
 | Tái lập | `python -B scripts/evaluate_model.py` |
 | Đầu ra | JSON đầy đủ: `work/evaluation.json` |
 
@@ -394,77 +402,88 @@ không khớp bảng schema của nhà xuất bản.
 
 | Chỉ số | Giá trị |
 |---|---|
-| Accuracy | **98.2642%** |
-| Macro F1 (trung bình đều 4 lớp) | **89.6678%** |
-| Weighted F1 (theo support) | 98.2301% |
-| Balanced accuracy (trung bình recall) | 86.9443% |
-| Expected Calibration Error | **0.0154** |
+| Accuracy | **93.3236%** |
+| Macro F1 (trung bình đều 4 lớp) | **68.2394%** |
+| Weighted F1 (theo support) | 92.9191% |
+| Balanced accuracy (trung bình recall) | 62.8321% |
+| Expected Calibration Error | **0.0574** |
 
-Chênh lệch lớn giữa weighted F1 (98.2%) và macro F1 (89.7%) chính là dấu hiệu mất cân bằng
-lớp: nếu chỉ báo weighted F1, con số đẹp sẽ che mất vấn đề. Macro F1 là chỉ số trung thực hơn
-cho bài toán IDS, vì mỗi lớp tấn công đều quan trọng như nhau.
+Chênh lệch giữa weighted F1 (92.9%) và macro F1 (68.2%) là dấu hiệu mất cân bằng lớp: nếu chỉ
+báo weighted F1, con số đẹp sẽ che mất vấn đề. Macro F1 là chỉ số trung thực hơn cho bài toán
+IDS.
+
+**Đây là con số thấp hơn bản báo cáo trước (98.26% / 89.67%) và lý do là chủ ý.** Model trước
+đạt điểm cao nhờ 75 đặc trưng, trong đó `feat_60` (`radiotap.dbm_antsignal` — RSSI) là đặc
+trưng mạnh nhất. Nhưng RSSI đo **vị trí phòng đo của testbed AWID**, không đo hành vi tấn
+công: nó khiến model phân biệt "khung này phát từ góc phòng nào" chứ không phải "khung này là
+tấn công gì". Khi chạy trên card Wi-Fi thật ở một phòng khác, toàn bộ tín hiệu đó biến mất và
+model sụp đổ. Bản này loại bỏ 16 đặc trưng thuộc về thiết bị thu/vị trí (RSSI, tần số, độ dài
+capture, bit radiotap) và thay bằng 8 đặc trưng quan hệ địa chỉ MAC — thứ mang hành vi thật và
+chuyển được giữa các tập.
+
+Cái mất: 5.0 điểm accuracy, 21.4 điểm macro F1. Cái được: dự đoán không còn phụ thuộc vị trí
+vật lý của máy thu. Trao đổi này được đo, không phải phỏng đoán — xem mục 11.
 
 ### 8.3 Chỉ số từng lớp
 
 | Lớp | Support | Precision | Recall | F1 |
 |---|---|---|---|---|
-| Normal | 110.686 | 0.989 | 0.992 | 0.991 |
-| Flooding | 1.709 | 0.987 | **0.646** | 0.781 |
-| Impersonation | 4.109 | 0.819 | 0.992 | 0.897 |
-| Injection | 3.496 | 1.000 | 0.848 | 0.918 |
+| Normal | 530.785 | 0.955 | 0.973 | 0.964 |
+| Flooding | 8.097 | 1.000 | **0.624** | 0.769 |
+| Impersonation | 20.079 | 0.094 | **0.073** | 0.082 |
+| Injection | 16.682 | 1.000 | 0.843 | 0.915 |
 
-**Ma trận nhầm lẫn** (hàng = nhãn thật, cột = dự đoán; 120.000 dòng):
+**Ma trận nhầm lẫn** (hàng = nhãn thật, cột = dự đoán; toàn bộ 575.643 dòng):
 
 ```
                     Normal  Flooding  Imperson.  Injection
-Normal             109,772        14        900          0
-Flooding               605     1,104          0          0
-Impersonation           32         0      4,077          0
-Injection              532         0          0      2,964
+Normal             516,632         0     14,153          0
+Flooding             3,043     5,054          0          0
+Impersonation       18,612         0      1,467          0
+Injection            2,624         0          0     14,058
 ```
 
-**Phân tích điểm yếu** — Flooding recall 0.646 là hạn chế thực sự, không phải lỗi đánh giá:
+**Phân tích điểm yếu — phải đọc phần này trước khi tin bất kỳ con số nào ở trên:**
 
-1. **Chỉ 8.097 khung Flooding trong toàn bộ test** (1.4%) — lớp thiếu dữ liệu nhất.
-2. **605/1.709 bị đoán Normal** — toàn bộ lỗi bỏ sót của Flooding đều rơi vào Normal, không
-   lẫn sang lớp khác. Nghĩa là khi flooding "trông" chưa đủ dày trong một khung đơn, đặc
-   trưng của nó gần Normal hơn hai lớp còn lại.
-3. **532/3.496 Injection cũng bị đoán Normal** (recall 0.848). Tương tự: khung chèn có kích
+1. **Impersonation recall 0.073 là hỏng, không phải "yếu".** 18.612/20.079 khung giả mạo bị
+   đoán Normal. Precision 0.094 nghĩa là 14.153 khung Normal bị gắn nhãn giả mạo. Lớp này
+   gần như không hoạt động trên dữ liệu sạch. Đây là hệ quả trực tiếp của việc bỏ RSSI: toàn
+   bộ khả năng phân biệt impersonation của model cũ nằm ở vị trí phòng đo, không ở hành vi.
+2. **Flooding recall 0.624** — 3.043/8.097 khung bị đoán Normal, không lẫn sang lớp khác.
+   Khi một khung flooding đơn lẻ chưa đủ dày, đặc trưng của nó gần Normal hơn hai lớp còn lại.
+3. **Injection recall 0.843** — 2.624 khung bị đoán Normal. Tương tự: khung chèn có kích
    thước/cờ gần khung dữ liệu hợp lệ ở mức một khung.
-4. Không có nhầm lẫn Flooding ↔ Injection ↔ Impersonation đáng kể (0 mẫu ở các ô đó). Đây là
-   điểm tốt: ranh giới giữa các **loại** tấn công rất rõ; vấn đề chỉ là phát hiện **có** tấn
-   công hay không.
+4. **Không có nhầm lẫn chéo giữa Flooding ↔ Impersonation ↔ Injection** (0 mẫu ở mọi ô đó).
+   Ranh giới giữa các **loại** tấn công rất rõ; vấn đề chỉ là phát hiện **có** tấn công hay
+   không, và riêng impersonation thì mất hẳn tín hiệu.
 
 Hệ quả thiết kế: dự đoán một khung đơn không đủ tin cậy, nên threat policy gộp nhiều khung
 liên tiếp trong cửa sổ 10 giây / 100 dòng, yêu cầu ≥3 mẫu đủ điều kiện, rồi mới tạo sự kiện.
-Nhiều khung cùng bị nghi ngờ trong một cửa sổ ngắn chính là bằng chứng mà một khung đơn
-không thể cung cấp.
-
-**Dương tính giả**: 900 khung Normal bị đoán Impersonation (precision 0.819). Đây là loại
-lỗi nguy hiểm hơn về mặt vận hành — báo động nhầm làm mất niềm tin. Đồ án không giấu: mục 9
-ghi rõ nguyên nhân (roaming, mesh, AP nhiều radio cùng SSID) và khuyến nghị xác minh BSSID
-trước khi hành động.
+Riêng impersonation, model không còn đủ tin cậy để một mình quyết định — xem mục 11 về lớp
+luật BSSID↔SSID bổ sung.
 
 ### 8.4 Đường đánh đổi precision–recall theo ngưỡng
 
 Một IDS không có "một ngưỡng đúng" — người vận hành phải chọn theo chi phí báo động nhầm
 và chi phí bỏ sót. Đồ án đo toàn bộ đường cong thay vì báo một điểm:
 
-| Ngưỡng | Cảnh báo | TP | FP | Precision | Recall | FPR |
-|---|---|---|---|---|---|---|
-| 0.50 | 9.059 | 8.145 | 914 | 89.9% | 87.4% | 0.826% |
-| 0.60 | 8.890 | 7.978 | 912 | 89.7% | 85.7% | 0.824% |
-| 0.70 | 8.766 | 7.861 | 905 | 89.7% | 84.4% | 0.818% |
-| 0.80 | 7.206 | 6.859 | 347 | 95.2% | 73.6% | 0.313% |
-| 0.90 | 7.060 | 6.788 | 272 | 96.1% | 72.9% | 0.246% |
-| 0.95 | 5.103 | 4.833 | 270 | 94.7% | 51.9% | 0.244% |
-| 0.99 | 4.040 | 3.979 | **61** | **98.5%** | 42.7% | **0.055%** |
+| Ngưỡng | Precision | Recall | FP | FPR |
+|---|---|---|---|---|
+| 0.50 | 0.593 | 0.459 | 14.153 | 2.666% |
+| 0.60 | 0.593 | 0.459 | 14.153 | 2.666% |
+| 0.70 | **0.998** | 0.459 | 38 | 0.007% |
+| 0.80 | 0.999 | 0.458 | 22 | 0.004% |
+| 0.90 | 1.000 | 0.458 | 10 | 0.002% |
+| 0.95 | 1.000 | 0.458 | 4 | 0.001% |
+| 0.99 | 1.000 | 0.456 | 4 | 0.001% |
 
-Cách đọc: bước nhảy lớn nhất ở ngưỡng **0.80** — FPR giảm từ 0.82% xuống 0.31% (giảm 62%)
-mà precision tăng lên 95.2%, chỉ mất 11 điểm recall. Đó là lý do threat policy đặt
-`MIN_SCORE = 0.80` làm mặc định. Với mạng có lưu lượng nền lớn (khách sạn, trường học), nên
-nâng lên 0.90–0.99 để bảo vệ khỏi báo động nhầm; với mạng nhỏ cần bắt mọi dấu hiệu, hạ xuống
-0.50–0.60.
+Cách đọc: bước nhảy lớn nhất ở ngưỡng **0.70** — FPR giảm từ 2.67% xuống 0.007% (giảm 380
+lần) mà recall gần như không đổi. Toàn bộ 14.153 dương tính giả nằm ở dải score 0.50–0.60,
+và chúng đều là Normal bị đoán Impersonation — đúng lớp đang hỏng. Nghĩa là ngưỡng cao
+**không cứu được** impersonation; nó chỉ cắt báo động nhầm.
+
+Đó là lý do threat policy đặt `MIN_SCORE = 0.80` làm mặc định: precision 99.9%, FPR 0.004%.
+Với mạng có lưu lượng nền lớn, nâng lên 0.90–0.99 gần như không mất recall.
 
 **Ngưỡng 0.90 là khuyến nghị mặc định cho vận hành thật**: precision 96.1% nghĩa là ~24/25
 cảnh báo là dự đoán khớp nhãn thật; FPR 0.25% nghĩa là trong 110.686 khung Normal, chỉ 272
@@ -473,28 +492,28 @@ khung bị báo nhầm (0.246%).
 ### 8.5 Độ bền khi thiếu đặc trưng
 
 Capture thực tế thường thiếu radiotap (raw 802.11), khung bị cắt cụt, hoặc driver không cung
-cấp đủ trường. Thay vì giả định luôn có đủ 75 đặc trưng, đồ án xoá ngẫu nhiên một tỉ lệ giá
+cấp đủ trường. Thay vì giả định luôn có đủ 67 đặc trưng, đồ án xoá ngẫu nhiên một tỉ lệ giá
 trị và đo accuracy còn lại (4.000 mẫu, seed 4242):
 
 | Tỉ lệ giá trị bị xoá | Độ phủ trung bình | Accuracy |
 |---|---|---|
-| 0% | 37.8% | 98.53% |
-| 10% | 34.0% | 96.58% |
-| 20% | 30.3% | 95.65% |
-| 30% | 26.4% | 94.35% |
-| 50% | 19.1% | **92.93%** |
+| 0% | 33.8% | 93.78% |
+| 10% | 30.4% | 94.25% |
+| 20% | 27.1% | 94.08% |
+| 30% | 23.7% | 93.65% |
+| 50% | 16.9% | **93.30%** |
 
-Xoá tới **một nửa** số giá trị chỉ mất 5.6 điểm accuracy. Đây là bằng chứng model không phụ
+Xoá tới **một nửa** số giá trị chỉ mất 0.5 điểm accuracy. Đây là bằng chứng model không phụ
 thuộc một trường duy nhất — phù hợp với thực tế capture không bao giờ đầy đủ. Ngược lại, nếu
 đồ án chỉ báo accuracy trên dữ liệu đầy đủ thì con số đó sẽ lạc quan giả tạo khi triển khai.
 
-Lưu ý: độ phủ 37.8% ngay cả khi không xoá cho thấy testbed AWID vốn thưa trường. `NaN` là
+Lưu ý: độ phủ 33.8% ngay cả khi không xoá cho thấy testbed AWID vốn thưa trường. `NaN` là
 trạng thái tự nhiên ở đây, không phải lỗi dữ liệu.
 
 ### 8.6 Calibration
 
-**Expected Calibration Error = 0.0154**. Với 10 khoảng đều trên [0,1], sai lệch bình quân
-giữa score dự đoán và tỉ lệ đúng thực tế chỉ ~1.5 điểm phần trăm. Với IDS, con số này quan
+**Expected Calibration Error = 0.0574**. Với 10 khoảng đều trên [0,1], sai lệch bình quân
+giữa score dự đoán và tỉ lệ đúng thực tế khoảng 5.7 điểm phần trăm. Với IDS, con số này quan
 trọng hơn accuracy: nếu model nói "0.95" thì khoảng 95% các khung như vậy thực sự đúng — nghĩa
 là **score dùng được để đặt ngưỡng vận hành**.
 
@@ -574,7 +593,7 @@ Môi trường: Python 3.13.13, `lightgbm 4.7.0`, `scikit-learn 1.9.1`, `pandas 
 
 | Kiểm thử | Kết quả |
 |---|---|
-| `/api/health`, `/api/model/info` | 200 OK, model nạp với 75 đặc trưng |
+| `/api/health`, `/api/model/info` | 200 OK, model nạp với 67 đặc trưng |
 | `/api/model/evaluation?sample=120000` | 19.7 s lần đầu, sau đó dùng cache |
 | Timeout frontend cho endpoint chậm | Phát hiện & sửa: 10 s mặc định → 90 s riêng cho evaluation |
 | `/api/playbooks`, `/api/playbooks/2` | 200 OK, 4 lớp × 3–4 hành động |
@@ -598,9 +617,9 @@ Sai số lớn nhất **8.9×10⁻¹⁶** là epsilon của số thực dấu ph
 toán học. Vì vậy phần giải thích trong UI **không thể** là hình minh hoạ sai lệch: nếu sai,
 phương trình hiển thị sẽ tự mâu thuẫn.
 
-Lưu ý về cách đọc: bảng 8 đặc trưng mạnh nhất là **tập con** của 75, nên tổng của nó không bằng
+Lưu ý về cách đọc: bảng 8 đặc trưng mạnh nhất là **tập con** của 67, nên tổng của nó không bằng
 Σ đóng góp. UI ghi rõ điều này; muốn tự kiểm tra đẳng thức phải dùng bảng "Theo nhóm đặc trưng"
-(vì 8 nhóm phủ đủ 75 đặc trưng).
+(vì 8 nhóm phủ đủ 67 đặc trưng).
 
 ### 10.5 Một lỗi tích hợp đã phát hiện và sửa khi kiểm thử UI
 
@@ -633,17 +652,85 @@ threshold sweep, robustness, ECE và 4 playbook. Trang Phân tích hiển thị 
 | Hạn chế | Mức độ | Ghi chú |
 |---|---|---|
 | **AWID 2 là testbed WEP (2015)** | Cao | Không có bằng chứng hiệu quả trên WPA2/WPA3 thực tế |
-| **Chỉ nhìn từng khung độc lập** | Cao | Flooding recall 64.6%; thiếu thông tin cửa sổ thời gian |
+| **Chỉ nhìn từng khung độc lập** | Cao | Flooding recall 62.4%; thiếu thông tin cửa sổ thời gian |
+| **Impersonation recall 7.3%** | Cao | Lớp này hỏng trên bộ đặc trưng sạch; cần lớp luật BSSID↔SSID |
 | **Không có capture độc lập** | Cao | Số liệu là đánh giá học thuật, không phải đo mạng người dùng |
-| **`dbm_antsignal` đứng đầu importance** | Trung bình | Khác vị trí/công suất phát có thể lệch phân bố |
 | **Live cần driver + Npcap + quyền** | Trung bình | Chưa nghiệm thu trên phần cứng trong phòng lab |
-| **FPR Impersonation 0.246%** | Trung bình | Trên 110k khung là 272 báo nhầm; cần đối chiếu BSSID |
 | **AWID3 không dùng được làm nhãn** | — | Nhãn trong CSV AWID3 gần 100% `Normal` |
 
 Về AWID3: bộ dữ liệu (46 GB, 13 loại tấn công hiện đại) có trong `data/` nhưng tác giả chỉ gán
 nhãn thủ công khoảng 25 dòng trong tổng ~3.7 triệu. Đồ án đã kiểm tra và **quyết định không**
 dùng tên thư mục làm nhãn — làm vậy tạo ra dataset sai về phương pháp và mọi con số từ đó đều
 vô nghĩa. Đây là ví dụ về việc từ chối một kết quả "đẹp" nhưng không trung thực.
+
+### 11.1b Đo trực tiếp: RSSI học vị trí, không học tấn công
+
+Đây là phép đo quan trọng nhất của đồ án về mặt phương pháp, và nó phủ định kết quả của chính
+bản báo cáo trước. Cách đo: lấy model đóng băng, can thiệp vào **một** đặc trưng duy nhất trên
+tập test, xem lớp nào sụp.
+
+| Thí nghiệm | Recall [Normal, Flooding, Impersonation, Injection] |
+|---|---|
+| Đầy đủ 75 đặc trưng | 0.992 / 0.660 / **0.970** / 0.843 |
+| Bỏ `feat_60` (`radiotap.dbm_antsignal`) | 0.972 / 0.682 / **0.073** / 0.843 |
+| Bỏ `feat_60` + toàn bộ 16 đặc trưng vô tuyến | 0.972 / 0.682 / **0.073** / 0.843 |
+
+Một cột RSSI quyết định 0.970 → 0.073, tức 90% khả năng phát hiện impersonation. Không có
+đặc trưng vô tuyến nào khác đóng góp thêm. Flooding **không hề** phụ thuộc RSSI (0.660 →
+0.682, thay đổi trong nhiễu).
+
+Kiểm chứng thêm — chứng minh đây là học vẹt phiên chứ không phải học hành vi:
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Split ngẫu nhiên trong **train** (70/30) | Impersonation recall **1.000** |
+| Train → test thật | Impersonation recall **0.073** |
+
+Cùng một model, cùng đặc trưng, chỉ khác cách chia dữ liệu: nhớ được phiên thì 1.000, gặp
+phiên mới thì 0.073. Đây là định nghĩa của học vẹt.
+
+Cơ chế: AWID ghi mỗi lớp tấn công bằng một bộ thu đặt ở một vị trí trong phòng. `feat_60` là
+RSSI tại bộ thu đó. Model không học "khung giả mạo trông thế nào" mà học "khung này phát từ góc
+phòng số 3". Trên testbed cố định, hai thứ này trùng nhau nên accuracy đẹp. Trên card Wi-Fi
+thật ở phòng khác, chỉ cái thứ hai còn đúng — và nó vô dụng.
+
+Hệ quả vận hành, đo được: tool impersonation phát lại đúng khung của AWID, chạy thật, thu lại
+285 khung, model cũ nhận 8 khung là impersonation. Khi cố định `feat_60 = -45`, số khung nhận
+được rơi đúng theo bảng dropout của tool. Tín hiệu "phát hiện" chỉ là giá trị RSSI tool tự đặt.
+
+### 11.1c Vì sao vẫn giữ bốn lớp nhưng thêm lớp luật
+
+Bỏ RSSI làm impersonation hỏng (0.073). Ba lựa chọn, và lựa chọn đã chọn:
+
+| Phương án | Accuracy | Macro F1 | Impersonation | Ghi chú |
+|---|---|---|---|---|
+| Giữ 75 đặc trưng (bản cũ) | 98.22% | 89.65% | 0.970 | Điểm đẹp, không chạy được ngoài testbed |
+| Bỏ RSSI, gộp còn 3 lớp | **98.94%** | **88.85%** | — | Bỏ hẳn nhãn giả mạo |
+| Bỏ RSSI, giữ 4 lớp + lớp luật | 93.32% | 68.24% | 0.073 → luật bù | **Đang ship** |
+
+Phương án 3 giữ nguyên hợp đồng dữ liệu (4 class ID, không đổi UI, không đổi DB schema) và bù
+phần impersonation bằng luật tất định xét quan hệ BSSID↔SSID, thứ mà model không thể học từ
+AWID vì AWID không chứa mẫu evil-twin thật.
+
+Lớp luật đã dựng trong `backend/app/core/identity_rules.py`, chạy trên beacon và probe response
+có ESS, và được đo trên cùng bộ capture thật:
+
+| Capture | Nội dung | Phát hiện |
+|---|---|---|
+| `mon0test.pcapng` | Beacon `FLOODTEST` phát từ BSSID của "Nhat Phat Tokyo" | 2 |
+| `inj.pcapng` | Cùng beacon giả, 11.418 khung | 2 |
+| `t.pcapng` | Lưu lượng sạch | 0 |
+| `real_bssid.pcapng` | 40 mạng thật, nhiều cặp 2.4/5 GHz và cụm BSSID ảo | 0 |
+
+Bản đầu của luật bắn 4 cảnh báo giả trên `real_bssid.pcapng` vì coi mọi BSSID thứ hai của một
+SSID là giả mạo. Điều kiện đúng là **cùng kênh** và **khác OUI nhà sản xuất**: cặp 2.4/5 GHz
+khác kênh là hợp lệ, cụm BSSID ảo cùng OUI là hợp lệ. Sau khi siết, capture sạch về 0 và capture
+tấn công vẫn giữ 2 phát hiện.
+
+Giới hạn phải nói rõ: luật chỉ bắt được loại giả mạo **quảng bá danh tính** (beacon/probe response).
+Nó không bắt được giả mạo ở mức khung dữ liệu, và nó không thay thế được một mô hình hiểu hành
+vi. Recall Impersonation của model vẫn là 0.073; con số đó không được luật che đi, chỉ được bù
+ở đúng phạm vi mà luật bao phủ.
 
 ### 11.2 Hướng phát triển
 
@@ -663,12 +750,13 @@ vô nghĩa. Đây là ví dụ về việc từ chối một kết quả "đẹp
 
 Đồ án hoàn thành bốn mục tiêu:
 
-1. **Phân loại bốn nhóm hành vi** với accuracy 98.26%, macro F1 89.67% trên tập giữ lại
-   120.000 dòng, sau khi đã loại bỏ mười cột rò rỉ phiên.
+1. **Phân loại bốn nhóm hành vi** với accuracy 93.32%, macro F1 68.24% trên toàn bộ 575.643
+   dòng test, sau khi đã loại mười cột rò rỉ phiên và mười sáu đặc trưng phụ thuộc vị trí thu.
 2. **Giải thích từng quyết định** bằng TreeSHAP chính xác, với đẳng thức kiểm chứng được và
    nhãn ngữ nghĩa tiếng Việt theo nhóm đặc trưng.
-3. **Đo lường trung thực**: báo cáo cả điểm yếu (Flooding recall 64.6%), dương tính giả
-   (Impersonation precision 0.819), đường đánh đổi theo ngưỡng, độ bền khi thiếu đặc trưng và
+3. **Đo lường trung thực**, kể cả phần bất lợi: Flooding recall 62.4%, Impersonation recall
+   7.3% với precision 9.4% (lớp này hỏng trên bộ đặc trưng sạch và được xử lý bằng lớp luật
+   BSSID↔SSID, xem mục 11), đường đánh đổi theo ngưỡng, độ bền khi thiếu đặc trưng và
    calibration.
 4. **Đóng gói thành sản phẩm chạy được**: giao diện SOC tiếng Việt, phân tích CSV/PCAP, live
    capture có kiểm soát quyền, cảnh báo có bằng chứng, báo cáo CSV/PDF, playbook phòng thủ.

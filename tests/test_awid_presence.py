@@ -7,14 +7,17 @@ from backend.app.core.awid_mapping import (
     scalar_value,
     schema_document,
 )
+from backend.app.core.preprocessing import prepare_raw_awid
 
 
 class RadiotapPresenceTests(unittest.TestCase):
     def test_repeated_flags(self):
+        # radiotap.present.* left the model schema, but the parser still owns the
+        # repeated-boolean rule, so the entries are built by hand.
         mapping = tuple(
-            entry
-            for entry in schema_document()["features"]
-            if entry["tshark_field"].startswith("radiotap.present.")
+            {"feature": "probe", "awid_field": "radiotap.present.tsft",
+             "tshark_field": "radiotap.present.tsft", "tshark_type": "FT_BOOLEAN", "conversion": "scalar"}
+            for _ in range(1)
         )
         self.assertTrue(mapping)
         for raw, expected in [("1,0", 1), ("0,1", 1), ("False,False", 0), ("True,1,0", 1), ("0", 0)]:
@@ -60,12 +63,19 @@ class RadiotapPresenceTests(unittest.TestCase):
             struct.pack("<IHHIIIIIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 127, 0, 0, len(packet), len(packet))
             + packet
         )
-        mapping = tuple(schema_document()["features"])
-        names = list(
-            dict.fromkeys(
-                entry[key] for entry in mapping for key in ("tshark_field", "alternate_field") if key in entry
-            )
+        # The schema no longer carries the Radiotap presence and signal fields,
+        # so the mapping is declared here to keep exercising the parser itself.
+        probes = [
+            ("radiotap.present.tsft", "FT_BOOLEAN"),
+            ("radiotap.present.antenna", "FT_BOOLEAN"),
+            ("radiotap.dbm_antsignal", "FT_INT8"),
+        ]
+        mapping = tuple(
+            {"feature": f"probe_{name}", "awid_field": name, "tshark_field": name,
+             "tshark_type": kind, "conversion": "scalar"}
+            for name, kind in probes
         )
+        names = [name for name, _ in probes]
         args = ["tshark", "-n", "-r", "-", "-T", "fields", "-E", "occurrence=a"]
         for name in names:
             args.extend(["-e", name])
@@ -74,7 +84,7 @@ class RadiotapPresenceTests(unittest.TestCase):
         self.assertIn(fields["radiotap.present.tsft"], ("True,False", "1,0"))
         self.assertEqual(fields["radiotap.dbm_antsignal"], "-72,-55")
         values = extract_values(fields, mapping)
-        parsed = dict(zip((entry["tshark_field"] for entry in mapping), values, strict=True))
+        parsed = dict(zip(names, values, strict=True))
         self.assertEqual(parsed["radiotap.present.tsft"], 1)
         self.assertEqual(parsed["radiotap.present.antenna"], 1)
         self.assertEqual(parsed["radiotap.dbm_antsignal"], -55)
@@ -91,15 +101,19 @@ class AwidPreprocessingTests(unittest.TestCase):
         schema = engine.schema
         raw = pd.DataFrame(np.ones((engine.config.batch_size + 1, 154), dtype=np.float32))
         raw.iloc[1] = np.nan
-        raw.iloc[-1, schema.column_indices[0]] = 15
-        named = raw.iloc[:, list(schema.column_indices)].set_axis(schema.names, axis=1)
+        positional = [index for index in schema.column_indices if index >= 0]
+        raw.iloc[-1, positional[0]] = 15
+        named = prepare_raw_awid(raw, schema)
         self.assertEqual(engine.predict_one(raw.iloc[0]).predicted_samples, 1)
         prepared = engine.predict_features(named.iloc[:, ::-1])
         # Text input also exercises hex conversion, missing values and label exclusion.
         fields = raw.astype(object).fillna("?")
-        fields.iloc[-1, schema.column_indices[0]] = "0x0F"
+        fields.iloc[-1, positional[0]] = "0x0F"
         result = engine.predict_raw(fields.assign(label="normal"))
-        self.assertEqual(result.vectors, prepared.vectors)
+        # Compare not the named frame built from floats but the one built from
+        # the same text input, so a "?" sentinel cannot differ from NaN.
+        same_source = engine.predict_features(prepare_raw_awid(fields, schema))
+        self.assertEqual(result.vectors, same_source.vectors)
         self.assertEqual(result.predicted_samples, len(raw) - 1)
         self.assertEqual(result.predictions[1].status, "insufficient_data")
         self.assertEqual(
@@ -156,11 +170,19 @@ class AwidPreprocessingTests(unittest.TestCase):
             for a, b in zip(first[:4], cached[:4], strict=True):
                 self.assertTrue(a.equals(b))
             features, labels, heldout, truth, _ = first
-            self.assertEqual(list(features), ["feat_0", "feat_1"])
+            # Train is shuffled, so feat_1 is [3,2,1]; feat_0 keeps only its single
+            # 0x7 observation. feat_2/feat_3 are constant and dropped. A 5-column
+            # split has no address columns, so derived features stay absent.
+            positional = [name for name in features.columns if not name.startswith("d_")]
+            self.assertEqual(sorted(positional), ["feat_0", "feat_1"])
             self.assertEqual(list(heldout), list(features))
+            # Every feat_0 cell in the held-out split is "?", so the column is
+            # present but empty there; train keeps the single 0x7 observation.
             self.assertTrue(heldout.feat_0.isna().all())
             self.assertEqual(features.feat_0.dropna().tolist(), [7.0])
+            self.assertEqual(features.feat_1.tolist(), [3.0, 2.0, 1.0])
             self.assertTrue(all(dtype == np.float32 for dtype in features.dtypes))
+            self.assertTrue(features[[n for n in features.columns if n.startswith("d_")]].isna().all().all())
             self.assertEqual(sorted(labels), [0, 1, 3])
             self.assertEqual(list(truth), [0, 3, 1])
 

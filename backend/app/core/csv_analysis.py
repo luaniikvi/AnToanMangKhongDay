@@ -52,7 +52,9 @@ def _identify(header, schema, mapping, info):
     names = set(header)
     width = len(header)
     tech = required_fields(mapping)
-    aliases = {e["awid_field"] for e in mapping}
+    # Derived features are legitimate column names in a prepared CSV; they are
+    # computed, not aliases of an AWID column, so they must not read as conflicts.
+    aliases = {e["awid_field"] for e in mapping if e["conversion"] != "derived"}
     named = names.intersection(schema.names)
     info.update(column_count=width, ignored_columns=[])
 
@@ -80,13 +82,18 @@ def _identify(header, schema, mapping, info):
                             "Dùng PCAP/PCAPNG Wi-Fi gốc hoặc xuất CSV với tên trường TShark đầy đủ.")
     elif width in {len(schema.names), len(schema.names) + 1}:
         info.update(has_header=False)
-        raise AnalysisError("csv_evidence", "Không thể suy ra thứ tự 75 đặc trưng. Cần tiêu đề feat_N đúng mô hình.")
+        raise AnalysisError("csv_evidence", f"Không thể suy ra thứ tự {len(schema.names)} đặc trưng. "
+                            "Cần tiêu đề feat_N đúng mô hình.")
     else:
         raise AnalysisError("csv_schema", f"CSV dòng 1 có {width} cột. Cần AWID 2 (154/155 cột), CSV có tiêu đề "
-                            "75 đặc trưng hoặc trường kỹ thuật 802.11. Dùng UTF-8 và dấu phẩy, không dùng CSV báo cáo.")
+                            f"{len(schema.names)} đặc trưng hoặc trường kỹ thuật 802.11. Dùng UTF-8 và dấu phẩy, "
+                            "không dùng CSV báo cáo.")
 
+    # Derived features are computed from address columns, never named explicitly,
+    # so they are absent from `sources` by construction.
     info.update(has_header=True, has_labels="class" in names,
-                missing_features=[n for n in schema.names if n not in sources],
+                missing_features=[n for n in schema.names
+                                  if n not in sources and not n.startswith("d_")],
                 ignored_columns=[n for n in header if n not in consumed])
     repeated = [n for n, count in Counter(header).items() if count > 1]
     if repeated:
@@ -161,6 +168,10 @@ def _awid_plan(mapping):
     # go through extract_values() and the historical bit-mask transforms.
     types, targets = {}, {}
     for position, e in enumerate(mapping):
+        if e["conversion"] == "derived":
+            # Derived features are computed from the address columns, not read
+            # from an AWID positional index.
+            continue
         kind = e["tshark_type"]
         if kind == "FT_STRING":  # AWID also serializes the 48-bit IV numerically.
             kind = "FT_UINT48"
@@ -182,7 +193,7 @@ def _awid_plan(mapping):
     return [(i, columns[i], kind, _DOMAINS.get(columns[i]), targets.get(i)) for i, kind in sorted(types.items())]
 
 
-def _raw_row(values, plan, number, vector=None):
+def _raw_row(values, plan, number, vector=None, mapping=None):
     for i, field, kind, bounds, target in plan:
         text = values[i].strip()
         if text in _MISSING:
@@ -211,11 +222,29 @@ def _raw_row(values, plan, number, vector=None):
         if target is not None and vector is not None:
             vector[target] = value
     _check_lengths(values[7], values[8], number)
+    if vector is not None and mapping is not None:
+        derive_awid(values, mapping, vector)
     return values
 
 
+def derive_awid(values, mapping, vector):
+    """Fill derived columns of the vector from the raw address positions."""
+    from .derived import derive
+
+    inputs = {name: (values[i] if i < len(values) else "") for name, i in ADDRESS_POSITIONS.items()}
+    computed = derive(inputs)
+    for position, e in enumerate(mapping):
+        if e["conversion"] == "derived":
+            vector[position] = computed[e["feature"]]
+
+
+ADDRESS_POSITIONS = {"wlan.ra": 75, "wlan.da": 76, "wlan.ta": 77, "wlan.sa": 78, "wlan.bssid": 79}
+
+
 def _check_lengths(length, captured, number):
-    if length.strip() not in _MISSING and captured.strip() not in _MISSING:
+    # frame.cap_len is no longer a model feature but the CSV may still carry it;
+    # the length invariant is only checkable when both columns are present.
+    if length is not None and captured is not None and length.strip() not in _MISSING and captured.strip() not in _MISSING:
         if _numeric(captured.strip()) > _numeric(length.strip()):
             raise _error(number, "frame.cap_len", "số byte đã thu vượt quá frame.len")
 
@@ -276,12 +305,12 @@ def _tshark_row(values, positions, defaults, mapping, number):
                     default="wlan.tpcrep.link_mrg / wlan.tpcrep.reserved")
         raise _error(number, field, "giá trị lặp, mơ hồ" if exc.code == "ambiguous_field" else
                      "sai kiểu dữ liệu TShark hoặc vượt miền giá trị") from exc
-    _check_lengths(fields["frame.len"], fields["frame.cap_len"], number)
+    _check_lengths(fields.get("frame.len"), fields.get("frame.cap_len"), number)
     if stack := fields.get("frame.protocols"):
         if not {"wlan", "radiotap"}.intersection(stack.split(":")):
             raise _error(number, "frame.protocols", "khung không có IEEE 802.11 hoặc Radiotap")
-    elif (any(fields[f] for f in ("frame.len", "frame.cap_len", "data.len"))
-          and not any(fields[f] and f.startswith(("wlan.", "radiotap.")) for f in defaults)):
+    elif (any(fields.get(f) for f in ("frame.len", "frame.cap_len", "data.len"))
+          and not any(fields.get(f) and f.startswith(("wlan.", "radiotap.")) for f in defaults)):
         raise AnalysisError("csv_evidence", f"CSV dòng {number} chỉ có độ dài chung, chưa xác minh được khung "
                             "802.11. Xuất thêm frame.protocols hoặc trường WLAN/Radiotap quan sát được.")
     for entry, value in zip(mapping, result):
@@ -369,7 +398,7 @@ def iter_csv_chunks(
             if layout == "awid":
                 vector = vectors[len(rows)]
                 vector.fill(np.nan)
-                row = _raw_row(values, plan, number, vector)
+                row = _raw_row(values, plan, number, vector, mapping)
                 if label_index is not None:
                     row.pop()
             elif layout == "features":

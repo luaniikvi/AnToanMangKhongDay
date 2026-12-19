@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from backend.app.config import DEMO_CSV, MIB
+from backend.app.config import DEMO_CSV, MIB, MODEL_FEATURE_COUNT
 from file_manager import ID_TO_LABEL, LABEL_MAPPING
 
 from .api import ApiError, UploadProgress
@@ -290,7 +290,7 @@ class Analysis(PaginatedPage):
         source.box.addWidget(self.analysis_mode)
         self.advanced.hide()
         self.source_help = text(
-            "CSV hoặc 75 đặc trưng; PCAP/PCAPNG tự tách Wi-Fi và TCP/IP.", "muted", True)
+            f"CSV hoặc {MODEL_FEATURE_COUNT} đặc trưng; PCAP/PCAPNG tự tách Wi-Fi và TCP/IP.", "muted", True)
         source.box.addWidget(self.source_help)
         self.use_key = QCheckBox("Dùng khóa phiên Wi-Fi đã được cấp phép")
         self.use_key.hide()
@@ -424,7 +424,7 @@ class Analysis(PaginatedPage):
                 ("prediction_score", "Điểm AI", 88, 1),
                 ("status", "Chất lượng", 162, 3),
                 ("mode", "Nguồn", 142, 2),
-                ("available_features", "Có / 75", 84, 1),
+                ("available_features", f"Có / {MODEL_FEATURE_COUNT}", 84, 1),
             ],
             empty="Không có dòng phù hợp trong phần đã lưu.",
             page_viewport=self.viewport(),
@@ -438,7 +438,8 @@ class Analysis(PaginatedPage):
         self.records.table.selectionModel().selectionChanged.connect(
             lambda *_: self.explain_button.setEnabled(bool(self.records.current())))
         detail_box.addWidget(text(
-            "Có / 75 là số đặc trưng quan sát được. Điểm AI chưa hiệu chỉnh, không cho biết xác suất bị tấn công.",
+            f"Có / {MODEL_FEATURE_COUNT} là số đặc trưng quan sát được. Điểm AI chưa hiệu chỉnh, "
+            "không cho biết xác suất bị tấn công.",
             "muted", True))
         self.pager(detail_box, self.page)
         self.tabs.addTab(details, "Chi tiết kết quả")
@@ -831,8 +832,8 @@ class Analysis(PaginatedPage):
         if item.get("can_start"):
             if not capture:
                 branch = "AI Wi-Fi · LightGBM AWID 2"
-                if item.get("layout") == "features" and item.get("mapped_count") == 75:
-                    branch += " · 75 cột đầu vào"
+                if item.get("layout") == "features" and item.get("mapped_count") == MODEL_FEATURE_COUNT:
+                    branch += f" · {MODEL_FEATURE_COUNT} cột đầu vào"
             elif self.analysis_mode.currentData() == "network" or item.get("mapped_count") == 0:
                 branch = "Chỉ TCP/IP và DNS"
             elif item.get("mapped_count") is None:

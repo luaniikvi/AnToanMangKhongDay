@@ -29,13 +29,34 @@ def mapping_checksum() -> str:
     return hashlib.sha256(SCHEMA_PATH.read_bytes()).hexdigest()
 
 
+ADDRESS_FIELDS = ("wlan.ra", "wlan.da", "wlan.ta", "wlan.sa", "wlan.bssid")
+
+
 def feature_mapping(schema: FeatureSchema) -> tuple[dict, ...]:
     document = schema_document()
     if len(document["columns"]) != AWID_FIELD_COUNT + 1 or document["columns"][-1] != "class":
         raise AnalysisError("schema_error", "The bundled AWID publisher schema is invalid")
     definitions = {entry["feature"]: entry for entry in document["features"]}
+    derived = {entry["feature"]: entry for entry in document.get("derived", ())}
     result = []
     for name, index in zip(schema.names, schema.column_indices):
+        if name.startswith("d_"):
+            entry = derived.get(name)
+            if entry is None:
+                raise AnalysisError("schema_error", f"No verified derived definition for {name}")
+            if index != -1:
+                raise AnalysisError("schema_error", f"Derived feature {name} must not carry an AWID column index")
+            result.append({
+                "feature": name,
+                "awid_index": -1,
+                "awid_field": name,
+                "tshark_field": name,
+                "tshark_type": "FT_FLOAT",
+                "conversion": "derived",
+                "sources": entry["sources"],
+                "meaning": entry["meaning"],
+            })
+            continue
         entry = definitions.get(name)
         if entry is None or entry["awid_index"] != index or entry["awid_field"] != document["columns"][index]:
             raise AnalysisError("schema_error", f"No verified AWID definition for {name}")
@@ -44,10 +65,17 @@ def feature_mapping(schema: FeatureSchema) -> tuple[dict, ...]:
 
 
 def required_fields(mapping: tuple[dict, ...]) -> dict[str, str]:
-    required = {entry["tshark_field"]: entry["tshark_type"] for entry in mapping}
+    required = {
+        entry["tshark_field"]: entry["tshark_type"]
+        for entry in mapping
+        if entry["conversion"] != "derived"
+    }
     for entry in mapping:
         if "alternate_field" in entry:
             required[entry["alternate_field"]] = entry["alternate_type"]
+        for source in entry.get("sources", ()):
+            # Addresses are text in AWID; tshark reports them as strings.
+            required.setdefault(source, "FT_ETHER")
     return required
 
 
@@ -103,7 +131,13 @@ def scalar_value(text: str, *, field: str, field_type: str) -> float:
 def extract_values(fields: dict[str, str], mapping: tuple[dict, ...]) -> list[float]:
     parsed = {}
     result = []
+    derived_inputs = {name: fields.get(name) for name in ADDRESS_FIELDS}
     for entry in mapping:
+        if entry["conversion"] == "derived":
+            from .derived import derive
+
+            result.append(derive(derived_inputs)[entry["feature"]])
+            continue
         field = entry["tshark_field"]
         if field not in fields:
             raise AnalysisError("missing_field", f"Extractor omitted required column {field}")

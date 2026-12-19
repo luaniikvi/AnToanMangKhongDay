@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass
 
+from backend.app.config import MODEL_FEATURE_COUNT
+
 CLASSES = {"normal": "Bình thường", "flooding": "Flooding", "impersonation": "Giả mạo", "injection": "Chèn gói"}
 PLAIN_LABELS = {
     "normal": "Bình thường",
@@ -114,10 +116,12 @@ def preview_text(item, capture):
             checked = f"Đã kiểm tra {count('checked_rows')} {unit}"
             lines.append(checked + (" trong toàn file." if item.get("complete_scan") else ". Độ phủ và số mẫu thiếu chỉ ước tính cho toàn file."))
         if item.get("mapped_count") is not None and (item["mapped_count"] or not capture):
-            lines.append(f"Ánh xạ {count('mapped_count')}/75 đặc trưng    Thiếu {count('missing_count')} trường")
+            lines.append(f"Ánh xạ {count('mapped_count')}/{MODEL_FEATURE_COUNT} đặc trưng    "
+                         f"Thiếu {count('missing_count')} trường")
         if item.get("checked_samples"):
             lines.append(f"Trong {count('checked_samples')} mẫu Wi-Fi, {coverage(item.get('coverage'))} ô có giá trị.")
-            lines.append(f"Thiếu dữ liệu  {count('insufficient_samples')} mẫu    Chỉ có 1/75  {count('single_value_samples')} mẫu")
+            lines.append(f"Thiếu dữ liệu  {count('insufficient_samples')} mẫu    "
+                         f"Chỉ có 1/{MODEL_FEATURE_COUNT}  {count('single_value_samples')} mẫu")
         elif not capture and item.get("checked_rows") is None:
             lines.append("Độ phủ và số mẫu thiếu dữ liệu chưa xác định.")
     if item.get("can_start") and item.get("reason"):

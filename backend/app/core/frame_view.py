@@ -12,7 +12,7 @@ EXTRA = {
     'wlan.rsn.akms.type':'FT_UINT8', 'wlan.rsn.pcs.type':'FT_UINT8',
     **{'wlan.'+k:'FT_ETHER' for k in ('sa','da','ta','ra','bssid')},
 }
-FIELDS = ('frame.time_epoch','frame.len','wlan.fc.type','wlan.fc.subtype','wlan.fc','wlan.fc.ds',
+FIELDS = ('frame.time_epoch','frame.len','frame.cap_len','wlan.fc.type','wlan.fc.subtype','wlan.fc','wlan.fc.ds',
           'wlan.fc.tods','wlan.fc.fromds','wlan.fc.retry','wlan.fc.protected','wlan.seq','wlan.frag',
           'wlan.sa','wlan.da','wlan.ta','wlan.ra','wlan.bssid','wlan.ssid','wlan.ds.current_channel',
           'wlan_radio.channel','radiotap.channel.freq','radiotap.dbm_antsignal','wlan.fixed.beacon',

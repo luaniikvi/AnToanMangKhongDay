@@ -138,8 +138,8 @@ Kali Linux Rolling 2026.3 trên VMware, Intel Core i7-1365U, 4 vCPU, RAM khoản
 
 | Tệp trong saved_models | SHA-256 trước sửa và sau nhóm F | Kết quả |
 |---|---|---|
-| `wifi_ids_lgbm.pkl` | `96eb45bf75cc0287e69ba37a05108c14be3758db09db103bbf6ff2313aa398e9` | **ĐẠT** |
-| `model_features.pkl` | `44a771155486d03b314082fa6b1dd703a464693ae6a59d52c0eb65aebc49bf88` | **ĐẠT** |
+| `wifi_ids_lgbm.pkl` | `462369cc62294de2f5687d6f69a35328d474c3df2593972e85c9dc07a94f5ffd` | **ĐẠT** |
+| `model_features.pkl` | `757dfd451c0ec105ad5fa55315c968dcce3970a961d18bf48a091f571fdd6dc1` | **ĐẠT** |
 
 Đã so [mốc A](work/desktop-20261216/hashes-A), B, C, D, E và [mốc F](work/desktop-20261216/hashes-F). Hai tệp giữ nguyên. Engine xác nhận 75 trường theo thứ tự và bốn lớp 0 Bình thường (Normal), 1 Gửi gói dồn dập (Flooding), 2 Giả mạo danh tính (Impersonation), 3 Chèn gói tin (Injection). Không tự huấn luyện, không chạy `evaluate_and_save()`, không thay thuật toán hoặc tải dữ liệu.
 

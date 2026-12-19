@@ -8,7 +8,7 @@ Một phiên giữ nguyên thứ tự khung nguồn. TShark được gọi với
 |---|---|---|
 | Tự nhận diện | PCAP, PCAPNG, kể cả nhiều interface | Kết hợp khi có cả khung Wi-Fi hợp lệ và dữ liệu mạng đọc được. |
 | Chỉ phân tích mạng | Ethernet, Wi-Fi Managed, máy ảo hoặc bản ghi có IP | Gói, luồng, DNS, ARP và cảnh báo mạng. Không gửi gói IP tới AWID. |
-| Chỉ Wi-Fi | Khung IEEE 802.11 hoặc Radiotap tương thích | Phân tích khung gốc bằng 75 đặc trưng AWID. Management và Control có thể không có IP. |
+| Chỉ Wi-Fi | Khung IEEE 802.11 hoặc Radiotap tương thích | Phân tích khung gốc bằng 67 đặc trưng AWID. Management và Control có thể không có IP. |
 
 `frame.number` là số gói trong nguồn. `time_epoch` giữ chuỗi thời gian gốc để đối chiếu với Wireshark. `timestamp` tính bằng giây kể từ Unix epoch và được dùng cho phép tính. `length` lấy từ `frame.len`, còn `capture_length` từ `frame.cap_len`. Khi gói bị cắt, thống kê byte vẫn dựa vào độ dài gốc được ghi trong capture. Trường thiếu để trống. Khung được TShark đánh dấu lỗi vẫn góp vào số đếm mạng và `malformed` nhưng bị loại khỏi bộ gom luồng và quy tắc.
 

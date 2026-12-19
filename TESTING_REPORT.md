@@ -53,14 +53,14 @@ Bản trước đợt nâng cấp này có 124 ca đạt trong 84,282 giây. B�
 | Yêu cầu | Trạng thái | Kết quả kiểm thử | Vấn đề còn tồn tại |
 |---|---|---|---|
 | AWID 2 có hoặc không tiêu đề | ✅ | Bốn kết hợp 154/155 cột, giữ dòng dữ liệu đầu tiên. Cặp tên trùng chuẩn 150/153 hợp lệ. Đổi vị trí, thêm hậu tố hoặc thiếu bằng chứng ở hai dòng đầu bị từ chối. | Tệp không tiêu đề quá ngắn cần tiêu đề chuẩn. |
-| CSV 75/76 và cột phụ | ✅ | Sắp lại tên theo artifact, nhận `class` giữa bảng, liệt kê cột phụ, từ chối thiếu tên, trùng tên, xung đột và thiếu tiêu đề. Hai hướng truyền gợi ý cũ sai bằng API vẫn tự nhận diện được. | Phải giữ chính xác tên kỹ thuật. |
+| CSV 67/68 và cột phụ | ✅ | Sắp lại tên theo artifact, nhận `class` giữa bảng, liệt kê cột phụ, từ chối thiếu tên, trùng tên, xung đột và thiếu tiêu đề. Hai hướng truyền gợi ý cũ sai bằng API vẫn tự nhận diện được. | Phải giữ chính xác tên kỹ thuật. |
 | CSV TShark | ✅ | Xuất trường kỹ thuật từ Radiotap bằng TShark thật và đối chiếu với phân tích PCAP. Thử ánh xạ một phần, cờ, bit, nhiều RSSI, dòng 2 tham chiếu khung 5. Bảng bảy cột Wireshark bị chặn. | Chỉ chấp nhận trường và cách biểu diễn đã biết. |
-| Kiểu dữ liệu và thiếu thông tin | ✅ | Thử ô trống, `?`, 0, 1/75, 0/75, Boolean, hex, tràn float32, RSSI sai, độ dài thu vượt độ dài khung, UTF-8 lỗi và nhãn lạ. So bộ đệm float32 với bộ tiền xử lý cũ qua nhiều lô. | Điểm lớp chưa hiệu chỉnh. |
+| Kiểu dữ liệu và thiếu thông tin | ✅ | Thử ô trống, `?`, 0, 1/67, 0/67, Boolean, hex, tràn float32, RSSI sai, độ dài thu vượt độ dài khung, UTF-8 lỗi và nhãn lạ. So bộ đệm float32 với bộ tiền xử lý cũ qua nhiều lô. | Điểm lớp chưa hiệu chỉnh. |
 | Tệp và công cụ | ✅ | Kiểm tra tên viết hoa, đuôi kép, ZIP, CAP và định dạng ngoài danh sách. Thử sai chữ ký hai chiều, PCAP bị cắt, nhị phân giả CSV, 105, 127, Ethernet và PCAPNG nhiều interface. | TShark 4.6.6 chạy thật. Thiếu công cụ được thử bằng đường dẫn không tồn tại. Lỗi phiên bản và trường dùng mô phỏng bước kiểm tra công cụ. |
-| Xem trước không sinh dữ liệu nghiệp vụ | ✅ | So Dashboard trước và sau. Kiểm tra số phiên, phát hiện, cảnh báo, báo cáo, hàng đợi và chặn gọi hàm dự đoán. Bảng hiển thị đúng thứ tự 75 tên. Từ chối bản sao thay đổi cùng kích thước, mã hết hạn và mã dùng lại. | Chất lượng tối đa 128 bản ghi đầu. Lỗi ở sau vẫn có thể làm phiên thất bại. |
+| Xem trước không sinh dữ liệu nghiệp vụ | ✅ | So Dashboard trước và sau. Kiểm tra số phiên, phát hiện, cảnh báo, báo cáo, hàng đợi và chặn gọi hàm dự đoán. Bảng hiển thị đúng thứ tự 67 tên. Từ chối bản sao thay đổi cùng kích thước, mã hết hạn và mã dùng lại. | Chất lượng tối đa 128 bản ghi đầu. Lỗi ở sau vẫn có thể làm phiên thất bại. |
 | Hủy và khôi phục | ✅ | Hủy HTTP lúc tải và lúc kiểm tra, hủy sau khi đã ghi lô đầu, lỗi dòng 522, đổi tệp, khôi phục kho sau gián đoạn. Vector và chi tiết tạm bị loại bỏ, cảnh báo tạm mất hiệu lực. Chạy lại với tệp khác thành công. | Lịch sử có thể lưu trạng thái thất bại hoặc đã hủy của công việc đã bắt đầu. |
 | Độ chính xác và cảnh báo | ✅ | Đổi hoặc bỏ nhãn, đảo cột, giữ nguyên vector, điểm và số sự kiện. Kiểm tra mẫu số 1/2 và 2/3, không có nhãn, có nhãn nhưng không mẫu hợp lệ, ma trận và FP/FN. | Các phép thử nhãn kiểm tra cách tính, không đo năng lực thực địa. |
-| Web | ✅ | Chromium thật, chọn nhiều tệp, kéo thả, thay nguồn, tệp trên 32 MiB, hủy, đổi trang, hộp 75 dòng, bốn lớp, hai giao diện sáng tối, chín mục điều hướng và vòng nhập lại. Kiểm tra bố cục ở 390 và 1024 px. | Bộ lọc chọn tệp do trình duyệt và hệ điều hành quyết định. |
+| Web | ✅ | Chromium thật, chọn nhiều tệp, kéo thả, thay nguồn, tệp trên 32 MiB, hủy, đổi trang, hộp 67 dòng, bốn lớp, hai giao diện sáng tối, chín mục điều hướng và vòng nhập lại. Kiểm tra bố cục ở 390 và 1024 px. | Bộ lọc chọn tệp do trình duyệt và hệ điều hành quyết định. |
 | Desktop | ✅ | Qt offscreen và API thật. Hộp chọn, kéo thả, lỗi đuôi, thay nguồn, bảng đặc trưng, dự đoán, phân trang và xuất nhập lại. Hủy khi đã tải 1.835.008 byte của tệp 268 MB, lúc chờ TShark và sau xem trước. Cả ba không còn bản tạm hoặc phiên mới. Kiểm tra bố cục ở 1024 và 1360 px. | Chưa thử cửa sổ Windows và các mức DPI khác nhau trên thiết bị thật. |
 | Live, Replay, lịch sử, báo cáo, khóa phiên | ✅ | Hai luồng byte Dumpcap ngoại tuyến tạo đúng hai phiên Live và hai bản ghi khi yêu cầu lưu, không sinh Offline. Replay, TreeSHAP, xóa, PDF/CSV/XLSX đều chạy lại. Cùng fixture CCMP, tải trực tiếp và xem trước rồi bắt đầu bằng TK cho cùng dự đoán Wi-Fi. | Phép thử Live thay nguồn phần cứng. Khóa phiên giới hạn ở Linux. |
 | CSV lớn, cấu hình và hạn mức | ✅ | Thử giới hạn 1 MiB qua Content-Length và luồng không khai báo dung lượng. Capture vẫn 64 MiB. Thử CSV 268 MB qua FastAPI, LightGBM và SQLite, xem số đo dưới đây. | Khả năng nén vector và tải máy quyết định dung lượng và thời gian thực tế. |
@@ -73,7 +73,7 @@ Chạy mã trước nâng cấp từ bản sao cục bộ và mã sau nâng cấ
 
 | Nguồn | Mẫu Wi-Fi | Phân loại ở cả hai lần | Sự kiện | So sánh |
 |---|---:|---|---:|---|
-| CSV 75 đặc trưng có sẵn trong máy | 444 | 444 Normal | 0 | Khớp |
+| CSV 67 đặc trưng có sẵn trong máy | 444 | 444 Normal | 0 | Khớp |
 | CSV kiểm thử cửa sổ cảnh báo | 12 | 10 Flooding, 1 Normal, 1 thiếu dữ liệu | 1 | Khớp lớp, mức trung bình, thành viên dòng 2–11 |
 | IEEE 802.11 thuần | 1 | 1 Normal | 0 | Khớp |
 | Radiotap | 1 | 1 Flooding | 0 | Khớp |
@@ -85,12 +85,12 @@ Kết quả Radiotap là đầu ra mô hình trên fixture. Không có căn cứ
 
 | Thành phần giữ nguyên | SHA-256 |
 |---|---|
-| `wifi_ids_lgbm.pkl` | `96eb45bf75cc0287e69ba37a05108c14be3758db09db103bbf6ff2313aa398e9` |
-| `model_features.pkl` | `44a771155486d03b314082fa6b1dd703a464693ae6a59d52c0eb65aebc49bf88` |
-| Thứ tự 75 tên đầu vào | `9b7a6141bf5627411f1c340374db87f79383697e7804a9e7c6ebc640f77a7fc9` |
-| `awid2_schema.json` | `0249a640f29339e614e611ece370ca4bb3901d5a3756343101d8d9a53ca275c3` |
+| `wifi_ids_lgbm.pkl` | `462369cc62294de2f5687d6f69a35328d474c3df2593972e85c9dc07a94f5ffd` |
+| `model_features.pkl` | `757dfd451c0ec105ad5fa55315c968dcce3970a961d18bf48a091f571fdd6dc1` |
+| Thứ tự 67 tên đầu vào | `cfb239b253f54dac412d38adaa9865cbfc6e4a559b098c24006236fd264806c6` |
+| `awid2_schema.json` | `2a87f10d908e2b903f561ba3dc90f4836741b1b0f492f57cc40ea3c1d969fb49` |
 
-Ngưỡng mặc định khi thử gồm tối thiểu 1 giá trị, điểm thấp dưới 0,60 và chính sách Wi-Fi `wifi-triage-v1` dùng mức điểm 0,80, độ phủ 0,20 và ít nhất 3 mẫu. CSV dùng cửa sổ 100 dòng, khoảng cách 300 dòng. Capture dùng 10 giây và 30 giây. Không sửa ngưỡng để khớp kết quả.
+Ngưỡng mặc định khi thử gồm tối thiểu 1 giá trị, điểm thấp dưới 0,60 và chính sách Wi-Fi `wifi-triage-v2` dùng mức điểm 0,80, độ phủ 0,20 và ít nhất 3 mẫu. CSV dùng cửa sổ 100 dòng, khoảng cách 300 dòng. Capture dùng 10 giây và 30 giây. Không sửa ngưỡng để khớp kết quả.
 
 ### Dung lượng, gián đoạn và chạy lại
 
@@ -115,10 +115,10 @@ Hai lượt đầu bị ngắt bởi tín hiệu kết thúc tiến trình. Th�
 
 | Yêu cầu | Trạng thái | Kết quả kiểm thử | Vấn đề còn tồn tại |
 |---|---|---|---|
-| Giữ AWID 2, mapping, thứ tự, 4 lớp và 75 đầu vào | ✅ | Nạp LightGBM thật. Kiểm tra schema, giá trị thiếu, trường lặp, Radiotap, đầu vào thô và có header. SHA-256 hai artifact không đổi. | Phạm vi học của AWID 2 vẫn giữ nguyên. |
+| Giữ AWID 2, mapping, thứ tự, 4 lớp và 67 đầu vào | ✅ | Nạp LightGBM thật. Kiểm tra schema, giá trị thiếu, trường lặp, Radiotap, đầu vào thô và có header. SHA-256 hai artifact không đổi. | Phạm vi học của AWID 2 vẫn giữ nguyên. |
 | Phân tích PCAP → CSV → tiền xử lý → AI | ✅ | PCAP raw 1 và 4 khung, Radiotap 1 khung, PCAPNG 8 gói gồm 1 mẫu AWID. Từng vector, vị trí NaN, nhãn, trạng thái, số đặc trưng, điểm và 4 điểm lớp trùng nhau. Xuất lần hai giống từng byte. | Giữ cùng mô hình và ngưỡng. Chỉ đối chiếu hàng Wi-Fi. |
-| CSV AWID 154/155 cột và CSV có tên đặc trưng | ✅ | Nhập 205 hàng có nhãn, dữ liệu hex và giá trị thiếu. Chạy 517 hàng qua hai lô khi lịch sử chỉ giữ 2 dòng. Tính và so sánh lại cả 517 bộ điểm. | CSV dữ liệu 75 cột không mang nhãn chuẩn, địa chỉ, thời gian nguồn hoặc quan hệ DNS. |
-| Hai loại CSV, bảo toàn kiểu số và đơn vị | ✅ | Đúng thứ tự header artifact, UTF-8, CRLF, dấu phẩy, `?`, số float32 tối đa 9 chữ số có nghĩa. Kiểm tra thêm ma trận 201 × 75. CSV báo cáo BOM bị bộ nhập AI từ chối. | Phần mềm bảng tính có thể tự sửa số khi lưu lại. |
+| CSV AWID 154/155 cột và CSV có tên đặc trưng | ✅ | Nhập 205 hàng có nhãn, dữ liệu hex và giá trị thiếu. Chạy 517 hàng qua hai lô khi lịch sử chỉ giữ 2 dòng. Tính và so sánh lại cả 517 bộ điểm. | CSV dữ liệu 67 cột không mang nhãn chuẩn, địa chỉ, thời gian nguồn hoặc quan hệ DNS. |
+| Hai loại CSV, bảo toàn kiểu số và đơn vị | ✅ | Đúng thứ tự header artifact, UTF-8, CRLF, dấu phẩy, `?`, số float32 tối đa 9 chữ số có nghĩa. Kiểm tra thêm ma trận 201 × 67. CSV báo cáo BOM bị bộ nhập AI từ chối. | Phần mềm bảng tính có thể tự sửa số khi lưu lại. |
 | Từ chối CSV không đủ hoặc không thể nhập lại | ✅ | Sai checksum, thiếu vector hoặc phiên Ethernet trả 409. Vượt trần nhập lại trả 413. Không còn tệp dở dang. Xuất lại được sau khởi động lại. | Phiên trước migration cần tệp nguồn. Mặc định CSV tối đa 32 MiB. |
 | Đối chiếu độc lập cặp PCAP/CSV AWID của nhà phát hành | ❌ | Không tìm thấy cặp dữ liệu chuẩn có thể đối chiếu từng khung. | Luồng nhập lại kiểm tra tính nhất quán trong ứng dụng, chưa xác nhận độc lập toàn bộ mapping. |
 | Tự nhận diện, Chỉ Wi-Fi, Chỉ mạng, kết hợp | ✅ | Đọc Ethernet, IEEE 802.11, Radiotap, PCAPNG hai interface. Ethernet bị từ chối ở Chỉ Wi-Fi, hỗn hợp ở Chỉ mạng không có hàng AWID. Beacon hợp lệ không cần IP. | Chế độ raw vẫn yêu cầu trường AWID hợp lệ. |
@@ -138,7 +138,7 @@ Hai lượt đầu bị ngắt bởi tín hiệu kết thúc tiến trình. Th�
 | Hybrid Detection và bằng chứng nhiều tầng | ✅ | Replay hỗn hợp tạo sự kiện rule và thống kê, gom nhóm trong phiên. Kiểm thử Wi-Fi/Rule trùng MAC, khác interface, VLAN hoặc quá 30 giây. Không hợp nhất điểm. | Chưa xác minh phát hiện ba nguồn đồng thời trên mạng thật. |
 | Bảo mật Wi-Fi, Personal/Enterprise, AKM, cipher, PMF | ✅ | Beacon thật từ fixture có PSK, CCMP-128 và PMF tùy chọn. Thử thêm Open, dấu hiệu WEP, WPA/TKIP, WPA2, SAE, chuyển tiếp, OWE, GCMP và 802.1X trên trường kiểm thử. | Thông tin quảng bá chưa xác nhận bộ mã đã thương lượng. |
 | TK Linux, phạm vi AP–thiết bị và không lộ khóa | ✅ | Dùng khóa ngẫu nhiên trong bộ nhớ cho fixture CCMP. Kiểm tra profile 0700, memfd 0600, mã dùng một lần, hết hạn, lỗi nhập và không thấy khóa hay mã trong SQLite, summary, CSV. | Không bảo đảm xóa mọi bản sao trong bộ nhớ trình duyệt, Python, swap hoặc crash dump. |
-| Độ phủ giải mã, DPI, thiếu dữ liệu, khóa sai, TLS | ✅ | Đúng TK đọc thêm 2/2 khung bảo vệ thuộc phạm vi, nhận DNS và TLS. Trạm khác bị loại khỏi lượt có khóa. Sai hoặc thiếu TK không tạo truy vấn mới. Ma trận AWID 4 × 75 không đổi. Không trích nội dung TLS. | Kiểm thử CCMP tạo ngoại tuyến, không phải phiên vô tuyến thực địa. |
+| Độ phủ giải mã, DPI, thiếu dữ liệu, khóa sai, TLS | ✅ | Đúng TK đọc thêm 2/2 khung bảo vệ thuộc phạm vi, nhận DNS và TLS. Trạm khác bị loại khỏi lượt có khóa. Sai hoặc thiếu TK không tạo truy vấn mới. Ma trận AWID 4 × 67 không đổi. Không trích nội dung TLS. | Kiểm thử CCMP tạo ngoại tuyến, không phải phiên vô tuyến thực địa. |
 | WPA2/WPA3 và khả năng dùng khóa trên thiết bị thật | ⚠️ | Từ chối kiểu mật khẩu, có ca SAE và kiểm tra không có dữ liệu. | Cần capture và TK đã cấp quyền của thiết bị thật. Không hỗ trợ giải mã WPA3 chỉ bằng mật khẩu. |
 | TK tạm trên Windows | ❌ | Cơ chế hiện tại yêu cầu Linux, memfd và /proc. Trên nền tảng khác API từ chối. | Chưa có kênh cấp khóa riêng tương đương đã kiểm chứng trên Windows. |
 | Network AI training, inference, đánh giá, checksum và TreeSHAP | ✅ | Huấn luyện mô hình thử trong thư mục tạm. Thử chia nhóm, tránh trùng, thiếu/sai dữ liệu, lớp và schema, kiểm tra artifact, suy luận, đóng góp và sửa đổi tệp. | Chỉ kiểm tra quy trình. Không dùng chỉ số của fixture làm chất lượng mô hình. |

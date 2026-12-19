@@ -17,3 +17,8 @@ reportlab>=4.5,<5
 XlsxWriter>=3.2,<4
 # Native SOC desktop; Essentials excludes Qt WebEngine and the large Addons bundle.
 PySide6-Essentials>=6.12,<6.13
+# Training only: plots for confusion matrix and feature importance.
+matplotlib>=3.9,<4
+seaborn>=0.13,<1
+# Test suite.
+pytest>=8,<10

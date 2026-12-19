@@ -7,7 +7,7 @@ from numbers import Real
 from pathlib import Path
 
 MIB = 1024 * 1024
-MODEL_FEATURE_COUNT = 75
+MODEL_FEATURE_COUNT = 67
 AWID_FIELD_COUNT = 154
 AWID_WIDTHS = (AWID_FIELD_COUNT, AWID_FIELD_COUNT + 1)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]

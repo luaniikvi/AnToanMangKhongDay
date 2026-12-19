@@ -91,6 +91,28 @@ FRIENDLY = {
     "arp.opcode": ("ARP opcode", "payload"),
 }
 
+DERIVED_GLOSSARY = {
+    "d_ta_mcast": "Địa chỉ phát là multicast",
+    "d_ta_local": "Địa chỉ phát được gán cục bộ (MAC ảo hoặc giả)",
+    "d_ra_mcast": "Địa chỉ nhận là multicast",
+    "d_ra_local": "Địa chỉ nhận được gán cục bộ",
+    "d_da_mcast": "Địa chỉ đích là multicast",
+    "d_sa_local": "Địa chỉ nguồn được gán cục bộ",
+    "d_ta_eq_bssid": "Khung phát từ chính BSSID của AP",
+    "d_sa_eq_ta": "Địa chỉ nguồn trùng địa chỉ phát",
+}
+
+DERIVED_FRIENDLY = {
+    "d_ta_mcast": ("Địa chỉ phát multicast", "identity"),
+    "d_ta_local": ("Địa chỉ phát cục bộ", "identity"),
+    "d_ra_mcast": ("Địa chỉ nhận multicast", "identity"),
+    "d_ra_local": ("Địa chỉ nhận cục bộ", "identity"),
+    "d_da_mcast": ("Địa chỉ đích multicast", "identity"),
+    "d_sa_local": ("Địa chỉ nguồn cục bộ", "identity"),
+    "d_ta_eq_bssid": ("Phát từ chính AP", "identity"),
+    "d_sa_eq_ta": ("Nguồn trùng địa chỉ phát", "identity"),
+}
+
 FAMILY_LABELS = {
     "frame": "Khung / đóng gói",
     "timing": "Thời gian",
@@ -101,6 +123,7 @@ FAMILY_LABELS = {
     "qos": "Chất lượng dịch vụ",
     "payload": "Payload mạng trên",
     "other": "Khác",
+    "identity": "Định danh khung",
 }
 
 
@@ -110,7 +133,7 @@ def _descriptions(schema):
     result = []
     for field in feature_mapping(schema):
         name = field["awid_field"]
-        label, family = FRIENDLY.get(name, (name, "other"))
+        label, family = FRIENDLY.get(name) or DERIVED_FRIENDLY.get(name, (name, "other"))
         result.append(
             {
                 "feature": field["feature"],
@@ -318,7 +341,7 @@ def explain_row(booster, schema, classes, threads, vector, scores):
             "name": m["feature"],
             "field": m["awid_field"],
             "tshark": m["tshark_field"],
-            "meaning": GLOSSARY[m["awid_field"]],
+            "meaning": GLOSSARY.get(m["awid_field"]) or DERIVED_GLOSSARY.get(m["awid_field"], m["awid_field"]),
             "value": None if np.isnan(v) else float(v),
         }
         for m, v in zip(feature_mapping(schema), values)

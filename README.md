@@ -2,7 +2,7 @@
 
 Công cụ giám sát thụ động cho đồ án An toàn mạng không dây và di động. Giao diện PySide6 và web dùng chung FastAPI, SQLite và bộ phân tích. Chỉ sử dụng với dữ liệu, mạng và thiết bị được cấp quyền.
 
-- **Wi-Fi** đọc khung IEEE 802.11 và Radiotap bằng TShark. LightGBM AWID 2 giữ nguyên 75 đặc trưng và bốn lớp. Có thể xem đóng góp TreeSHAP, thông tin quảng bá bảo mật và phạm vi đọc được.
+- **Wi-Fi** đọc khung IEEE 802.11 và Radiotap bằng TShark. LightGBM AWID 2 dùng 67 đặc trưng (59 của AWID + 8 dẫn xuất từ địa chỉ MAC) và bốn lớp. Có thể xem đóng góp TreeSHAP, thông tin quảng bá bảo mật và phạm vi đọc được.
 - **Mạng** phân tích Ethernet, IPv4, IPv6, TCP, UDP, ICMP, ARP, DNS, luồng hai chiều, thiết bị gửi và liên kết quan sát được. 13 quy tắc vẫn chạy khi Network AI ở trạng thái `untrained`.
 - **Tự nhận diện** kết hợp hai nhánh khi có đủ dữ liệu. Frame quản lý không cần IP. Dữ liệu IP không được chuyển vào AWID. Mã hóa ứng dụng vẫn giới hạn khả năng quan sát sau khi giải mã Wi-Fi.
 
@@ -12,7 +12,7 @@ Trên desktop, bắt đầu ở **Tổng quan**. Bấm **AI đánh dấu** để
 
 Trên Windows dùng `start.bat`. Trên Kali dùng `.venv/bin/python -B scripts/desktop.py` hoặc `.venv/bin/python -B scripts/serve.py --open-browser`. Chỉ chạy một dịch vụ cho mỗi thư mục dữ liệu. Xem [cài đặt](HUONG_DAN_CHAY.md) và [kịch bản trình diễn ngoại tuyến](DEMO_GUIDE.md).
 
-Mở **Phân tích tệp**, chọn hoặc kéo thả CSV, PCAP hay PCAPNG. Xem **Kiểm tra tương thích** và **Bảng đặc trưng** rồi bấm **Bắt đầu phân tích**. Ứng dụng tự nhận diện CSV và sắp đúng 75 đầu vào. Xem [quy tắc nhập và giới hạn](FILE_ANALYSIS.md). Chọn phiên trong **Lưu lượng mạng** để tra gói, luồng, DNS, ARP, thiết bị, liên kết, cảnh báo và nhóm sự kiện. Mở **Bảo mật Wi-Fi** để xem SSID, BSSID, AKM, cipher, PMF và khuyến nghị. Chỉ dùng khóa TK hợp lệ của đúng cặp AP và thiết bị thử nghiệm cho một tệp ngoại tuyến trên Linux.
+Mở **Phân tích tệp**, chọn hoặc kéo thả CSV, PCAP hay PCAPNG. Xem **Kiểm tra tương thích** và **Bảng đặc trưng** rồi bấm **Bắt đầu phân tích**. Ứng dụng tự nhận diện CSV và sắp đúng 67 đầu vào. Xem [quy tắc nhập và giới hạn](FILE_ANALYSIS.md). Chọn phiên trong **Lưu lượng mạng** để tra gói, luồng, DNS, ARP, thiết bị, liên kết, cảnh báo và nhóm sự kiện. Mở **Bảo mật Wi-Fi** để xem SSID, BSSID, AKM, cipher, PMF và khuyến nghị. Chỉ dùng khóa TK hợp lệ của đúng cặp AP và thiết bị thử nghiệm cho một tệp ngoại tuyến trên Linux.
 
 Trong **Lịch sử dự đoán** và **Cảnh báo**, ô tìm kiếm đầu trang áp dụng cho toàn bộ kết quả còn lưu. Chọn nguồn, nhãn hoặc trạng thái để lọc ngay. Mở **Thời gian và lọc trong trang** để giới hạn ngày giờ. Nhấn **Ctrl+F** để tìm riêng trong các dòng đã tải. Khi thu gọn, dòng **Lọc thêm · đang dùng** cho biết vẫn có điều kiện bổ sung.
 
@@ -22,7 +22,7 @@ Trong **Lịch sử dự đoán** và **Cảnh báo**, ô tìm kiếm đầu tra
 
 | Định dạng trong Báo cáo | Nội dung | Cách dùng |
 |---|---|---|
-| **CSV dữ liệu phân tích** | Đúng 75 tên kỹ thuật theo thứ tự trong `model_features.pkl`. UTF-8, dấu phẩy, CRLF, dấu chấm thập phân, tối đa 9 chữ số có nghĩa cho float32, `?` cho giá trị thiếu. | Tải tệp có `AWID75` trong tên rồi mở trực tiếp trong **Phân tích tệp**. Giữ nguyên mô hình và ngưỡng để đối chiếu. |
+| **CSV dữ liệu phân tích** | Đúng 67 tên kỹ thuật theo thứ tự trong `model_features.pkl`. UTF-8, dấu phẩy, CRLF, dấu chấm thập phân, tối đa 9 chữ số có nghĩa cho float32, `?` cho giá trị thiếu. | Tải tệp có `AWID67` trong tên rồi mở trực tiếp trong **Phân tích tệp**. Giữ nguyên mô hình và ngưỡng để đối chiếu. |
 | **CSV báo cáo** | UTF-8 BOM, tiêu đề dễ đọc, nhóm thống kê, chi tiết hoặc cảnh báo. Có bảo vệ công thức bảng tính. | Xem bằng Excel hoặc công cụ thống kê. Ứng dụng từ chối khi dùng làm đầu vào AI. |
 
 CSV dữ liệu lấy vector thực sự đã đưa vào mô hình, theo thứ tự khung Wi-Fi hợp lệ. Tệp không chứa nhãn chuẩn, dự đoán, payload hay các cột IP bổ sung. Nhập lại cho phép tái lập phân loại AWID. Để phân tích lại DNS, thời gian, cảnh báo theo cửa sổ thời gian hoặc nguồn gói, cần bản capture gốc. Phiên chỉ có Ethernet/IP hoặc lịch sử cũ thiếu vector không thể xuất CSV này. Khi vượt giới hạn tải CSV, ứng dụng từ chối và hủy tệp tạm.
@@ -107,7 +107,7 @@ Polkit xác thực riêng thao tác đổi chế độ. Nút chỉ tác động 
 ## Sử dụng và demo
 
 1. Kiểm tra mô hình Wi-Fi và trạng thái riêng của Network AI ở trang **Mô hình AI**. Thông tin huấn luyện AWID đi kèm là kết quả lịch sử.
-2. CSV có thể là AWID 2 với 154/155 cột, 75 đặc trưng có tiêu đề hoặc trường kỹ thuật TShark 802.11 đã xác minh. Cột `class` dùng riêng cho đánh giá. Bảng tóm tắt Wireshark thiếu trường kỹ thuật sẽ bị từ chối.
+2. CSV có thể là AWID 2 với 154/155 cột, 67 đặc trưng có tiêu đề hoặc trường kỹ thuật TShark 802.11 đã xác minh. Cột `class` dùng riêng cho đánh giá. Bảng tóm tắt Wireshark thiếu trường kỹ thuật sẽ bị từ chối.
 3. TShark đối chiếu các trường khả dụng trước khi đọc PCAP/PCAPNG. Với AWID cần dòng phiên bản tương thích và đúng kiểu dữ liệu. Có thể chỉ định đường dẫn qua `start.bat --tshark "C:\Program Files\Wireshark\tshark.exe"`.
 4. Replay đọc bản ghi theo thời gian nguồn. CSV chỉ phân tích ngoại tuyến. Live trong chế độ mạng dùng Dumpcap trên interface được phép, không yêu cầu Monitor. Live raw 802.11 cần driver, adapter và BSSID tương thích. Trên Windows cần Npcap để thu trực tiếp.
 5. Tại **Báo cáo**, chọn PDF phân tích, Excel, CSV báo cáo hoặc CSV dữ liệu phân tích. Các bảng có giới hạn lưu. Đối chiếu số hàng giữ lại trước khi suy rộng từ mẫu.

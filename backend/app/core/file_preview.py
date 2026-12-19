@@ -127,7 +127,10 @@ def inspect_upload(lease, engine, settings, mode, cancel):
                           single_value_samples=int((counts == 1).sum()),
                           insufficient_samples=int((counts < engine.config.minimum_present_features).sum()))
             if result["single_value_samples"]:
-                result["warnings"].append("Có mẫu chỉ có 1/75 giá trị. Điểm mô hình chưa hiệu chỉnh, cần đối chiếu bằng chứng.")
+                result["warnings"].append(
+                    f"Có mẫu chỉ có 1/{len(schema.names)} giá trị. "
+                    "Điểm mô hình chưa hiệu chỉnh, cần đối chiếu bằng chứng."
+                )
             if result["insufficient_samples"]:
                 result["warnings"].append("Mẫu thiếu toàn bộ đầu vào sẽ được ghi nhận thiếu dữ liệu và không phân loại.")
         if not result["complete_scan"]:

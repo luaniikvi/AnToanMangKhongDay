@@ -8,6 +8,8 @@ import pandas as pd
 from file_manager import parse_float32
 
 from ..config import AWID_WIDTHS
+
+ADDRESS_POSITIONS = {"wlan.ra": 75, "wlan.da": 76, "wlan.ta": 77, "wlan.sa": 78, "wlan.bssid": 79}
 from .errors import InputValidationError
 from .feature_schema import FeatureSchema
 
@@ -47,11 +49,33 @@ def _validated_float32(series: pd.Series, name: str) -> pd.Series:
 
 
 def prepare_raw_awid(frame: pd.DataFrame, schema: FeatureSchema) -> pd.DataFrame:
-    """154 positional features, or 154 plus a label that is never a predictor."""
+    """154 positional features, or 154 plus a label that is never a predictor.
+
+    A schema that also carries derived features arrives already assembled: the
+    caller computed those columns and named them alongside the positional ones,
+    so only the positional part is projected here.
+    """
     require_frame(frame)
+    positional = [(name, index) for name, index in zip(schema.names, schema.column_indices) if index >= 0]
+    derived = [name for name, index in zip(schema.names, schema.column_indices) if index < 0]
+    if derived and set(derived) <= set(frame.columns):
+        columns = [frame.iloc[:, index] if index >= 0 else frame[name].reset_index(drop=True)
+                   for name, index in zip(schema.names, schema.column_indices)]
+        return _convert_columns(pd.concat(columns, axis=1).set_axis(schema.names, axis="columns"), schema)
     if frame.shape[1] not in AWID_WIDTHS:
         raise InputValidationError(f"AWID input needs 154 or 155 columns; received {frame.shape[1]}")
-    return _convert_columns(frame.iloc[:, list(schema.column_indices)], schema)
+    if not derived:
+        return _convert_columns(frame.iloc[:, [index for _, index in positional]], schema)
+    # A raw 154-column AWID record still carries the address columns, so the
+    # derived features are computed here rather than demanded from the caller.
+    from .derived import derive
+
+    inputs = {name: frame.iloc[:, position].reset_index(drop=True)
+              for name, position in ADDRESS_POSITIONS.items() if position < frame.shape[1]}
+    computed = [derive(inputs)[name] for name in derived]
+    base = frame.iloc[:, [index for _, index in positional]].reset_index(drop=True)
+    extra = pd.DataFrame({name: values for name, values in zip(derived, computed)})
+    return _convert_columns(pd.concat([base, extra], axis=1).set_axis(schema.names, axis="columns"), schema)
 
 
 def prepare_named_features(frame: pd.DataFrame, schema: FeatureSchema) -> pd.DataFrame:

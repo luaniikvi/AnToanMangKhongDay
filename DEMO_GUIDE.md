@@ -8,7 +8,7 @@ Dùng kho demo riêng theo [hướng dẫn chạy](HUONG_DAN_CHAY.md). Chuẩn b
 2. **0:30–1:10 · Phân tích tệp.** Chọn **Phân tích tệp mới** và tệp CSV phù hợp hoặc PCAP/PCAPNG đã được phép. Chỉ ra định dạng và nhánh phân tích. Mở **Chi tiết kiểm tra và lưu ý** hoặc **Bảng đặc trưng** khi cần đối chiếu. Bấm **Bắt đầu phân tích**. Nếu chỉ có phiên cũ, dùng **Lịch sử dự đoán → Xem theo phiên** và nói rằng không thể kiểm tra lại nguồn đã mất.
 3. **1:10–2:15 · Đọc một mẫu.** Nêu mã phiên, nguồn, số dòng đã phân loại và số dòng thiếu dữ liệu. Nếu có nhãn, chọn một ô khác 0 trong **Sai số AI** để xem đúng các dòng liên quan. Chọn một dòng có dữ liệu rồi bấm **Giải thích dự đoán** cạnh bảng. Đọc số trường quan sát được và điểm từng lớp. Thanh hai chiều cho thấy đóng góp tăng hoặc giảm điểm thô. Điểm chưa hiệu chỉnh không cho biết xác suất bị xâm nhập. Thiếu nhãn thì nói “Chưa có nhãn gốc để kiểm chứng”.
 4. **2:15–2:50 · Truy lại bằng chứng.** Nhấn Esc. Nếu có dự đoán bất thường, vào **Tổng quan → AI đánh dấu**, mở một dòng còn lưu rồi trở về bằng Esc. So với **Cảnh báo cần xem**, nêu quy tắc gộp và tình trạng bằng chứng. Không tạo sự kiện để minh họa. Nếu chỉ có TCP/IP, thay phần XAI bằng **Lưu lượng mạng**, chọn đúng mã phiên và mở **Gói tin** hoặc **DNS**. Mở **Biểu đồ và thống kê** khi cần so sánh theo thời gian.
-5. **2:50–3:25 · Mô hình AI.** Chỉ ra 75 đầu vào, bốn lớp và phiên bản. Tách hình huấn luyện, đánh giá AWID Test nếu có và đánh giá trên tệp người dùng. Chưa có dữ liệu độc lập thì ghi “Chờ dữ liệu độc lập”. Mô hình TCP/IP có trạng thái riêng.
+5. **2:50–3:25 · Mô hình AI.** Chỉ ra 67 đầu vào, bốn lớp và phiên bản. Tách hình huấn luyện, đánh giá AWID Test nếu có và đánh giá trên tệp người dùng. Chưa có dữ liệu độc lập thì ghi “Chờ dữ liệu độc lập”. Mô hình TCP/IP có trạng thái riêng.
 6. **3:25–4:15 · Báo cáo.** Mở lại mẫu đã chọn và bấm **Đưa mẫu vào báo cáo** nếu còn TreeSHAP. Hoặc vào **Báo cáo** và chọn đúng mã phiên. Kiểm tra nguồn, thời gian, phạm vi lưu, ví dụ được chọn và tùy chọn ẩn định danh. Chọn **Tóm tắt AI** hoặc **Tóm tắt mạng**, chọn PDF rồi **Tạo báo cáo**. Chọn dòng vừa tạo, **Lưu tệp về máy** với tên mới, mở trang đầu và đối chiếu mã phiên. Nếu thiếu phông PDF, dùng CSV báo cáo.
 
 ## Phụ lục kiểm thử riêng
@@ -32,7 +32,7 @@ tshark -v
 python -m unittest tests.test_network_core tests.test_network_parity tests.test_wifi_audit -v
 ```
 
-Trên desktop, mở **Phân tích tệp** (trên web là **Phân tích file**), chọn các tệp vừa tạo và giữ **Tự nhận diện**. Mở bảng 75 đặc trưng. Chỉ ra rằng Ethernet không đi vào AWID và khung 802.11 thuần thiếu Radiotap. Lúc này **Lịch sử** chưa thêm phiên nào. Bấm **Bắt đầu phân tích**. Theo dõi từng phiên đến khi hoàn tất. Thêm tiền tố “Kiểm thử” vào tên phiên để nhận diện khi dọn dẹp.
+Trên desktop, mở **Phân tích tệp** (trên web là **Phân tích file**), chọn các tệp vừa tạo và giữ **Tự nhận diện**. Mở bảng 67 đặc trưng. Chỉ ra rằng Ethernet không đi vào AWID và khung 802.11 thuần thiếu Radiotap. Lúc này **Lịch sử** chưa thêm phiên nào. Bấm **Bắt đầu phân tích**. Theo dõi từng phiên đến khi hoàn tất. Thêm tiền tố “Kiểm thử” vào tên phiên để nhận diện khi dọn dẹp.
 
 ## 2. Từ gói đến luồng và DNS
 
@@ -79,7 +79,7 @@ python -m unittest tests.test_network_ai -v
 
 Các ca kiểm tra dùng quan sát ngoại tuyến cho xung đột ARP, thay đổi gateway, bắt tay TCP đủ và thiếu, truy vấn DNS trùng ID, phản hồi mâu thuẫn, nhãn bất thường và trường hợp CDN hợp lệ. Đọc [DETECTION_RULES.md](DETECTION_RULES.md) để đối chiếu các điều kiện. Nếu có capture được phép chứa dấu hiệu, mở **Cảnh báo**, lọc nhóm, nguồn và thời gian. Đối chiếu mã gói, ngưỡng, lý do có thể nhầm và đề xuất. Mở nhóm sự kiện nếu có nhiều dấu hiệu liên quan. Không dựng tấn công để tạo cảnh báo.
 
-Ở trang mô hình, phân biệt 75 đặc trưng AWID với lược đồ luồng mạng. Nếu Network AI chưa sẵn sàng, bảng dự đoán mạng phải trống. Khi có mô hình hợp lệ, mở dự đoán luồng đã đóng, đối chiếu phiên bản và đóng góp đặc trưng theo [AI_MODEL_GUIDE.md](AI_MODEL_GUIDE.md). Với CSV AWID có nhãn gốc, chỉ so sánh trên các hàng được dự đoán. Điểm trên CSV tự chọn không đại diện cho một tập đánh giá độc lập.
+Ở trang mô hình, phân biệt 67 đặc trưng AWID với lược đồ luồng mạng. Nếu Network AI chưa sẵn sàng, bảng dự đoán mạng phải trống. Khi có mô hình hợp lệ, mở dự đoán luồng đã đóng, đối chiếu phiên bản và đóng góp đặc trưng theo [AI_MODEL_GUIDE.md](AI_MODEL_GUIDE.md). Với CSV AWID có nhãn gốc, chỉ so sánh trên các hàng được dự đoán. Điểm trên CSV tự chọn không đại diện cho một tập đánh giá độc lập.
 
 ## 5. Phát lại, lưu kết quả và dọn dẹp
 
@@ -91,8 +91,8 @@ Các ca kiểm tra dùng quan sát ngoại tuyến cho xung đột ARP, thay đ�
 ## 6. Kiểm chứng CSV khép kín trước khi bảo vệ
 
 1. Tách dữ liệu demo bằng `--runtime-dir work/demo-runtime`. Mở **Phân tích tệp** với `radiotap.pcap` hoặc capture Wi-Fi được phép. Ghi số mẫu Wi-Fi, số mẫu đủ dữ liệu, nhãn, trạng thái và điểm từng lớp. Kiểm tra ngưỡng đang dùng trong **Cài đặt**.
-2. Ở **Báo cáo**, chọn đúng phiên, chọn **CSV dữ liệu phân tích**, tạo rồi tải tệp có `AWID75` trong tên. Không mở và lưu lại qua phần mềm bảng tính.
-3. Kéo tệp nguyên trạng vào **Phân tích tệp**, kiểm tra **75/75** cột ánh xạ rồi bấm **Bắt đầu phân tích**. Kiểm tra số hàng, 75 tên cột kỹ thuật, số đặc trưng hiện diện, phân bố lớp, nhãn và điểm. Một hàng tiêu đề không được tính là mẫu.
+2. Ở **Báo cáo**, chọn đúng phiên, chọn **CSV dữ liệu phân tích**, tạo rồi tải tệp có `AWID67` trong tên. Không mở và lưu lại qua phần mềm bảng tính.
+3. Kéo tệp nguyên trạng vào **Phân tích tệp**, kiểm tra **67/67** cột ánh xạ rồi bấm **Bắt đầu phân tích**. Kiểm tra số hàng, 67 tên cột kỹ thuật, số đặc trưng hiện diện, phân bố lớp, nhãn và điểm. Một hàng tiêu đề không được tính là mẫu.
 4. Lặp lại với `mixed.pcapng`. Trong 8 gói chỉ một khung thuộc nhánh Wi-Fi. Tệp tái nhập có một hàng dữ liệu. Dùng PCAPNG gốc để xem lại DNS và luồng.
 5. Kiểm tra âm bằng **CSV báo cáo**. Định dạng này có tiêu đề trình bày và bị từ chối khi nhập làm dữ liệu AI. Phiên chỉ có Ethernet không có vector AWID để xuất.
 6. Chạy các phép kiểm tra dưới đây để so sánh đến từng giá trị float32, kể cả vị trí thiếu, và cả bốn điểm lớp. Các kiểm thử tự tạo kho riêng và dọn sau khi chạy.
@@ -102,4 +102,4 @@ python -B -m unittest tests.test_csv_roundtrip tests.test_network_reports -v
 python -B -m unittest tests.test_ui_roundtrip -v
 ```
 
-Tệp 75 đặc trưng không mang nhãn gốc hoặc dấu thời gian nguồn. Vì vậy không dùng CSV tái nhập để báo cáo độ chính xác trên nhãn, dựng lại cửa sổ thời gian cảnh báo hay xác nhận tính tương đương với một cặp PCAP/CSV độc lập của nhà phát hành AWID.
+Tệp 67 đặc trưng không mang nhãn gốc hoặc dấu thời gian nguồn. Vì vậy không dùng CSV tái nhập để báo cáo độ chính xác trên nhãn, dựng lại cửa sổ thời gian cảnh báo hay xác nhận tính tương đương với một cặp PCAP/CSV độc lập của nhà phát hành AWID.
